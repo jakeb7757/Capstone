@@ -1,3 +1,9 @@
-| Course     | Knowledge    | Skills and Tools | Strongest   | Weakest    | GitHub Evidence |
+| Course | Knowledge | Skills and Tools | Strongest | Weakest | GitHub Evidence |
 | ---------- | ------------ | ---------------- | ----------- | ---------- | --------------- |
-| CIDM 6355  | Something Good | It's so good | Good Stuff | and then we're talking more and more and more and moreS | about good stuff |
+| CIDM 6308 |  |  |  |  |[6308 Repo](https://github.com/jakeb7757/6308) |
+| CIDM 6350 |  |  |  |  |[6312 Repo](https://github.com/jakeb7757/6312) | 
+| CIDM 6355 |  |  |  |  |  | 
+| CIDM 6303 |  |  |  |  |[6303 Repo](https://github.com/jakeb7757/6303)  | 
+| CIDM 6325 |  |  |  |  |[6325 Repo (Evolve Project)](https://github.com/jakeb7757/evolve)  | 
+| CIDM 6340 |  |  |  |  |[6340 Repo](https://github.com/jakeb7757/6340)  | 
+| CIDM 6341 |  |  |  |  |[6341 Repo](https://github.com/jakeb7757/6341)  | 
