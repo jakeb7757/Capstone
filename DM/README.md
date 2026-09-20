@@ -19,3 +19,6 @@ This folder contains my Data Management competency appraisal and supporting arti
 
 - CIDM 6350 - Database System Design
 - CIDM 6355 - Data Mining Methods *(Course in Progress)*
+
+## AI use 
+ChatGPT was used to review the for alignment with the assignment requirements and to help refine the wording and formatting of competency descriptions.

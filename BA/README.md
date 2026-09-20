@@ -27,3 +27,6 @@ This folder contains my Business Analytics competency appraisal and supporting a
 
 - CIDM 6308 - Seminar in Data Analytics
 - CIDM 6312 - Seminar in Information Visualization
+
+## AI use 
+ChatGPT was used to review the for alignment with the assignment requirements and to help refine the wording and formatting of competency descriptions.
