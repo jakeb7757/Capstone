@@ -1,0 +1,1 @@
+"""GridForecast project configuration."""
