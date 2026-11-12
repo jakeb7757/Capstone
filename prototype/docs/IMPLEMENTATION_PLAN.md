@@ -1,6 +1,6 @@
 # GridForecast — Codex Implementation Plan
 
-**Status (November 11, 2026):** Phase 0 design/planning complete. Full instructor greenlight is recorded in the November 7 addendum on origin/main and the matching message supplied as November 9. All 21 ADRs are developer-approved; ADR-0015 is Superseded by ADR-0021. Closeout commit/push/draft PR is authorized. The next application task still needs a concrete approved file/pin/check plan.
+**Status (November 12, 2026):** Phase 0 design and the reviewed runtime are merged (PRs #7/#8). Full instructor greenlight and all 21 Phase 0 ADR approvals remain recorded; ADR-0015 is Superseded by ADR-0021. The developer explicitly approved [electricity schema Task A](PHASE1_ELECTRICITY_SCHEMA_PLAN.md): authority/hour models, migration, tests and documentation. Agent verification, scoped student answers/debugging evidence, full-diff review and explicit commit authorization of the supplied staged package are recorded. Task A push/PR publication is not authorized; the authentic data-to-page slice is not complete.
 
 **Current deadline:** choose posted/early/late by email to the instructor by **November 15, 11:59 p.m. Central**. Default final commit **November 29, 11:59 p.m. Central**, closeout **December 1–4**. Early **November 22**, closeout **November 23 noon–November 25 noon**; late **December 6**, closeout **December 7 noon–December 9 end of day** require instructor approval. No confirmed alternative is inferred. Instructor confirmation file governs; never modify it. See [announcement](project_expectations.md) and Phase 0's complete deadline/path table.
 
@@ -64,17 +64,17 @@ All 21 Phase 0 ADRs are explicitly developer-approved. ADR-0021 supersedes ADR-0
 
 Approved ADR-0020's organization is implemented under prototype/docs/decisions/pr-phase0-design/. IDs remain global across future originating-PR folders; each record has one authoritative copy, reused by links. Folder metadata records the actual draft PR; never invent a number. Keep this roadmap and the design in prototype/docs/, with AI_LOG.md at root.
 
-Before application work, approve the [first proposed runtime plan](PHASE1_RUNTIME_PLAN.md), exact compatible pins and its governing decisions. New substantive choices require a new Proposed ADR and explicit approval. Changes spanning more than two files still require a concrete file plan, objective, acceptance criteria, checks, risks and alternatives. This closeout's commit/push/draft PR authorization does not authorize implementing the runtime task.
+The [runtime plan/pins](PHASE1_RUNTIME_PLAN.md) were approved and implemented; the runtime PR is merged. Task A's [concrete schema plan](PHASE1_ELECTRICITY_SCHEMA_PLAN.md) is separately approved. Tasks B/C need their own concrete plans and approvals for the uncovered provenance/selection/numeric-storage decisions before implementation. New substantive choices require a new Proposed ADR and explicit approval. Changes spanning more than two files still require a concrete file plan, objective, acceptance criteria, checks, risks and alternatives; approval is scoped to the named task.
 
 ## 5. Implementation phases and draft PR boundaries
 
-Use one feature branch per well-scoped phase/task and small reviewed atomic changes. Never work/commit directly on main. PRs stay drafts; Codex does not merge, approve, or mark ready. The developer explicitly authorized this documentation closeout's commit/push/draft PR after the required staged-diff inspection. No merge or application implementation is authorized.
+Use one feature branch per well-scoped phase/task and small reviewed atomic changes. Never work/commit directly on main. PRs stay drafts; Codex does not merge, approve, or mark ready. Prior closeout/runtime publication authorization was scoped to those tasks. Current Task A implementation approval does not authorize its staging/commit/push, PR publication or merge.
 
 ### Phase 0 — Closed design and review package
 
 Instructor approval and all 21 technical ADR approvals are complete. The closeout reconciles current statuses/paths, records 0015→0021 supersession without rewriting approved bodies, applies originating-PR indexes, links existing repository material, corrects the lock-file ignore pattern, and records remaining portfolio/privacy/final-path work without performing destructive cleanup.
 
-**Exit:** checked documentation and scoped staged review, authorized closeout commit/push, and a draft PR for the student. The [proposed first runtime task](PHASE1_RUNTIME_PLAN.md) is ready for review; pin selection/compatibility and application work belong to that next task. The student retains merge authority.
+**Exit achieved:** checked documentation, scoped student review and authorized closeout publication; the student subsequently merged PR #7. The separately approved [runtime task](PHASE1_RUNTIME_PLAN.md) is also merged as PR #8. The student retains merge authority.
 
 ### Phase 1 — First complete authentic slice
 
@@ -83,6 +83,10 @@ Instructor approval and all 21 technical ADR approvals are complete. The closeou
 3. In separate small tasks, import bounded electricity and NOAA, preserving source labels/locators/hash evidence, hour-ending conversion, QC, missingness and duplicate/revision behavior.
 4. Compute paired forecast errors and observed-temperature context, store input-selection/result evidence, and render through selector → view → template.
 5. Trace **43,926 MW** at **2025-07-07T00:00Z** from the saved EIA source row through the ORM, real paired DF/error calculation and HTTP page. Verify the actual source/locator and weather contributors; never invent them.
+
+**Incremental progress:** Runtime setup is complete. Approved [Task A](PHASE1_ELECTRICITY_SCHEMA_PLAN.md) implements Authority/AuthorityHour only, without seed/source data; its 15 synthetic ORM/time tests passed on macOS. The remaining first-tier provenance, observation, quality/selection, weather and analysis groups are not implemented. Task A's scoped student questions/debugging exercise, restored passing rerun, full-diff review and explicit commit authorization of the supplied staged package are recorded. This expected-hour schema is a prerequisite, not a replacement for the authentic slice.
+
+**Task A verification performed:** `python manage.py check`; `python manage.py sqlmigrate gridforecast 0001`; `python manage.py migrate --plan`; `python manage.py migrate --noinput`; `python manage.py makemigrations --check --dry-run`; `python manage.py test gridforecast.tests.test_authority_spine --verbosity 2`. Environment/exact executable/results are in the task plan and root log.
 
 **Verification (future):** `python manage.py check`; `python manage.py test gridforecast.tests.test_eia_import gridforecast.tests.test_weather gridforecast.tests.test_slice`; manual source-to-browser trace. Run from prototype/. These commands/modules are planned, not present or executed.
 
@@ -165,4 +169,4 @@ Do not force-push, reset hard, clean/delete data/branches, rewrite shared histor
 
 ## 8. Next small decision
 
-Review [PHASE1_RUNTIME_PLAN.md](PHASE1_RUNTIME_PLAN.md), then approve exact dependency pins and the concrete runtime task. The 21 ADR approvals do not need to be repeated. Full-study packaging, ingestion/modeling and persistent reviewer startup remain implementation work, with their data-quality/vintage caveats unchanged.
+Complete the authorized Task A commit; push and draft PR publication require explicit direction. Next draft and review Task B's provenance-identity ADR and concrete task plan; do not implement Tasks B/C under Task A's approval. Task A's scoped student answers/exercise and reviewed diff/staged-package authorization remain recorded without implying approval or understanding of later components. The 21 Phase 0 ADR approvals do not need to be repeated. Full-study packaging, ingestion/modeling and persistent reviewer startup remain later work, with their data-quality/vintage caveats unchanged.
