@@ -2,8 +2,11 @@
 
 from .authorities import Authority, AuthorityHour
 from .provenance import ImportRun, SourceArtifact, SourceRecord, SourceRetrieval
+from .electricity import DemandObservation, PublishedForecastObservation, SeriesDefinition
+from .revisions import QualityIssue, SelectionDecision
 
 __all__ = [
     "Authority", "AuthorityHour", "SourceArtifact", "SourceRetrieval", "ImportRun",
-    "SourceRecord",
+    "SourceRecord", "SeriesDefinition", "DemandObservation", "PublishedForecastObservation",
+    "QualityIssue", "SelectionDecision",
 ]

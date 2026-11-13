@@ -1,0 +1,324 @@
+"""Synthetic exact-MW, candidate-key and registration contracts (ADRs 0024/0025)."""
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
+from django.test import SimpleTestCase, TestCase
+
+from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
+from gridforecast.ingestion.identity import configuration_identity
+from gridforecast.models import (
+    Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
+    QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord,
+)
+
+
+class WholeMWTests(SimpleTestCase):
+    def test_exact_integral_text_and_signed_boundaries(self):
+        for token, expected in [
+            ("0", 0), ("-0.00", 0), ("-123", -123), (" +0012.000 ", 12),
+            (str(-(2**63)), -(2**63)), (str(2**63 - 1), 2**63 - 1),
+            ("9007199254740993", 9007199254740993), ("0" * 5000 + "17", 17),
+        ]:
+            with self.subTest(token=token[:30]):
+                self.assertEqual(parse_whole_mw(token), expected)
+                self.assertIs(type(parse_whole_mw(token)), int)
+
+    def test_missing_is_not_zero(self):
+        for token in (None, "", " \t\n"):
+            with self.subTest(token=token), self.assertRaises(MWValueError) as error:
+                parse_whole_mw(token)
+            self.assertEqual(error.exception.code, "missing")
+
+    def test_rejects_fractional_precision_without_rounding(self):
+        for token in ("12.00001", "-0.1", "0.999999999999999999999"):
+            with self.subTest(token=token), self.assertRaises(MWValueError) as error:
+                parse_whole_mw(token)
+            self.assertEqual(error.exception.code, "unsupported_precision")
+
+    def test_rejects_malformed_nonfinite_and_nontext_input(self):
+        for token in ("NaN", "Infinity", "-inf", "1e3", "1,000", "1_000", "abc", "1.",
+                      "+", "1 2", "\u0661", 0, 1.5, True, [], {}):
+            with self.subTest(token=token), self.assertRaises(MWValueError) as error:
+                parse_whole_mw(token)
+            self.assertEqual(error.exception.code, "invalid_numeric")
+
+    def test_rejects_out_of_range_without_float_or_python_digit_limit(self):
+        for token in (str(2**63), str(-(2**63) - 1), "9" * 5000):
+            with self.subTest(token=token[:30]), self.assertRaises(MWValueError) as error:
+                parse_whole_mw(token)
+            self.assertEqual(error.exception.code, "invalid_numeric")
+
+
+class ElectricityFixtures(TestCase):
+    """Synthetic only: no downloaded rows, source claims or ordinary DB writes."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.swpp = Authority.objects.create(code="SWPP", name="Test SWPP", operating_clock="America/Chicago")
+        cls.miso = Authority.objects.create(code="MISO", name="Test MISO", operating_clock="UTC-05:00")
+        cls.hour = AuthorityHour.objects.create(
+            authority=cls.swpp, interval_start_utc=datetime(2025, 11, 2, 6, tzinfo=UTC),
+        )
+        cls.next_hour = AuthorityHour.objects.create(
+            authority=cls.swpp, interval_start_utc=cls.hour.interval_start_utc + timedelta(hours=1),
+        )
+        cls.other_hour = AuthorityHour.objects.create(authority=cls.miso, interval_start_utc=cls.hour.interval_start_utc)
+        cls.demand_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="demand", product="D", units="MW", description="Synthetic demand",
+        )
+        cls.forecast_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="published_forecast", product="DF", units="MW", description="Synthetic DF",
+        )
+        cls.other_series = SeriesDefinition.objects.create(
+            authority=cls.miso, family="demand", product="D", units="MW", description="Synthetic MISO demand",
+        )
+        cls.artifact = SourceArtifact.objects.create(sha256="a" * 64, byte_size=1)
+        cls.import_run = ImportRun(
+            artifact=cls.artifact, parser_name="synthetic", parser_version="1",
+            configuration={}, configuration_sha256=configuration_identity({})[1],
+            status="succeeded", started_at=datetime(2026, 11, 13, 12, tzinfo=UTC),
+            finished_at=datetime(2026, 11, 13, 13, tzinfo=UTC),
+        )
+        cls.import_run.full_clean()
+        cls.import_run.save()
+
+    def make_record(self, value="100", *, forecast="110", import_run=None, extra=None):
+        payload = {"D": value, "DF": forecast, "ending": "synthetic UTC ending label"}
+        payload.update(extra or {})
+        record = SourceRecord(
+            import_run=import_run or self.import_run,
+            locator=f"synthetic:{SourceRecord.objects.count() + 1}",
+            raw_payload=payload, original_locator={"kind": "synthetic"},
+        )
+        record.full_clean()
+        record.save()
+        return record
+
+    def register(self, record=None, *, series=None, hour=None, field=None):
+        series = series or self.demand_series
+        return register_candidate(
+            series=series, authority_hour=hour or self.hour,
+            source_record=record or self.make_record(),
+            source_value_field=field or ("D" if series.family == "demand" else "DF"),
+        )
+
+    def issue(self, *, series=None, hour=None, source_record=None, **overrides):
+        fields = dict(
+            series=series or self.demand_series, authority_hour=hour or self.hour,
+            source_record=source_record, code="anomaly", message="Synthetic review evidence",
+            created_at=datetime(2026, 11, 13, 14, tzinfo=UTC),
+        )
+        fields.update(overrides)
+        issue = QualityIssue(**fields)
+        issue.full_clean()
+        issue.save()
+        return issue
+
+
+class ElectricityTests(ElectricityFixtures):
+    def test_series_database_key_and_family_product_unit_checks(self):
+        for fields in [
+            dict(authority=self.swpp, family="demand", product="D", units="MW"),
+            dict(authority=self.miso, family="demand", product="DF", units="MW"),
+            dict(authority=self.miso, family="unknown", product="D", units="MW"),
+            dict(authority=self.miso, family="published_forecast", product="DF", units="kW"),
+        ]:
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                SeriesDefinition.objects.create(**fields, description="Synthetic invalid/duplicate")
+
+    def test_series_validation_and_evidence_immutability(self):
+        series = SeriesDefinition.objects.get(pk=self.demand_series.pk)
+        series.product = "DF"
+        with self.assertRaises(ValidationError):
+            series.full_clean()
+        series.refresh_from_db()
+        series.description = "Changed scientific definition"
+        with self.assertRaises(ValidationError):
+            series.full_clean()
+        series.refresh_from_db()
+        series.description = "  "
+        with self.assertRaises(ValidationError):
+            series.full_clean()
+
+    def test_original_source_text_and_both_families_survive_registration(self):
+        record = self.make_record(" +0012.000 ", forecast="-15.00")
+        demand = self.register(record)
+        forecast = self.register(record, series=self.forecast_series)
+        self.assertEqual((demand.value_mw, forecast.value_mw), (12, -15))
+        self.assertIsInstance(forecast, PublishedForecastObservation)
+        self.assertEqual(demand.source_record_id, forecast.source_record_id)
+        record.refresh_from_db()
+        self.assertEqual(record.raw_payload["D"], " +0012.000 ")
+        self.assertEqual(record.raw_payload["ending"], "synthetic UTC ending label")
+        self.assertEqual(QualityIssue.objects.count(), 0)
+
+    def test_numeric_boundaries_roundtrip_in_sqlite(self):
+        for value in (0, -17, -(2**63), 2**63 - 1, 9007199254740993):
+            with self.subTest(value=value):
+                candidate = self.register(self.make_record(str(value)))
+                candidate.refresh_from_db()
+                self.assertEqual(candidate.value_mw, value)
+
+    def test_same_candidate_reuses_identity(self):
+        record = self.make_record()
+        first = self.register(record)
+        self.assertEqual(self.register(record).pk, first.pk)
+        self.assertEqual(DemandObservation.objects.count(), 1)
+
+    def test_database_candidate_uniqueness_and_separate_keys(self):
+        record = self.make_record()
+        first = self.register(record)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            DemandObservation.objects.create(
+                series=first.series, authority_hour=first.authority_hour,
+                source_record=record, source_value_field="D", value_mw=100,
+            )
+        self.register(record, hour=self.next_hour)
+        self.register(record, series=self.other_series, hour=self.other_hour)
+        self.assertEqual(DemandObservation.objects.count(), 3)
+        self.assertEqual(AuthorityHour.objects.count(), 3)
+
+    def test_distinct_source_records_and_transform_versions_retain_candidates(self):
+        first_record = self.make_record()
+        first = self.register(first_record)
+        second = self.register(self.make_record())
+        revised_run = ImportRun(
+            artifact=self.artifact, parser_name="synthetic", parser_version="2",
+            configuration={}, configuration_sha256=configuration_identity({})[1],
+            status="succeeded", started_at=self.import_run.started_at,
+            finished_at=self.import_run.finished_at,
+        )
+        revised_run.full_clean()
+        revised_run.save()
+        third = self.register(self.make_record(import_run=revised_run))
+        self.assertEqual(len({first.pk, second.pk, third.pk}), 3)
+        self.assertEqual(QualityIssue.objects.count(), 0)
+
+    def test_different_values_create_conflict_issue_without_overwriting(self):
+        first = self.register(self.make_record("100"))
+        second_record = self.make_record("101")
+        second = self.register(second_record)
+        self.register(second_record)
+        first.refresh_from_db()
+        self.assertEqual((first.value_mw, second.value_mw), (100, 101))
+        issue = QualityIssue.objects.get()
+        self.assertEqual((issue.code, issue.source_record_id), ("conflict", second_record.pk))
+
+    def test_rejected_values_keep_raw_evidence_and_idempotent_issues(self):
+        for token, code in [(None, "missing"), ("", "missing"), ("broken", "invalid_numeric"),
+                            ("12.5", "unsupported_precision"), (str(2**63), "invalid_numeric")]:
+            with self.subTest(token=token):
+                record = self.make_record(token)
+                self.assertIsNone(self.register(record))
+                self.assertIsNone(self.register(record))
+                issue = QualityIssue.objects.get(source_record=record)
+                self.assertEqual(issue.code, code)
+                self.assertEqual(record.raw_payload["D"], token)
+        self.assertEqual(DemandObservation.objects.count(), 0)
+        self.assertEqual(QualityIssue.objects.count(), 5)
+        self.assertEqual(SourceRecord.objects.count(), 5)
+
+    def test_wrong_field_and_wrong_authority_are_errors_without_partial_writes(self):
+        record = self.make_record()
+        for fields in [dict(field="no_such_column"), dict(field=" D "), dict(field="x" * 129),
+                       dict(hour=self.other_hour)]:
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                self.register(record, **fields)
+        self.assertEqual(DemandObservation.objects.count(), 0)
+        self.assertEqual(QualityIssue.objects.count(), 0)
+
+    def test_array_payload_is_preserved_but_not_a_named_column_candidate(self):
+        record = SourceRecord(import_run=self.import_run, locator="array", raw_payload=["100"], original_locator={})
+        record.full_clean()
+        record.save()
+        with self.assertRaises(ValidationError):
+            self.register(record)
+        self.assertEqual(SourceRecord.objects.get(pk=record.pk).raw_payload, ["100"])
+
+    def test_contradictory_identity_reuse_is_an_error(self):
+        record = self.make_record(extra={"other": "100"})
+        first = self.register(record)
+        with self.assertRaises(ValidationError):
+            self.register(record, field="other")
+        first.refresh_from_db()
+        self.assertEqual(first.source_value_field, "D")
+        self.assertEqual(DemandObservation.objects.count(), 1)
+
+    def test_registration_reloads_persisted_inputs(self):
+        record = self.make_record()
+        record.raw_payload["D"] = "999"
+        self.assertEqual(self.register(record).value_mw, 100)
+        self.assertEqual(SourceRecord.objects.get(pk=record.pk).raw_payload["D"], "100")
+
+    def test_candidate_full_clean_checks_family_authority_source_and_immutability(self):
+        record = self.make_record()
+        for fields in [dict(series=self.forecast_series), dict(authority_hour=self.other_hour),
+                       dict(source_value_field="missing"), dict(value_mw=99)]:
+            base = dict(series=self.demand_series, authority_hour=self.hour, source_record=record,
+                        source_value_field="D", value_mw=100)
+            base.update(fields)
+            with self.subTest(fields=fields), self.assertRaises(ValidationError):
+                DemandObservation(**base).full_clean()
+        candidate = self.register(record)
+        candidate.source_value_field = "DF"
+        candidate.value_mw = 110
+        with self.assertRaises(ValidationError):
+            candidate.full_clean()
+
+    def test_full_clean_does_not_automatically_run_on_save(self):
+        # Deliberately unsupported direct write: SQL cannot check a cross-table family.
+        bad = DemandObservation.objects.create(
+            series=self.forecast_series, authority_hour=self.other_hour,
+            source_record=self.make_record(), source_value_field="missing", value_mw=7,
+        )
+        with self.assertRaises(ValidationError):
+            bad.full_clean()
+        self.assertEqual(DemandObservation.objects.get(pk=bad.pk).value_mw, 7)
+
+    def test_quality_issue_validation_and_database_code_check(self):
+        issue = self.issue()
+        issue.message = "Rewritten evidence"
+        with self.assertRaises(ValidationError):
+            issue.full_clean()
+        with self.assertRaises(ValidationError):
+            self.issue(created_at=datetime(2026, 11, 13, 14))
+        with self.assertRaises(ValidationError):
+            self.issue(hour=self.other_hour)
+        with self.assertRaises(ValidationError):
+            self.issue(message=" ")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            QualityIssue.objects.create(
+                series=self.demand_series, authority_hour=self.hour,
+                code="unknown", message="Invalid code", created_at=issue.created_at,
+            )
+
+    def test_candidate_and_issue_lineage_is_protected(self):
+        record = self.make_record()
+        self.register(record)
+        self.issue(source_record=record)
+        for parent in (record, self.hour, self.demand_series, self.import_run, self.artifact):
+            with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
+                parent.delete()
+
+    def test_conflict_issue_failure_rolls_back_new_candidate(self):
+        self.register(self.make_record("100"))
+        record = self.make_record("101")
+        with patch("gridforecast.ingestion.electricity._record_issue", side_effect=IntegrityError("synthetic failure")):
+            with self.assertRaises(IntegrityError):
+                self.register(record)
+        self.assertEqual(list(DemandObservation.objects.values_list("value_mw", flat=True)), [100])
+        self.assertEqual(QualityIssue.objects.count(), 0)
+        self.assertTrue(SourceRecord.objects.filter(pk=record.pk).exists())
+
+    def test_pending_import_registration_does_not_mark_it_succeeded(self):
+        self.import_run.status = "pending"
+        self.import_run.finished_at = None
+        self.import_run.full_clean()
+        self.import_run.save()
+        self.register(self.make_record())
+        self.import_run.refresh_from_db()
+        self.assertEqual(self.import_run.status, "pending")
