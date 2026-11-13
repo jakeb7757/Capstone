@@ -8,7 +8,9 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 
-from gridforecast.models import Authority, AuthorityHour
+from gridforecast.models import (
+    Authority, AuthorityHour, ImportRun, SourceArtifact, SourceRecord, SourceRetrieval,
+)
 
 
 class AuthoritySpineTests(TestCase):
@@ -25,10 +27,10 @@ class AuthoritySpineTests(TestCase):
             code="MISO", name="Test MISO", operating_clock="UTC-05:00"
         )
 
-    def test_django_discovers_only_the_two_declared_models(self):
+    def test_django_discovers_the_six_declared_models(self):
         self.assertEqual(
             set(apps.get_app_config("gridforecast").get_models()),
-            {Authority, AuthorityHour},
+            {Authority, AuthorityHour, SourceArtifact, SourceRetrieval, ImportRun, SourceRecord},
         )
 
     def test_duplicate_authority_code_is_rejected_by_database(self):
