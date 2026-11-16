@@ -1,0 +1,305 @@
+"""Review the fixed electricity week before selecting it (approved ADR-0028).
+
+Review files describe this local database, not portable approvals. Importers and
+ordinary reads never call this service. Writes use the existing sole ledger.
+"""
+
+from collections import defaultdict
+from copy import deepcopy
+from datetime import timedelta
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from django.db import transaction
+
+from gridforecast.ingestion.eia_csv import END, SCOPE, START
+from gridforecast.models import (
+    Authority, AuthorityHour, DemandObservation, ImportRun,
+    PublishedForecastObservation, QualityIssue, SelectionDecision,
+    SeriesDefinition, SourceArtifact, SourceRecord,
+)
+from gridforecast.selection import record_decision
+
+
+SCHEMA = "gridforecast-initial-electricity-review-v1"
+PRODUCTS = (("D", "demand", DemandObservation),
+            ("DF", "published_forecast", PublishedForecastObservation))
+
+
+class InitialSelectionError(ValueError):
+    """An actionable review failure; never a request to repair the database."""
+
+
+def _json(value):
+    # JSON serialization keeps bool/int and nested value types distinct.
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False,
+                      separators=(",", ":"))
+
+
+def _instant(value):
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def _decision(value):
+    if value is None:
+        return None
+    return {
+        "id": value.pk, "sequence": value.sequence, "outcome": value.outcome,
+        "demand_candidate_id": value.demand_candidate_id,
+        "forecast_candidate_id": value.forecast_candidate_id,
+        "reviewed_evidence": value.reviewed_evidence,
+        "reviewer": value.reviewer, "reason": value.reason,
+        "decided_at": _instant(value.decided_at),
+    }
+
+
+def _blockers(entry):
+    result = []
+    if entry["authority_hour_id"] is None:
+        result.append("missing_hour")
+    count = len(entry["candidates"])
+    if count != 1:
+        result.append("missing_candidate" if count == 0 else "multiple_candidates")
+    if entry["quality_issues"]:
+        result.append("quality_issues")
+    if any(candidate["import_status"] != ImportRun.Status.SUCCEEDED
+           for candidate in entry["candidates"]):
+        result.append("import_not_succeeded")
+    if entry["decision_count"]:
+        result.append("prior_decision")
+    return result
+
+
+def _finish_report(report):
+    entries = report["entries"]
+    for entry in entries:
+        entry["blockers"] = _blockers(entry)
+    report["summary"] = {
+        "expected_hours": 168, "expected_keys": 336,
+        "represented_hours": len({e["interval_start_utc"] for e in entries if e["candidates"]}),
+        "represented_keys": sum(bool(e["candidates"]) for e in entries),
+        "missing_hour_keys": sum(e["authority_hour_id"] is None for e in entries),
+        "missing_candidate_keys": sum(not e["candidates"] for e in entries),
+        "multiple_candidate_keys": sum(len(e["candidates"]) > 1 for e in entries),
+        "conflicting_value_keys": sum(len({c["value_mw"] for c in e["candidates"]}) > 1 for e in entries),
+        "quality_issue_keys": sum(bool(e["quality_issues"]) for e in entries),
+        "prior_decision_keys": sum(bool(e["decision_count"]) for e in entries),
+        "blocked_keys": sum(bool(e["blockers"]) for e in entries),
+        "demand_candidates": sum(len(e["candidates"]) for e in entries if e["product"] == "D"),
+        "forecast_candidates": sum(len(e["candidates"]) for e in entries if e["product"] == "DF"),
+    }
+    return report
+
+
+def _snapshot():
+    """Gather all retained alternatives and shared lineage without DB writes."""
+    authority = Authority.objects.filter(code="SWPP").first()
+    if authority is None:
+        raise InitialSelectionError("SWPP is absent; import the bounded EIA package first.")
+    authority.full_clean()
+    series = {}
+    for product, family, _ in PRODUCTS:
+        definition = SeriesDefinition.objects.filter(
+            authority=authority, product=product, family=family, units="MW",
+        ).first()
+        if definition is None:
+            raise InitialSelectionError(f"SWPP {product} series is absent; import the bounded EIA package first.")
+        definition.full_clean()
+        series[product] = definition
+    hours = {hour.interval_start_utc: hour for hour in AuthorityHour.objects.filter(
+        authority=authority, interval_start_utc__gte=START, interval_start_utc__lt=END,
+    )}
+    expected = [START + timedelta(hours=index) for index in range(168)]
+    if set(hours) - set(expected):
+        raise InitialSelectionError("Unexpected non-hour spine records in the fixed review window.")
+    series_ids = [value.pk for value in series.values()]
+    candidates = defaultdict(list)
+    record_ids = set()
+    for product, _, model in PRODUCTS:
+        for candidate in model.objects.filter(
+            series=series[product], authority_hour__in=hours.values(),
+        ).select_related("source_record__import_run").order_by("pk"):
+            record_ids.add(candidate.source_record_id)
+            candidates[(product, candidate.authority_hour_id)].append({
+                "id": candidate.pk, "value_mw": candidate.value_mw,
+                "source_value_field": candidate.source_value_field,
+                "source_record_id": candidate.source_record_id,
+                "import_status": candidate.source_record.import_run.status,
+            })
+    issues = defaultdict(list)
+    for issue in QualityIssue.objects.filter(
+        series_id__in=series_ids, authority_hour__in=hours.values(),
+    ).order_by("pk"):
+        if issue.source_record_id is not None:
+            record_ids.add(issue.source_record_id)
+        issues[(issue.series_id, issue.authority_hour_id)].append({
+            "id": issue.pk, "code": issue.code, "message": issue.message,
+            "source_record_id": issue.source_record_id, "created_at": _instant(issue.created_at),
+        })
+    decisions = defaultdict(list)
+    for decision in SelectionDecision.objects.filter(
+        series_id__in=series_ids, authority_hour__in=hours.values(),
+    ).order_by("-sequence"):
+        decisions[(decision.series_id, decision.authority_hour_id)].append(decision)
+    records = list(SourceRecord.objects.filter(pk__in=record_ids).order_by("pk"))
+    runs = list(ImportRun.objects.filter(pk__in={record.import_run_id for record in records}).order_by("pk"))
+    parent_hashes = [run.configuration.get("parent_sha256") for run in runs
+                     if isinstance(run.configuration, dict)]
+    artifacts = SourceArtifact.objects.filter(
+        pk__in={run.artifact_id for run in runs},
+    ) | SourceArtifact.objects.filter(sha256__in=[v for v in parent_hashes if isinstance(v, str)])
+    entries = []
+    for instant in expected:
+        hour = hours.get(instant)
+        for product, _, _ in PRODUCTS:
+            definition = series[product]
+            key = (definition.pk, hour.pk if hour else None)
+            retained = candidates[(product, key[1])]
+            quality = issues[key]
+            history = decisions[key]
+            entries.append({
+                "interval_start_utc": _instant(instant), "product": product,
+                "series_id": definition.pk, "authority_hour_id": key[1],
+                "evidence": {"candidate_ids": [v["id"] for v in retained],
+                             "quality_issue_ids": [v["id"] for v in quality]},
+                "candidates": retained, "quality_issues": quality,
+                "decision_count": len(history),
+                "latest_decision": _decision(history[0] if history else None),
+            })
+    return _finish_report({
+        "schema_version": SCHEMA, "scope": dict(SCOPE),
+        "authority": {"id": authority.pk, "code": authority.code, "name": authority.name,
+                      "operating_clock": authority.operating_clock},
+        "series": [{"id": s.pk, "family": s.family, "product": s.product,
+                    "units": s.units, "description": s.description}
+                   for s in series.values()],
+        "entries": entries,
+        "source_records": [{"id": r.pk, "import_run_id": r.import_run_id,
+                            "locator": r.locator, "original_locator": r.original_locator,
+                            "raw_payload": r.raw_payload} for r in records],
+        "imports": [{"id": r.pk, "artifact_id": r.artifact_id, "status": r.status,
+                     "parser_name": r.parser_name, "parser_version": r.parser_version,
+                     "configuration": r.configuration,
+                     "configuration_sha256": r.configuration_sha256} for r in runs],
+        "artifacts": [{"id": a.pk, "sha256": a.sha256, "byte_size": a.byte_size}
+                      for a in artifacts.order_by("pk")],
+    })
+
+
+def export_review(path):
+    """Write a new review file; taking this snapshot approves nothing."""
+    with transaction.atomic():
+        report = _snapshot()
+    data = (json.dumps(report, sort_keys=True, indent=2, ensure_ascii=True,
+                       allow_nan=False) + "\n").encode("ascii")
+    destination = Path(path)
+    try:
+        with destination.open("xb") as stream:
+            stream.write(data)
+    except OSError as error:
+        raise InitialSelectionError(f"Cannot create review file (no overwrite): {destination}") from error
+    return {"path": str(destination.resolve()), "sha256": hashlib.sha256(data).hexdigest(),
+            "summary": report["summary"]}
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise InitialSelectionError(f"Duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value):
+    raise InitialSelectionError(f"Invalid JSON constant: {value}")
+
+
+def _read_review(path, digest):
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise InitialSelectionError("Supply the reviewed file's 64-character lowercase SHA-256.")
+    try:
+        data = Path(path).read_bytes()
+    except OSError as error:
+        raise InitialSelectionError("Cannot read the reviewed file.") from error
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise InitialSelectionError("Reviewed SHA-256 does not match the file bytes; inspect the file again.")
+    try:
+        report = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object,
+                            parse_constant=_invalid_constant)
+    except (UnicodeError, ValueError, RecursionError) as error:
+        raise InitialSelectionError(f"Invalid review JSON: {error}") from error
+    if not isinstance(report, dict) or report.get("schema_version") != SCHEMA:
+        raise InitialSelectionError("Unknown review schema; export a supported report.")
+    return report
+
+
+def _check_live(report, reviewer, reason):
+    """Compare the complete typed tree; only exact original history may replay."""
+    live = _snapshot()
+    initial = deepcopy(live)
+    for entry in initial["entries"]:
+        entry["decision_count"] = 0
+        entry["latest_decision"] = None
+    _finish_report(initial)
+    if _json(report) != _json(initial):
+        raise InitialSelectionError(
+            "Review is incomplete, malformed or stale (scope, evidence, lineage or history differs); "
+            "export and inspect current evidence. No decisions applied.")
+    blocked = [e for e in initial["entries"] if e["blockers"]]
+    if blocked:
+        keys = ", ".join(f"{e['interval_start_utc']}/{e['product']}:{'/'.join(e['blockers'])}"
+                         for e in blocked[:8])
+        raise InitialSelectionError(f"Initial batch blocked at {len(blocked)} keys: {keys}. See full review report.")
+    states = []
+    for entry in live["entries"]:
+        decision = entry["latest_decision"]
+        if entry["decision_count"] == 0:
+            states.append("new")
+            continue
+        field = "demand_candidate_id" if entry["product"] == "D" else "forecast_candidate_id"
+        other = "forecast_candidate_id" if entry["product"] == "D" else "demand_candidate_id"
+        if (entry["decision_count"] != 1 or decision["sequence"] != 1
+                or decision["outcome"] != "selected"
+                or decision[field] != entry["candidates"][0]["id"] or decision[other] is not None
+                or _json(decision["reviewed_evidence"]) != _json(entry["evidence"])
+                or decision["reviewer"] != reviewer or decision["reason"] != reason):
+            raise InitialSelectionError(
+                f"Unrelated or intervening decision at {entry['interval_start_utc']}/{entry['product']}; no repair performed.")
+        states.append("reused")
+    if len(set(states)) != 1:
+        raise InitialSelectionError("Mixed applied/unapplied batch; no partial repair performed.")
+    return live, states[0]
+
+
+def apply_review(path, *, reviewed_sha256, reviewer, reason):
+    """Apply only explicitly reviewed bytes, or verify an exact original replay."""
+    if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 120:
+        raise InitialSelectionError("Supply a nonblank reviewer of at most 120 characters.")
+    if not isinstance(reason, str) or not reason.strip():
+        raise InitialSelectionError("Supply a nonblank review reason.")
+    report = _read_review(path, reviewed_sha256)
+    stored_reason = f"{reason}\nReview SHA-256: {reviewed_sha256}"
+    with transaction.atomic():
+        live, state = _check_live(report, reviewer, stored_reason)
+        if state == "new":
+            definitions = {s.pk: s for s in SeriesDefinition.objects.filter(
+                pk__in=[s["id"] for s in live["series"]])}
+            hours = {h.pk: h for h in AuthorityHour.objects.filter(
+                pk__in=[e["authority_hour_id"] for e in live["entries"]])}
+            for entry in live["entries"]:
+                model = DemandObservation if entry["product"] == "D" else PublishedForecastObservation
+                record_decision(
+                    series=definitions[entry["series_id"]],
+                    authority_hour=hours[entry["authority_hour_id"]], outcome="selected",
+                    reviewed_evidence=entry["evidence"], reason=stored_reason, reviewer=reviewer,
+                    candidate=model.objects.get(pk=entry["candidates"][0]["id"]),
+                )
+            # Also detect changed payload/status/evidence or history during the batch.
+            _, final_state = _check_live(report, reviewer, stored_reason)
+            if final_state != "reused":
+                raise InitialSelectionError("Batch verification failed; all new decisions rolled back.")
+    return {"sha256": reviewed_sha256, "reused": state == "reused",
+            "created_decisions": 336 if state == "new" else 0, "verified_decisions": 336}

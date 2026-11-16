@@ -12,6 +12,8 @@ Approved [Task C](docs/PHASE1_OBSERVATION_SELECTION_PLAN.md) adds separate deman
 
 The bounded EIA development package and build/import commands are implemented under approved [ADRs 0026/0027 and plan](docs/PHASE1_EIA_IMPORT_PLAN.md). **124 tests passed on Windows**. The ordinary database now holds 168 source-linked demand and 168 archived-forecast candidates; an identical rerun preserved all counts/timestamps. No revisions were selected automatically. Scoped student answers, the explained changed-fixture failure and a restored **124-test student pass in 11.152s** are recorded; full generated diff review is confirmed; staged follow-up inspection is confirmed.
 
+Initial electricity selection is implemented under [ADR-0028](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md). Jake Burleson reviewed the full diff and explicitly authorized the exported evidence report. Application created 336 decisions, producing 168 selected D/DF pairs; exact replay reused all events without changes. Agent and restored student suites both passed 153 tests. Staged-diff inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately.
+
 The server starts, but `/` returns **404** because there are no application routes yet. Weather, persisted analysis, charts/dashboard and final full-study `review_demo` remain unimplemented.
 
 The final application must demonstrate official sources → validated relational data → useful analysis → Django output (SS → DM → BA → SS). Without SS there is no acquisition or delivery, without DM there is no validated relational evidence, and without BA there is no forecast-reliability analysis. This scaffold does not yet demonstrate that chain. CN deployment/authentication remain one-year projections.
@@ -147,11 +149,11 @@ After the existing setup and secret configuration, run from prototype/:
 
 POSIX uses `.venv/bin/python`. The command's defaults use Django BASE_DIR, so no parent file, external audit directory, API key or network is required. The second call verifies retained evidence and returns `reused: true`; it preserves run identity, timestamps, original summary and data counts. Explicit file options are `--source`, `--manifest` and `--retrieval`. Constructing the package from a saved parent is a separate `build_eia_slice` command; use the package README's exact expected-hash arguments. Changed parent bytes or conflicting outputs stop rather than overwrite the frozen input. No downloader is implemented here.
 
-Observed ordinary-database results: one SWPP authority, 168 expected hours, two artifacts, one actual parent retrieval, one succeeded logical run, two series, 168 SourceRecords and 168 candidates per D/DF family. This saved week produced no numeric issues/conflicts/gaps and **zero SelectionDecisions**. Success means input processing completed, not that the data passed all scientific quality gates or were reviewed for selection. The anchor is D=43,926 / DF=46,798 MW at 2025-07-07T00:00Z, parent logical record 216567; original ending `07/07/2025 1:00:00 AM` is retained.
+At the EIA-import milestone, ordinary-database results were one SWPP authority, 168 expected hours, two artifacts, one actual parent retrieval, one succeeded logical run, two series, 168 SourceRecords and 168 candidates per D/DF family. This saved week produced no numeric issues/conflicts/gaps and **zero SelectionDecisions** from import. Later explicit selection is recorded below. Import success means input processing completed, not that the data passed all scientific quality gates or were reviewed for selection. The anchor is D=43,926 / DF=46,798 MW at 2025-07-07T00:00Z, parent logical record 216567; original ending `07/07/2025 1:00:00 AM` is retained.
 
 The executor commits pending run/provenance before an atomic load. Catchable load failures roll back new data and retain failed-run evidence when status recording is available. Interrupted/unavailable status recording can leave pending. Existing failed/pending runs stop with no automatic retry/reset/delete. Successful reuse detects missing/contradictory raw/candidate evidence without repair or rewriting later quality/selection history. Call the executor outside an enclosing atomic block; serialized local writes are the supported scope.
 
-Run the **current combined 124-test suite** from prototype/ after secret setup:
+Run the **EIA import's six-module 124-test suite** from prototype/ after secret setup:
 
 ```powershell
 .venv/Scripts/python.exe manage.py check
@@ -161,9 +163,39 @@ Run the **current combined 124-test suite** from prototype/ after secret setup:
 
 The agent ran all 124 tests on Windows in **13.341s**, OK: 32 new source/lifecycle tests plus prior 92. The suite includes one authentic-bundle acceptance test; other fixtures are explicitly synthetic. The isolated database was migrated from empty and destroyed by Django. Ordinary real import/reimport and an independent parent byte-span/hash audit also passed. No new schema migration or dependency was added. The student supplied scoped answers, explained the deliberate fixture failure and reported a restored **124-test pass in 11.152s**, separately from agent verification. Full generated diff review is confirmed; staged follow-up inspection is confirmed. No weather, persisted analytical metric, HTTP/browser, regression, annual/cross-authority or macOS/Linux importer execution is claimed.
 
+## Initial electricity selection review
+
+[Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_selection --export "$env:TEMP/gridforecast-initial-review.json"
+```
+
+The explicit path must not already exist. POSIX uses `.venv/bin/python` and an explicit new temporary path. Output reports the actual path, raw-byte SHA-256 and counts; it does not append decisions. Inspect the JSON's complete 336 D/DF keys and shared source/import/artifact evidence, including original locators, raw values, all alternatives, quality issues and prior history. `represented_hours` counts hours with at least one candidate; it does not mean complete D/DF pairs. Any missing hour/candidate, multiple candidates (including equal values), quality issue, ineligible import or prior unrelated decision blocks this initial workflow. A clear report does not certify scientific quality or historical issue/vintage availability.
+
+Only after reviewing the exact file, supply its printed digest, your reviewer name and your review reason:
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_selection --apply "$env:TEMP/gridforecast-initial-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+The uppercase placeholders must be replaced; they are not approval values. If Codex is operating the ordinary database, explicitly authorize application of the inspected report/digest first. Code/ADR approval does not approve a future report. A digest binds the invocation to those bytes; it is not a signature or proof that someone read them. Review files are local database artifacts and are not committed or reused as portable source snapshots.
+
+Apply rechecks complete live evidence inside one transaction, calls the existing ledger service, and either appends all 336 decisions or rolls back the batch. It never overwrites review history or resolves conflicts. Exact repetition with the same original file, digest, reviewer and reason verifies/reuses the original sequence-1 events without changing timestamps or counts. Changed evidence, mixed/partial state or intervening decisions stop. A new export after application shows history but cannot replace the original file for replay. Preserve the original file if you need that verification.
+
+Run the combined seven-module suite from prototype/ after secret setup:
+
+```powershell
+.venv/Scripts/python.exe manage.py check
+.venv/Scripts/python.exe manage.py makemigrations --check --dry-run
+.venv/Scripts/python.exe manage.py test gridforecast.tests.test_initial_selection gridforecast.tests.test_eia_import gridforecast.tests.test_electricity gridforecast.tests.test_selection gridforecast.tests.test_import_identity gridforecast.tests.test_provenance gridforecast.tests.test_authority_spine --verbosity 2
+```
+
+On Windows/Python 3.12.14/SQLite 3.53.1, all **153 tests passed in 111.544s** (29 new plus prior 124); Django check and no-migration-drift checks passed. A scoped student answer, changed-fixture exercise and restored **153-test student pass in 40.635s** are recorded separately. The authentic isolated test verifies 168 selected pairs, the source anchor, atomic/replay behavior and identical importer reuse. The ordinary export captured 336 represented keys with zero workflow blockers, preserving the then-zero selection state. Jake Burleson subsequently confirmed full generated-diff review and explicitly authorized that report as reviewer "Jake Burleson", reason "Review required before commit and push". Actual ordinary application created **336 decisions and 168 selected D/DF pairs**; exact replay created zero events and preserved all decision fields, IDs/timestamps and other model counts. Source anchor and report bytes were rechecked. The original report remains unchanged for replay; its zero prior-decision count describes the pre-application evidence. Actual path/hash and limitations are in the ADR's execution section and [AI_LOG.md](../AI_LOG.md). Staged inspection and explicit commit/push authorization are confirmed; actual Git outcomes are reported separately; successful revision selection does not certify scientific gates or historical issue/vintage availability.
+
 ## Data, limitations, and next tasks
 
-The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. The ordinary database contains real electricity candidates, with no SelectionDecisions. Explicit initial selection, NOAA weather, persisted analysis and Django delivery remain separate approved/planned tasks. The student confirmed the complete importer diff; staged follow-up inspection is confirmed; see the [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
+The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. Initial electricity selection's export/apply workflow is implemented, reviewed and explicitly applied to the ordinary database: 336 decisions support 168 selected pairs. NOAA weather, persisted analysis and Django delivery remain later tasks. Initial-selection staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately; see the [selection decision/results](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md), [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
 
 The final [ADR-0017](docs/decisions/pr-phase0-design/0017-data-evidence-packaging.md) / [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) contract requires committed full-study source extracts/manifests and official-source reconstruction tools. After dependencies are installed, `review_demo` must eventually prepare the full available 2025 three-authority data once and reuse persisted results on matching warm starts. It is planned, not runnable now. No external audit directory, API key, or prebuilt database will be an ordinary reviewer prerequisite.
 
@@ -175,4 +207,4 @@ Codex (GPT-6) assisted with the runtime plan, dependency evidence, scaffold, aut
 
 Read the code-grounded [Django guide](docs/DJANGO_GUIDE.md), [implementation roadmap](docs/IMPLEMENTATION_PLAN.md), and [governing ADR index](docs/decisions/pr-phase0-design/README.md). Student explanation, a practical modification, and rerun checks remain separate review evidence.
 
-For the EIA import, Codex (GPT-6) implemented the developer-approved ADRs 0026/0027 and exact plan, including raw-byte packaging, commands, transaction/reuse services, synthetic/authentic tests, documentation and verification. The student has approved these decisions/plan, not yet the generated importer code or its full/staged diffs. Actual checks and later student attempts belong in AI_LOG.md; the prior Task C student pass is not a new importer rerun.
+For the EIA import, Codex (GPT-6) implemented the developer-approved ADRs 0026/0027 and exact plan, including raw-byte packaging, commands, transaction/reuse services, synthetic/authentic tests, documentation and verification. Scoped student answers, a restored 124-test pass and full/staged diff review are recorded separately in AI_LOG.md. For initial selection, Codex implemented approved ADR-0028's service, command, isolated tests and documentation. Its scoped answer/practical exercise, restored 153-test student pass, full generated-diff review and explicit report approval are recorded. Codex executed the authorized ordinary application/replay/anchor checks. Staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately. No broader understanding is inferred.

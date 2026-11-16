@@ -1,0 +1,429 @@
+"""Explicit review boundary, all-or-nothing writes and replay (ADR-0028).
+
+Synthetic reviewers below exercise the workflow; they are not human approvals.
+The authentic acceptance test uses the committed source in an isolated database.
+"""
+
+from contextlib import chdir
+from copy import deepcopy
+from datetime import timedelta
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import IntegrityError, connection
+from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from gridforecast import initial_selection
+from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, START
+from gridforecast.ingestion.eia_import import import_slice
+from gridforecast.ingestion.identity import configuration_identity
+from gridforecast.models import (
+    Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
+    QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
+)
+from gridforecast.selection import current_selection, evidence_snapshot, record_decision
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class ReviewFiles:
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory(prefix="gridforecast-selection-test-")
+        self.addCleanup(directory.cleanup)
+        self.workspace = Path(directory.name)
+        self.path = self.workspace / "review.json"
+
+    def export(self):
+        return initial_selection.export_review(self.path)
+
+    def apply(self, **overrides):
+        options = {"reviewed_sha256": digest(self.path),
+                   "reviewer": "Synthetic workflow test", "reason": "Synthetic reviewed fixture"}
+        options.update(overrides)
+        return initial_selection.apply_review(self.path, **options)
+
+    def report(self):
+        return json.loads(self.path.read_bytes())
+
+    def write(self, report):
+        self.path.write_text(json.dumps(report), encoding="utf-8")
+
+
+class InitialSelectionTests(ReviewFiles, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.authority = Authority.objects.create(
+            code="SWPP", name="Synthetic SWPP", operating_clock="America/Chicago")
+        cls.series = {}
+        for product, family in (("D", "demand"), ("DF", "published_forecast")):
+            cls.series[product] = SeriesDefinition.objects.create(
+                authority=cls.authority, product=product, family=family,
+                units="MW", description="Synthetic initial selection fixture")
+        cls.artifact = SourceArtifact.objects.create(sha256="a" * 64, byte_size=123)
+        config = {"kind": "synthetic-initial-selection"}
+        now = timezone.now()
+        cls.import_run = ImportRun.objects.create(
+            artifact=cls.artifact, parser_name="synthetic", parser_version="1",
+            configuration=config, configuration_sha256=configuration_identity(config)[1],
+            status="succeeded", started_at=now, finished_at=now, record_count=168)
+        cls.hours = AuthorityHour.objects.bulk_create([
+            AuthorityHour(authority=cls.authority, interval_start_utc=START + timedelta(hours=i))
+            for i in range(168)])
+        cls.records = SourceRecord.objects.bulk_create([
+            SourceRecord(import_run=cls.import_run, locator=f"synthetic-row:{i}",
+                         original_locator={"row": str(i)}, raw_payload={"D": str(100 + i), "DF": str(110 + i)})
+            for i in range(168)])
+        for product, model, offset in (("D", DemandObservation, 100), ("DF", PublishedForecastObservation, 110)):
+            model.objects.bulk_create([
+                model(series=cls.series[product], authority_hour=hour, source_record=record,
+                      source_value_field=product, value_mw=offset + i)
+                for i, (hour, record) in enumerate(zip(cls.hours, cls.records, strict=True))])
+
+    def issue(self):
+        return QualityIssue.objects.create(series=self.series["D"], authority_hour=self.hours[0],
+                                           code="anomaly", message="Synthetic issue", created_at=timezone.now())
+
+    def alternative(self, value="100"):
+        record = SourceRecord.objects.create(import_run=self.import_run, locator="synthetic-alternative",
+                                            raw_payload={"D": value}, original_locator={"row": "alternative"})
+        return DemandObservation.objects.create(
+            series=self.series["D"], authority_hour=self.hours[0], source_record=record,
+            source_value_field="D", value_mw=int(value))
+
+    def decide(self, candidate=None, outcome="selected"):
+        return record_decision(
+            series=self.series["D"], authority_hour=self.hours[0], outcome=outcome,
+            reviewed_evidence=evidence_snapshot(series=self.series["D"], authority_hour=self.hours[0]),
+            reviewer="Synthetic unrelated review", reason="Synthetic earlier decision",
+            candidate=candidate)
+
+    def assert_blocked(self, message=None):
+        count = SelectionDecision.objects.count()
+        with self.assertRaises(initial_selection.InitialSelectionError) as error:
+            self.apply()
+        if message:
+            self.assertIn(message, str(error.exception))
+        self.assertEqual(SelectionDecision.objects.count(), count)
+
+    def test_export_is_read_only_complete_ordered_and_contains_shared_lineage(self):
+        with CaptureQueriesContext(connection) as queries:
+            summary = self.export()
+        self.assertFalse(any(q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "REPLACE")) for q in queries))
+        report = self.report()
+        self.assertEqual(summary["sha256"], digest(self.path))
+        self.assertEqual((report["summary"]["expected_keys"], report["summary"]["blocked_keys"]), (336, 0))
+        self.assertEqual([(e["interval_start_utc"], e["product"]) for e in report["entries"]],
+                         sorted((e["interval_start_utc"], e["product"]) for e in report["entries"]))
+        entry = report["entries"][0]
+        self.assertEqual(entry["candidates"][0]["value_mw"], 100)
+        self.assertEqual(entry["evidence"]["candidate_ids"], [entry["candidates"][0]["id"]])
+        self.assertEqual(report["source_records"][0]["raw_payload"], {"D": "100", "DF": "110"})
+        self.assertEqual(report["imports"][0]["configuration"], self.import_run.configuration)
+        self.assertEqual(report["artifacts"][0]["sha256"], "a" * 64)
+        self.assertIsNone(entry["latest_decision"])
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_export_refuses_overwrite_and_unwritable_path(self):
+        self.export()
+        before = self.path.read_bytes()
+        with self.assertRaises(initial_selection.InitialSelectionError):
+            self.export()
+        self.assertEqual(self.path.read_bytes(), before)
+        with self.assertRaises(initial_selection.InitialSelectionError):
+            initial_selection.export_review(self.workspace / "absent-directory" / "review.json")
+
+    def test_export_and_apply_commands_work_from_another_directory(self):
+        output = io.StringIO()
+        with chdir(self.workspace):
+            call_command("review_eia_selection", "--export", str(self.path), stdout=output)
+        self.assertEqual(json.loads(output.getvalue())["sha256"], digest(self.path))
+        output = io.StringIO()
+        call_command("review_eia_selection", "--apply", str(self.path), "--reviewed-sha256", digest(self.path),
+                     "--reviewer", "Synthetic CLI reviewer", "--reason", "Synthetic CLI review", stdout=output)
+        self.assertEqual(json.loads(output.getvalue())["created_decisions"], 336)
+
+    def test_apply_and_exact_replay_preserve_history_and_counts(self):
+        self.export()
+        result = self.apply()
+        self.assertEqual((result["created_decisions"], result["reused"]), (336, False))
+        before = list(SelectionDecision.objects.order_by("pk").values())
+        reused = self.apply()
+        self.assertEqual((reused["created_decisions"], reused["verified_decisions"], reused["reused"]), (0, 336, True))
+        self.assertEqual(before, list(SelectionDecision.objects.order_by("pk").values()))
+        self.assertTrue(all(d["reviewer"] == "Synthetic workflow test" and digest(self.path) in d["reason"] for d in before))
+
+    def test_reviewer_reason_and_digest_are_required_before_writes(self):
+        self.export()
+        for overrides in ({"reviewer": None}, {"reviewer": " "}, {"reviewer": 1},
+                          {"reviewer": "x" * 121}, {"reason": None}, {"reason": "\t"},
+                          {"reason": True}, {"reviewed_sha256": None}, {"reviewed_sha256": "bad"},
+                          {"reviewed_sha256": "0" * 64}):
+            with self.subTest(overrides=overrides), self.assertRaises(initial_selection.InitialSelectionError):
+                self.apply(**overrides)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_changed_bytes_fail_even_when_json_meaning_is_unchanged(self):
+        original = self.export()["sha256"]
+        self.path.write_bytes(self.path.read_bytes() + b"\n")
+        with self.assertRaisesMessage(initial_selection.InitialSelectionError, "does not match"):
+            self.apply(reviewed_sha256=original)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_invalid_json_duplicate_fields_nonfinite_unknown_schema_and_unreadable_file(self):
+        for data in (b"{", b"\xff", b"[]", b'{"schema_version":"unknown"}',
+                     b'{"schema_version":null,"schema_version":null}', b'{"x":NaN}', b'{"x":Infinity}'):
+            with self.subTest(data=data):
+                self.path.write_bytes(data)
+                self.assert_blocked()
+        with self.assertRaises(initial_selection.InitialSelectionError):
+            initial_selection.apply_review(self.workspace / "absent", reviewed_sha256="0" * 64,
+                                           reviewer="Synthetic", reason="Synthetic")
+
+    def test_edited_report_subsets_duplicates_foreign_keys_and_types_are_rejected(self):
+        self.export()
+        original = self.report()
+        variants = []
+        for field, value in (("entries", original["entries"][:-1]), ("entries", []),
+                             ("scope", {"authority": "ERCO"}), ("unknown", "extra"),
+                             ("schema_version", True), ("source_records", []), ("artifacts", [])):
+            report = deepcopy(original)
+            report[field] = value
+            variants.append(report)
+        for field, value in (("series_id", 999999), ("authority_hour_id", True),
+                             ("interval_start_utc", "2025-07-14T00:00:00Z"), ("decision_count", False),
+                             ("candidates", []), ("unknown", "extra")):
+            report = deepcopy(original)
+            report["entries"][0][field] = value
+            variants.append(report)
+        report = deepcopy(original)
+        report["entries"][1] = deepcopy(report["entries"][0])
+        variants.append(report)
+        for index, report in enumerate(variants):
+            with self.subTest(index=index):
+                self.write(report)
+                self.assert_blocked()
+
+    def test_missing_candidates_are_visible_and_block_the_whole_batch(self):
+        DemandObservation.objects.filter(authority_hour=self.hours[0]).delete()  # Isolated fixture only.
+        self.export()
+        self.assertEqual(self.report()["summary"]["missing_candidate_keys"], 1)
+        self.assert_blocked("missing_candidate")
+
+    def test_missing_spine_hours_are_reported_without_inventing_rows(self):
+        # Deliberate isolated fixture removal; never a supported repair operation.
+        DemandObservation.objects.filter(authority_hour=self.hours[0]).delete()
+        PublishedForecastObservation.objects.filter(authority_hour=self.hours[0]).delete()
+        self.hours[0].delete()
+        self.export()
+        self.assertEqual(self.report()["summary"]["missing_hour_keys"], 2)
+        self.assert_blocked("missing_hour")
+        self.assertEqual(AuthorityHour.objects.count(), 167)
+
+    def test_quality_issue_is_visible_with_details_and_blocks(self):
+        issue = self.issue()
+        self.export()
+        self.assertEqual(self.report()["entries"][0]["quality_issues"][0]["id"], issue.pk)
+        self.assert_blocked("quality_issues")
+
+    def test_equal_valued_alternative_is_not_automatically_selected(self):
+        self.alternative()
+        self.export()
+        self.assertEqual(self.report()["summary"]["multiple_candidate_keys"], 1)
+        self.assertEqual(self.report()["summary"]["conflicting_value_keys"], 0)
+        self.assert_blocked("multiple_candidates")
+
+    def test_different_valued_alternative_blocks_without_requiring_an_issue(self):
+        self.alternative("999")
+        self.export()
+        self.assertEqual(self.report()["summary"]["conflicting_value_keys"], 1)
+        self.assert_blocked("multiple_candidates")
+
+    def test_pending_import_blocks_without_selection(self):
+        ImportRun.objects.filter(pk=self.import_run.pk).update(status="pending", finished_at=None)
+        self.export()
+        self.assert_blocked("import_not_succeeded")
+
+    def test_failed_import_blocks_without_selection(self):
+        ImportRun.objects.filter(pk=self.import_run.pk).update(status="failed")
+        self.export()
+        self.assert_blocked("import_not_succeeded")
+
+    def test_existing_decision_is_exported_but_report_is_not_an_initial_approval(self):
+        self.decide(outcome="excluded")
+        self.export()
+        entry = self.report()["entries"][0]
+        self.assertEqual(entry["latest_decision"]["outcome"], "excluded")
+        self.assertIn("prior_decision", entry["blockers"])
+        self.assert_blocked()
+
+    def test_evidence_added_after_export_is_stale(self):
+        self.export()
+        self.alternative()
+        self.assert_blocked("stale")
+
+    def test_issue_added_after_export_is_stale(self):
+        self.export()
+        self.issue()
+        self.assert_blocked("stale")
+
+    def test_payload_changed_with_unchanged_candidate_ids_is_stale(self):
+        self.export()
+        SourceRecord.objects.filter(pk=self.records[0].pk).update(raw_payload={"D": "100", "DF": "110", "new": "evidence"})
+        self.assert_blocked("stale")
+
+    def test_import_identity_and_status_changes_are_stale(self):
+        self.export()
+        ImportRun.objects.filter(pk=self.import_run.pk).update(parser_version="changed")
+        self.assert_blocked("stale")
+        ImportRun.objects.filter(pk=self.import_run.pk).update(parser_version="1", status="failed")
+        self.assert_blocked("stale")
+
+    def test_intervening_review_does_not_get_overwritten(self):
+        self.export()
+        self.decide(DemandObservation.objects.get(authority_hour=self.hours[0]))
+        self.assert_blocked("Unrelated")
+
+    def test_injected_mid_batch_database_error_rolls_back_all_new_decisions(self):
+        self.export()
+        calls = 0
+
+        def fail_after_first(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                raise IntegrityError("Synthetic write failure")
+            return record_decision(*args, **kwargs)
+
+        with patch.object(initial_selection, "record_decision", side_effect=fail_after_first):
+            with self.assertRaises(IntegrityError):
+                self.apply()
+        self.assertEqual(calls, 3)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_new_evidence_during_application_rolls_back_decisions_and_new_issue(self):
+        self.export()
+        calls = 0
+
+        def add_late_evidence(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            result = record_decision(*args, **kwargs)
+            if calls == 336:
+                self.issue()  # Change a key already processed, exercising final batch verification.
+            return result
+
+        with patch.object(initial_selection, "record_decision", side_effect=add_late_evidence):
+            self.assert_blocked("stale")
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+        self.assertEqual(QualityIssue.objects.count(), 0)
+
+    def test_changed_payload_during_batch_is_detected_by_final_comparison(self):
+        self.export()
+        calls = 0
+
+        def change_late_payload(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            result = record_decision(*args, **kwargs)
+            if calls == 336:
+                SourceRecord.objects.filter(pk=self.records[0].pk).update(raw_payload={"D": "100", "DF": "110", "note": "changed"})
+            return result
+
+        with patch.object(initial_selection, "record_decision", side_effect=change_late_payload):
+            self.assert_blocked("stale")
+        self.records[0].refresh_from_db()
+        self.assertNotIn("note", self.records[0].raw_payload)
+
+    def test_replay_rejects_different_reviewer_reason_mixed_state_and_intervening_history(self):
+        self.export()
+        self.apply()
+        original = list(SelectionDecision.objects.values())
+        for overrides in ({"reviewer": "Another synthetic reviewer"}, {"reason": "Different reason"}):
+            with self.subTest(overrides=overrides), self.assertRaises(initial_selection.InitialSelectionError):
+                self.apply(**overrides)
+        self.assertEqual(original, list(SelectionDecision.objects.values()))
+        self.decide(DemandObservation.objects.get(authority_hour=self.hours[0]))
+        self.assert_blocked("intervening")
+        # Deliberately simulate isolated partial/corrupt state; no supported deletion API.
+        SelectionDecision.objects.filter(series=self.series["D"], authority_hour=self.hours[0]).delete()
+        self.assert_blocked("Mixed")
+
+    def test_post_application_export_shows_history_and_cannot_replace_original_for_replay(self):
+        self.export()
+        self.apply()
+        later = self.workspace / "after.json"
+        result = initial_selection.export_review(later)
+        self.assertEqual(result["summary"]["prior_decision_keys"], 336)
+        with self.assertRaises(initial_selection.InitialSelectionError):
+            initial_selection.apply_review(later, reviewed_sha256=digest(later), reviewer="Synthetic workflow test",
+                                           reason="Synthetic reviewed fixture")
+        self.assertEqual(SelectionDecision.objects.count(), 336)
+
+    def test_commands_reject_wrong_options_and_translate_failures(self):
+        with self.assertRaises(CommandError):
+            call_command("review_eia_selection", "--export", str(self.path), "--reviewer", "Synthetic", stdout=io.StringIO())
+        self.assertFalse(self.path.exists())
+        self.export()
+        with self.assertRaises(CommandError):
+            call_command("review_eia_selection", "--apply", str(self.path), stdout=io.StringIO())
+        with patch.object(initial_selection, "record_decision", side_effect=IntegrityError("Synthetic SQL failure")):
+            with self.assertRaisesMessage(CommandError, "No retry"):
+                call_command("review_eia_selection", "--apply", str(self.path), "--reviewed-sha256", digest(self.path),
+                             "--reviewer", "Synthetic", "--reason", "Synthetic", stdout=io.StringIO())
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+
+class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
+    def test_authentic_week_selected_pairs_replay_import_reuse_and_later_staleness(self):
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        paths = (directory / "balance.csv.gz", directory / "records.json", directory / "retrieval.json")
+        summary = import_slice(*paths, base_dir=settings.BASE_DIR)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+        report_summary = self.export()
+        self.assertEqual(report_summary["summary"]["blocked_keys"], 0)
+        self.apply()
+        before = list(SelectionDecision.objects.order_by("pk").values())
+        self.apply()
+        self.assertEqual(before, list(SelectionDecision.objects.order_by("pk").values()))
+        pairs = []
+        definitions = {s.product: s for s in SeriesDefinition.objects.all()}
+        for hour in AuthorityHour.objects.order_by("interval_start_utc"):
+            demand, d_reason = current_selection(series=definitions["D"], authority_hour=hour)
+            forecast, f_reason = current_selection(series=definitions["DF"], authority_hour=hour)
+            self.assertEqual((d_reason, f_reason), ("selected", "selected"))
+            pairs.append((hour, demand, forecast))
+        self.assertEqual(len(pairs), 168)
+        hour, demand, forecast = pairs[0]
+        self.assertEqual((hour.interval_start_utc, demand.value_mw, forecast.value_mw), (START, 43926, 46798))
+        self.assertEqual(demand.source_record.locator, "eia930-balance-csv-v1:parent-record:216567")
+        self.assertEqual(demand.source_record_id, forecast.source_record_id)
+        self.assertEqual(demand.source_record.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
+        reused = import_slice(*paths, base_dir=settings.BASE_DIR)
+        self.assertEqual(reused["run_id"], summary["run_id"])
+        self.assertTrue(reused["reused"])
+        self.assertEqual(before, list(SelectionDecision.objects.order_by("pk").values()))
+        self.assertEqual(current_selection(series=definitions["D"], authority_hour=hour)[1], "selected")
+        QualityIssue.objects.create(series=definitions["D"], authority_hour=hour,
+                                    code="anomaly", message="Synthetic later review evidence", created_at=timezone.now())
+        self.assertEqual(current_selection(series=definitions["D"], authority_hour=hour), (None, "stale_evidence"))
+        with self.assertRaises(initial_selection.InitialSelectionError):
+            self.apply()
+        self.assertEqual(SelectionDecision.objects.count(), 336)
+
+    def test_export_without_import_stops_without_creating_data_or_file(self):
+        with self.assertRaises(initial_selection.InitialSelectionError):
+            self.export()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(Authority.objects.count(), 0)
