@@ -1,0 +1,4 @@
+# Preserve the exact source/sidecar bytes hashed under ADR-0026.
+/balance.csv.gz -text
+/records.json -text
+/retrieval.json -text

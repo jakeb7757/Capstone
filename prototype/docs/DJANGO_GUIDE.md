@@ -1,10 +1,10 @@
 # GridForecast Django guide
 
-This guide describes the current runtime, authority/hour and provenance models, configuration identity, separate D/DF candidates and explicit revision selection. Source-file importers, weather, analytical results, views and templates remain later work. It does not certify student understanding; explanations and practical attempts are logged separately in [AI_LOG.md](../../AI_LOG.md).
+This guide describes the runtime/models, separate D/DF candidates, explicit selection and the bounded authentic EIA package/build/import workflow. Weather, persisted analytical results, views and templates remain later work. It does not certify student understanding; explanations and practical attempts are logged separately in [AI_LOG.md](../../AI_LOG.md).
 
 ## Management entry point and settings
 
-From `prototype/`, running `python manage.py check` starts [manage.py](../manage.py). Its `main()` sets `DJANGO_SETTINGS_MODULE` to `config.settings` unless the process has already set it, then passes command-line arguments to Django's `execute_from_command_line`. Django loads [config/settings.py](../config/settings.py) and registers the installed application before running the selected command. `check`, `migrate`, and `runserver` are Django commands; GridForecast adds no custom commands yet.
+From `prototype/`, running `python manage.py check` starts [manage.py](../manage.py). Its `main()` sets `DJANGO_SETTINGS_MODULE` to `config.settings` unless the process has already set it, then passes command-line arguments to Django's `execute_from_command_line`. Django loads [config/settings.py](../config/settings.py) and registers the installed application before running the selected command. `check`, `migrate`, and `runserver` are Django commands. GridForecast now adds the thin `build_eia_slice` and `import_eia_slice` management commands described below.
 
 `BASE_DIR` is the `prototype/` directory calculated from the settings file's location. SQLite uses `BASE_DIR / "db.sqlite3"`, so its path is independent of the caller's working directory. The database is a generated local artifact, excluded by the root [.gitignore](../../.gitignore), under [ADR-0002](decisions/pr-phase0-design/0002-sqlite-database.md).
 
@@ -78,7 +78,7 @@ Database uniqueness enforces content/retrieval/import/locator keys; SQLite also 
 
 [0002_source_provenance.py](../gridforecast/migrations/0002_source_provenance.py) depends on 0001_initial. Django generated four CreateModel and four AddConstraint operations. Its SQLite SQL includes transactional table rebuilds to add constraints; these are schema operations, not source-data seeding or a custom cleanup task. Forward application succeeded on the empty ordinary database, which still has zero rows in all six models after tests.
 
-This read-only query follows a record to its logical import/content and obtains retrieval evidence separately. It returns no rows in the current ordinary database:
+This read-only query follows a record to its logical import/content and obtains retrieval evidence separately. Its synthetic-csv filter does not match the authentic EIA parser now used in the ordinary database:
 
 ```python
 from gridforecast.models import SourceRecord
@@ -121,7 +121,7 @@ A SelectionDecision contains series/hour/positive sequence, outcome, typed candi
 
 A new candidate or key-scoped issue makes a selected snapshot stale, including an equivalent-valued source revision. Explicit conflict review can choose one candidate while retaining every alternative and issue; it does not waive coverage/physical-quality gates. No mutable is_selected flag/current-pointer cache duplicates the history. There is no update/delete service for history, but arbitrary ORM/SQL can bypass that workflow; PROTECT prevents deletion of referenced parents rather than every possible ledger edit.
 
-This example is a **read-only query**, not a source import or selection approval. It returns no rows in the ordinary empty database:
+This example is a **read-only query**, not a source import or selection approval. After the EIA import the series/hours exist, but current_selection returns no candidate until explicit revision review:
 
 ```python
 from gridforecast.models import AuthorityHour, SeriesDefinition
@@ -144,6 +144,55 @@ Pair selected D and DF by the same AuthorityHour, after resolving each series se
 [0003_electricity_selection.py](../gridforecast/migrations/0003_electricity_selection.py) depends on 0002. Django generated five CreateModel, two AddField and nine AddConstraint operations. The delayed series foreign keys and SQLite's generated table rebuild/copy SQL are schema construction, not a custom source-data transformation. No RunPython, RunSQL, seed or source-data operation is present. Forward migration applied successfully to the empty ordinary database; the isolated test database also built 0001–0003 from empty. All eleven ordinary model counts remained zero after tests.
 
 On Windows/Python 3.12.14/SQLite 3.53.1, pip check, Django check, generated-migration/SQL inspection, migrate --plan, migrate --noinput and no-drift check passed. The exact combined five-module command in [the Task C plan](PHASE1_OBSERVATION_SELECTION_PLAN.md) ran **92 tests in 1.305s, OK**: prior 48 plus 44 Task C tests. Tests cover integer boundaries/raw evidence, keys and validation bypass, idempotency/conflicts, current-selection freshness, explicit resolution/exclusion, import status, atomic rollback, protected lineage and DST-safe pairing. No agent test failed. The student supplied scoped answers, explained the deliberate equal-value fixture failure and reported a restored **92-test pass in 1.256s**. This is separate student evidence, not another agent run. The student confirmed full/staged diff inspection and explicitly authorized commit, push and draft PR publication; actual outcomes follow in Git/PR records. This guide does not certify broader understanding.
+
+## Bounded EIA management commands and source trace
+
+Approved [ADRs 0026/0027](decisions/pr-phase1-eia-import/README.md) and the [implementation plan/results](PHASE1_EIA_IMPORT_PLAN.md) add two commands without changing models/migrations/settings/URLs or existing registration/selection behavior. The [development package](../data/development/eia-swpp-2025-07-07_2025-07-14/README.md) is authentic saved SWPP data, clearly separate from synthetic tests and the required later full-study package.
+
+[build_eia_slice.py](../gridforecast/management/commands/build_eia_slice.py) parses four explicit construction arguments, delegates to build_slice and prints JSON or a CommandError. [import_eia_slice.py](../gridforecast/management/commands/import_eia_slice.py) resolves default package paths under settings.BASE_DIR, delegates to import_slice and prints JSON or a sanitized error code/locator. Django discovers these files through the application's management/commands package; no view, import-time hook or server launch triggers data loading.
+
+### Raw-byte package and UTC conversion
+
+[eia_csv.py](../gridforecast/ingestion/eia_csv.py) implements the bounded source contract. csv_records captures each original logical CSV byte span and physical start/end line numbers while standard-library csv.reader handles quoted fields/multiline records. Header is logical record 1, first data record 2. UTF-8, optional first BOM and LF/CRLF are supported; structural/header/width/encoding errors stop. Fields remain strings, including blank cells. The whole row/header bytes are preserved in gzip rather than rewritten from normalized values.
+
+interval_start explicitly decodes numeric date/time and English AM/PM, constructs an aware UTC ending instant and subtracts one hour. It does not consult local timezone labels or the computer's locale. The target hour is a canonical interval start, never an inferred forecast issue timestamp. Fixed scope filtering follows this conversion, so the ending label July 14 00:00Z correctly belongs to the final July 13 interval.
+
+The builder hashes the same parent stream used for extraction, verifies acquisition hash/size and the supplied expected hash, then creates a gzip with stable headers, records.json and retrieval.json. It checks all existing target files before writing, refuses different bytes and reuses matching outputs. A matching partial construction can be completed; this does not imply partial database-import recovery. Parent files are never changed/copied into Git. Compression headers are stable, but different zlib encoders need not produce identical deflate bytes; recorded stored/uncompressed hashes make that difference visible.
+
+records.json binds scope, compressed/uncompressed hashes/sizes, header, contracts and parent/extract mappings. Its exact hash is a transformation input. retrieval.json separately records real parent acquisition metadata; its hash is retained as acquisition evidence and does not change the logical parser identity. The parent gets a SourceArtifact/SourceRetrieval; the locally derived gzip gets a separate SourceArtifact with no invented official download. Offline validation proves package consistency, not independent access to the original parent or historical vintage authenticity.
+
+The dataset-local [.gitattributes](../data/development/eia-swpp-2025-07-07_2025-07-14/.gitattributes), explicitly approved November 14, sets -text for only balance.csv.gz, records.json and retrieval.json. This prevents Git newline conversion from changing exact hashed inputs. Before the fix, actual core.autocrlf=true checkout filtering changed both JSON hashes; afterward all three hashes matched under three Git configurations (nine comparisons). No data/transform/code/Git-config change or new full application test run was needed; this verifies Git filtering rather than native macOS/Linux execution.
+
+### Status transactions and reuse
+
+[eia_import.py](../gridforecast/ingestion/eia_import.py) uses existing model validation/keys. It rejects an enclosing transaction, because one outer rollback would erase the intended durable run record. It first validates package schemas/hashes, then a short transaction compares/registers parent/extract/real retrieval evidence and a pending logical ImportRun. Parser name/version and material configuration digest form the existing ADR-0023 identity. URL/time/acquisition-only changes are excluded; another real receipt can be retained without another logical transformation.
+
+A separate atomic load validates/reuses the SWPP authority/series definitions, ensures the 168-hour expected spine and saves every source record. The two register_candidate calls per row keep D and DF distinct. Invalid/missing/fractional/out-of-range inputs retain raw records/issues; absent source hours remain spine-only and are reported. The executor marks succeeded with summary/counts **inside the same load transaction**. It creates no SelectionDecision, so successful processing alone does not make observations analytically selected.
+
+On an ordinary exception, that load block rolls back new rows and a separate transaction records failed status with a sanitized error/locator. Previously existing evidence is preserved. KeyboardInterrupt/process loss or an unavailable failure-status write can leave pending. Failed/pending identities are refused, with no reset, retry, deletion or silent new timestamp-based identity. The supported workflow is serialized local writes, not an operational recovery service.
+
+For succeeded reuse, _load_or_verify checks original configuration, source payloads/locators, expected hour/series identities, exact normalized candidates and required numeric-rejection issues against the package. It rejects extra/missing/contradictory imported records/candidates. Later legitimate QualityIssue/SelectionDecision history is preserved; original summary/conflict count/timestamps are not rewritten as current analysis. The returned reused flag changes only the output. Arbitrary ORM/SQL can bypass model validation; these checks do not create tamper-proof historical storage.
+
+### Concrete ordinary-database trace
+
+The authentic build/import/reimport passed on Windows. The following query uses the run_id printed by the command (1 in the verified initial ordinary import); do not assume a later machine has the same primary key:
+
+```python
+from gridforecast.models import DemandObservation, PublishedForecastObservation, SourceRecord
+
+run_id = 1  # Replace with the logical run_id printed by your command.
+record = SourceRecord.objects.get(
+    import_run_id=run_id,
+    locator="eia930-balance-csv-v1:parent-record:216567",
+)
+demand = DemandObservation.objects.get(source_record=record)
+forecast = PublishedForecastObservation.objects.get(source_record=record)
+original_ending = record.raw_payload["UTC Time at End of Hour"]
+```
+
+Verified values: source ending `07/07/2025 1:00:00 AM`; canonical start 2025-07-07T00:00Z; D=43,926 MW; archived DF=46,798 MW. The original_locator links parent record/physical line 216567 and extract record 2 to the parent hash. SourceRecord → ImportRun → gzip artifact and configuration/record map identify the extract; the parent hash resolves its separate official acquisition evidence. These are source-to-ORM facts, not a persisted error calculation or browser trace.
+
+The empty ordinary database became one authority, 168 expected hours, two artifacts, one retrieval/run, two series, 168 raw records, 168 D and 168 DF candidates, zero issues/decisions. The identical rerun reused the same identity, row counts, started/finished timestamps and stored summary. The isolated combined suite ran **124 tests in 13.341s, OK** (32 new plus prior 92); an independent audit also compared original parent spans with every compressed row. No new schema/dependency; no weather/analysis/HTTP/regression/full-study/native macOS/Linux execution. Scoped student answers, the explained changed-fixture failure and a restored **124-test student pass in 11.152s** are recorded separately from agent checks; full generated diff review is confirmed; staged follow-up inspection is confirmed.
 
 ## HTTP request path
 
