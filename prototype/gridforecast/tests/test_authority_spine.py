@@ -12,6 +12,7 @@ from gridforecast.models import (
     Authority, AuthorityHour, ImportRun, SourceArtifact, SourceRecord, SourceRetrieval,
     DemandObservation, PublishedForecastObservation, QualityIssue, SelectionDecision,
     SeriesDefinition,
+    WeatherObservation, WeatherStation,
 )
 
 
@@ -29,12 +30,12 @@ class AuthoritySpineTests(TestCase):
             code="MISO", name="Test MISO", operating_clock="UTC-05:00"
         )
 
-    def test_django_discovers_the_eleven_declared_models(self):
+    def test_django_discovers_the_thirteen_declared_models(self):
         self.assertEqual(
             set(apps.get_app_config("gridforecast").get_models()),
             {Authority, AuthorityHour, SourceArtifact, SourceRetrieval, ImportRun, SourceRecord,
              SeriesDefinition, DemandObservation, PublishedForecastObservation, QualityIssue,
-             SelectionDecision},
+             SelectionDecision, WeatherStation, WeatherObservation},
         )
 
     def test_duplicate_authority_code_is_rejected_by_database(self):

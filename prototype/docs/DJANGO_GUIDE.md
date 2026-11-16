@@ -1,6 +1,6 @@
 # GridForecast Django guide
 
-This guide describes the runtime/models, separate D/DF candidates, explicit selection, the bounded authentic EIA package/build/import workflow and the separate initial-selection export/apply command. Weather, persisted analytical results, views and templates remain later work. It does not certify student understanding; explanations and practical attempts are logged separately in [AI_LOG.md](../../AI_LOG.md).
+This guide describes the runtime/models, separate D/DF candidates, explicit selection, the bounded authentic EIA package/build/import workflow, the separate initial-selection export/apply command and W1's weather report candidates. Weather import/hourly proxies, persisted analytical results, views and templates remain later work. It does not certify student understanding; explanations and practical attempts are logged separately in [AI_LOG.md](../../AI_LOG.md).
 
 ## Management entry point and settings
 
@@ -12,11 +12,11 @@ From `prototype/`, running `python manage.py check` starts [manage.py](../manage
 
 `USE_TZ=True` enables Django's aware-datetime handling, and `TIME_ZONE="UTC"` sets its default timezone. Authority models now expose the operating-clock mappings in ADR-0007. Source-specific EIA hour-ending conversion, raw-label retention and analytical daily grouping remain later ingestion/analysis work; the model does not subtract an hour from a supplied instant.
 
-## One application and six models
+## One application and model discovery
 
 `INSTALLED_APPS` contains only `gridforecast.apps.GridforecastConfig`, defined in [gridforecast/apps.py](../gridforecast/apps.py). Its `name` identifies the application package; `default_auto_field` declares BigAutoField surrogate keys. The project-level `DEFAULT_AUTO_FIELD` states the same convention. App registration does not create tables.
 
-[models/__init__.py](../gridforecast/models/__init__.py) exports Authority and AuthorityHour from [models/authorities.py](../gridforecast/models/authorities.py) plus SourceArtifact, SourceRetrieval, ImportRun and SourceRecord from [models/provenance.py](../gridforecast/models/provenance.py). Django imports this package when registering the app; explicit exports make all six classes discoverable. This follows Django's [model-package guidance](https://docs.djangoproject.com/en/5.2/topics/db/models/#organizing-models-in-a-package) and the approved module organization.
+[models/__init__.py](../gridforecast/models/__init__.py) explicitly imports all thirteen current models: two authority/hour models, four provenance models, three electricity models, two electricity quality/selection models and two weather models. Django imports this package when registering the app; the explicit imports make the model classes discoverable. The original authority and provenance classes live in [authorities.py](../gridforecast/models/authorities.py) and [provenance.py](../gridforecast/models/provenance.py); later components are described below. This follows Django's [model-package guidance](https://docs.djangoproject.com/en/5.2/topics/db/models/#organizing-models-in-a-package) and the approved module organization.
 
 Authority stores a unique code, display name and operating_clock. Its choices expose the three study authorities and two clock conventions; its clean() method gives a field-specific error for a mismatched clock. The database `authority_code_clock_valid` check permits only SWPP/ERCO with America/Chicago and MISO with UTC-05:00, including when model validation is bypassed. The operating_timezone property returns a ZoneInfo for Central or a standard-library fixed offset for MISO. Fixed EST remains UTC-05 in summer; America/New_York would impose the wrong DST rule.
 
@@ -45,7 +45,7 @@ hours = AuthorityHour.objects.filter(
 ).order_by("interval_start_utc")
 ```
 
-The independent target-window count must eventually be 168 for this development slice. A query count of expected hours is not observed-demand coverage; the final three-authority target-year spine is 26,280 expected intervals, with warm-up/boundary rows counted separately. No demand, forecast, weather or analysis tables exist yet.
+The independent target-window count must be 168 after the development electricity import. A query count of expected hours is not observed-demand coverage; the final three-authority target-year spine is 26,280 expected intervals, with warm-up/boundary rows counted separately. Later migrations now add demand, forecast and weather candidate tables; AnalysisRun remains unimplemented. The examples do not populate an empty local database.
 
 ## Source evidence and logical imports
 
@@ -214,6 +214,42 @@ The digest is a byte-identity check, not a signature or proof of human reading. 
 
 The seven-module verification command is in [README.md](../README.md); **153 tests passed in 111.544s** on Windows, including 29 new tests, with check/no-drift passing. A scoped student replay answer, changed-fixture exercise and restored **153-test student pass in 40.635s** are separately recorded; the fixture is restored. Jake Burleson confirmed full generated-diff review and explicitly approved the report/digest with his name and reason "Review required before commit and push". The ordinary application created **336 decisions**, verified **168 selected D/DF pairs** and the source anchor, and exact replay created zero decisions while preserving every event field/ID/timestamp. Other model counts and the original report bytes are unchanged. The original report's zero prior-decision count describes the export before application. Actual report path/digest, authorization and results are in the [task ADR](decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) and root log. Staged inspection and explicit commit/push authorization are confirmed; actual Git outcomes are reported separately. This evidence does not certify broader understanding or scientific quality/vintage gates.
 
+## Weather report candidates (W1)
+
+[Approved ADR-0029 and its concrete W1 plan](decisions/pr-phase1-weather-schema/0029-weather-report-schema.md) govern [models/weather.py](../gridforecast/models/weather.py), [migration 0004](../gridforecast/migrations/0004_weather_reports.py) and [synthetic weather tests](../gridforecast/tests/test_weather.py). WeatherStation stores only a unique exact `ghcnh_id`. It has no seeded airport aliases or inferred coordinates. Original station descriptions/coordinates remain on SourceRecord until a later reviewed versioned mapping task.
+
+WeatherObservation stores `station`, a one-to-one `source_record`, `observed_at_utc`, `report_type`, `source_code` and `source_station_id`. The last three agree with the temperature-specific source attributes and preserve empty strings/whitespace. One source row can supply only one temperature candidate; separate rows or logical imports can retain equal or conflicting reports at the same station/time. There is no selected pointer or uniqueness on station/time/report identity alone.
+
+During `full_clean()`, WeatherObservation.clean fetches the current station and SourceRecord and requires the declared raw fields to be strings. It compares Station_ID and temperature report/source identifiers exactly. Year/Month/Day/Hour/Minute must contain ASCII decimal digits identifying a valid UTC minute; the constructed aware UTC datetime must equal `observed_at_utc`. An equivalent aware offset is accepted, while naive instants and second/microsecond differences are rejected. Weather points are not electricity hour-ending labels: 00:53Z remains 00:53Z. Values outside the July week are permitted for later warm-up/full-study work.
+
+The raw temperature, measurement and quality strings are required to remain present, but this schema does not parse their values, apply QC, record weather issues or approve a revision. A blank or flagged report can be retained without becoming an eligible StationHour. Existing QualityIssue and SelectionDecision remain electricity-only. Later import, weather revision review and ADR-0008's hourly selection/composites need separate approved tasks.
+
+The existing immutable-evidence helper checks persisted station/candidate fields during explicit validation. `save()`, `update()` and arbitrary SQL do not call `full_clean()`. Unique station IDs, one-to-one source-record identity and foreign keys are database-enforced; raw agreement, timestamp awareness and evidence-change validation are application boundaries. PROTECT stops supported ORM deletion of referenced stations/source records. This is the same documented limitation as existing provenance/electricity models, not tamper-proof storage.
+
+The schema-only migration creates two tables, their protected relationships/unique keys and the `(station_id, observed_at_utc)` index `weather_station_time_idx`. It depends on 0003 and has no data migration. This local macOS database began at 0001 with two empty tables; the previously reported ordinary electricity import/selection was in the Windows environment. Actual forward-migration results belong to the W1 ADR/log, not an assumption that those Windows rows exist here.
+
+After approved weather import exists, a bounded report query can follow a candidate back to its source without multiplying by electricity hours:
+
+```python
+from datetime import UTC, datetime, timedelta
+from gridforecast.models import WeatherObservation
+
+start = datetime(2025, 7, 7, tzinfo=UTC)
+reports = WeatherObservation.objects.select_related(
+    "station", "source_record__import_run__artifact",
+).filter(
+    observed_at_utc__gte=start,
+    observed_at_utc__lt=start + timedelta(hours=1),
+).order_by("station__ghcnh_id", "observed_at_utc", "pk")
+for report in reports:
+    raw_temperature = report.source_record.raw_payload["temperature"]
+    locator = report.source_record.original_locator
+```
+
+This query returns candidates, potentially several per station/hour, and is not an analytical selection. W1's ordinary weather tables remain empty. W2 must establish the exact source package/PSV contract before import, and W3 must resolve weather evidence and retain station-hour/proxy contributor lineage before analysis. The full eight-module verification command is in the README; a passing agent suite does not record student review or prove NOAA quality.
+
+W1's scoped student review now includes schema answers, a pre-run prediction, a temporary subtract-one-hour fixture edit and the resulting full_clean validation error. The student corrected the timezone-versus-instant explanation, restored the original expression and reported **177 tests in 16.311s, OK**. Agent read-only comparison confirmed restoration and unchanged tested code; no agent rerun was needed for these documentation acknowledgments. The student confirmed full generated-diff review and explicitly authorized commit/push. The student separately confirmed staged inspection; commit/push authority is already recorded. No PR publication is authorized. This evidence does not certify full Phase 1 understanding.
+
 ## HTTP request path
 
 `runserver 127.0.0.1:8000` starts Django's local development server. [config/wsgi.py](../config/wsgi.py) exposes Django's WSGI callable; [config/asgi.py](../config/asgi.py) exposes the ASGI callable. Both select `config.settings`. They are standard server interfaces; this task adds no hosting service.
@@ -233,7 +269,7 @@ There is no session/auth/message middleware because those applications are absen
 
 `TEMPLATES` uses DjangoTemplates with `APP_DIRS=True` for future templates inside installed apps. The request context processor is retained; auth/message processors are omitted. Django's default template autoescaping remains enabled, but no template has been created or rendered in this task.
 
-The approved later request path is URL → validated view → selector → ORM/persisted result → template. Imports and model fitting belong in management commands/services outside requests ([ADR-0001](decisions/pr-phase0-design/0001-django-framework.md)). A source-to-screen trace awaits the real data/import/analysis/page components; the eleven identity/evidence/selection tables cannot demonstrate it alone.
+The approved later request path is URL → validated view → selector → ORM/persisted result → template. Imports and model fitting belong in management commands/services outside requests ([ADR-0001](decisions/pr-phase0-design/0001-django-framework.md)). A source-to-screen trace awaits the real data/import/analysis/page components; the thirteen identity/evidence/selection/weather tables cannot demonstrate it alone.
 
 ## Verification and student review
 
