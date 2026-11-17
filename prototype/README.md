@@ -14,9 +14,11 @@ The bounded EIA development package and build/import commands are implemented un
 
 Initial electricity selection is implemented under [ADR-0028](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md). Jake Burleson reviewed the full diff and explicitly authorized the exported evidence report. Application created 336 decisions, producing 168 selected D/DF pairs; exact replay reused all events without changes. Agent and restored student suites both passed 153 tests. Staged-diff inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately.
 
-Approved [W1 / ADR-0029](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md) adds WeatherStation and source-linked WeatherObservation candidates with schema migration `0004_weather_reports`. These retain station/report identity and UTC observation points; temperature values and flags remain original SourceRecord text. Candidate registration does not select an hourly report or certify its quality. Weather import, review/proxies, persisted analysis and Django output remain later tasks.
+Approved [W1 / ADR-0029](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md) adds WeatherStation and source-linked WeatherObservation candidates with schema migration `0004_weather_reports`. These retain station/report identity and UTC observation points; temperature values and flags remain original SourceRecord text. Candidate registration does not select an hourly report or certify its quality. B2 now imports weather candidates as documented below; weather review/proxies, persisted analysis and Django output remain later tasks.
 
-The server starts, but `/` returns **404** because there are no application routes yet. The current thirteen-table schema does not yet provide weather acquisition, analysis, charts/dashboard or final full-study `review_demo`.
+B1 now aligns weather candidates with original NOAA `STATION` fields and adds nullable exact `temperature_tenths_c` storage under Approved ADRs 0031-0033. Migration `0005_weather_temperature` adds only that column; source text/QC remains unchanged, and parsing success does not select a report or certify weather quality. The [NOAA plan](docs/PHASE1_NOAA_IMPORT_PLAN.md) separates this candidate step from B2 package construction/import.
+
+The server starts, but `/` returns **404** because there are no application routes yet. The current thirteen-model schema and commands import the EIA and NOAA development packages. Analysis, charts/dashboard and final full-study preparation are not implemented; no `review_demo` command exists.
 
 The final application must demonstrate official sources → validated relational data → useful analysis → Django output (SS → DM → BA → SS). Without SS there is no acquisition or delivery, without DM there is no validated relational evidence, and without BA there is no forecast-reliability analysis. This scaffold does not yet demonstrate that chain. CN deployment/authentication remain one-year projections.
 
@@ -199,7 +201,7 @@ On Windows/Python 3.12.14/SQLite 3.53.1, all **153 tests passed in 111.544s** (2
 
 [WeatherStation and WeatherObservation](gridforecast/models/weather.py) implement the first small weather prerequisite under [ADR-0029 and its W1 plan](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md). Each station has an exact GHCNh identifier; each observation links one source row's temperature component to the station, its actual UTC minute and its report/source identifiers. Multiple raw rows can describe the same logical report and remain distinct candidates. The source-record one-to-one key prevents registering a single row twice. No airport-to-GHCNh mapping is seeded or guessed.
 
-Call `full_clean()` before saving a candidate to validate raw-field agreement and immutable evidence. Direct ORM/SQL writes can bypass those application checks; database uniqueness/foreign keys remain separate protections. Raw temperature/measurement/QC strings, including blanks and flagged/nonnumeric values, are preserved without conversion or an eligibility claim. See the [Django guide](docs/DJANGO_GUIDE.md#weather-report-candidates-w1) for the actual fields, migration and bounded query.
+Call `full_clean()` before saving a candidate to validate raw-field agreement and immutable evidence. Direct ORM/SQL writes can bypass those application checks; database uniqueness/foreign keys remain separate protections. Raw temperature/measurement/QC strings, including blanks and flagged/nonnumeric values, remain unchanged. B1 additionally stores an exact numeric encoding where representable, without an eligibility claim. See the [Django guide](docs/DJANGO_GUIDE.md#weather-report-candidates-w1) for the actual fields, migration and bounded query.
 
 From `prototype/`, after environment/secret setup, the complete W1 verification command is:
 
@@ -209,9 +211,51 @@ From `prototype/`, after environment/secret setup, the complete W1 verification 
 
 Windows uses `.venv/Scripts/python.exe`. On macOS/Python 3.12.16/SQLite 3.54.1, **177 tests passed in 16.323s**: 24 new synthetic weather tests plus the prior 153. No NOAA data was fetched or QC/hourly selection executed. Migration/check/no-drift results and review status are recorded in the task ADR and AI log. This macOS checkout initially had only migration 0001 and two empty tables; it does not contain the previously recorded Windows electricity imports/selections. Do not infer ordinary source-data presence from successful schema migrations or isolated tests.
 
+## Exact weather temperature candidates (B1)
+
+`parse_temperature_tenths()` in [temperature.py](gridforecast/ingestion/temperature.py) returns an integer in tenths Celsius and a diagnostic, or None with the reason numeric storage is unavailable. For example, source `27.8` stores 278 and `-4.0` stores -40. Empty/invalid/nonzero excess-precision/out-of-range values retain their original source text with NULL numeric storage; observed `0.0` stores 0. No rounding, float parsing or QC filtering occurs. Decode non-NULL values by dividing by ten before Celsius calculations/display.
+
+[WeatherObservation](gridforecast/models/weather.py) requires `STATION`, validates raw/numeric agreement through `full_clean()` and protects persisted candidate evidence through that supported boundary. Direct ORM/SQL writes can bypass validation. No separate numeric diagnostic column or electricity QualityIssue is created.
+
+Existing clones apply reviewed migration 0005 with the ordinary setup command `python manage.py migrate --noinput`; it adds a nullable column without backfill or source import. Before applying 0005 to a database that already contains legacy weather candidates, stop for their reviewed handling. Once 0005 is applied, normal launches reuse prepared rows. Approved W1 migration 0004 must also be applied where pending. No new dependencies or configuration are required.
+
+For focused verification from `prototype/` after environment/secret setup:
+
+```powershell
+.venv/Scripts/python.exe manage.py test gridforecast.tests.test_temperature gridforecast.tests.test_weather --verbosity 2
+.venv/Scripts/python.exe manage.py makemigrations --check --dry-run
+```
+
+POSIX uses `.venv/bin/python`. Actual B1 checks, database preservation and developer review status are in [AI_LOG.md](../AI_LOG.md). The new weather tests are synthetic candidate/numeric checks; the authentic NOAA package/import is now implemented in B2 below; QC/proxies remain W3 work.
+
+## Authentic NOAA development package and import (B2)
+
+The [fifteen-file NOAA package](data/development/noaa-swpp-2025-07-07_2025-07-14/README.md) contains authentic original headers and 769 raw reports for the fixed SWPP week: KOKC 261, KICT 243, KOMA 265. It includes parent-row manifests, complete original HOMR mapping responses and actual retrieval evidence. [Approved ADR-0034](docs/decisions/pr-phase1-noaa-import/0034-windows-source-recovery.md) records the bounded November 17 Windows recovery; all PSV hashes match the previously approved parents, while HOMR responses have newly recorded identities. This development week is not the final three-authority dataset.
+
+After ordinary environment/secret setup and `manage.py migrate --noinput`, import or verify reuse offline:
+
+```powershell
+.venv/Scripts/python.exe manage.py import_noaa_slice
+.venv/Scripts/python.exe manage.py import_noaa_slice
+```
+
+POSIX uses `.venv/bin/python`. `--package-dir <directory>` selects another complete package under the same contract. Ordinary import needs no network, API key, external source cache or model fitting. Django startup reuses the database and does not run these commands automatically.
+
+The importer prevalidates the entire package, then processes KOKC, KICT and KOMA as separate station transactions. Successful reuse compares raw records, locators, numeric candidates, membership and original summaries. A failed/pending run stops without repair or implicit retry. If a later station fails, earlier succeeded stations remain; the command reports `complete: false` and exits nonzero. Never interpret a succeeded station as a complete authority-weather proxy.
+
+Outputs are source-linked WeatherObservation candidates, including FM12, flagged, duplicate or numerically rejected reports where structurally interpretable. Numeric validity does not mean QC acceptance. No station-hour ranking, revision approval, mapping model or regional proxy is created. Existing electricity selections remain intact. Actual import/reimport and 225-test verification results are recorded in [AI_LOG.md](../AI_LOG.md).
+
+Offline reconstruction is separate from normal import:
+
+```powershell
+.venv/Scripts/python.exe manage.py build_noaa_slice --inputs-dir "<saved-six-response-cache>" --expected-sources "<frozen-expected-sources.json>" --output-dir "<new-package-directory>"
+```
+
+Inputs are the three original `GHCNh_<GHCNH-ID>_2025.psv` and `homr-<ICAO>.json` responses (for example, `homr-KOKC.json`), each with its original `.retrieval.json` sidecar, and explicit six-source expected identities. Exact filenames/sidecar schemas and accepted stations are defined in [noaa_psv.py](gridforecast/ingestion/noaa_psv.py). Construction preserves all in-window byte spans, checks all parent records, rejects changed hashes/ambiguous mappings and refuses conflicting output overwrites. The package includes its exact source identities, citations and new retrieval times. Missing original bytes stop exact reconstruction; do not substitute another vintage silently. Final full-study acquisition/orchestration remains separate work.
+
 ## Data, limitations, and next tasks
 
-The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. Initial electricity selection's export/apply workflow was reviewed and explicitly applied in the recorded Windows environment: 336 decisions support 168 selected pairs there. W1 adds the weather report schema; NOAA source packaging/import (W2), reviewed station-hour/proxy construction (W3), persisted analysis and Django delivery remain later tasks. Initial-selection staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately; see the [selection decision/results](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md), [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md), [weather sequence](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md#phase-1-weather-sequence) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
+The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. Initial electricity selection's export/apply workflow was reviewed and explicitly applied in the recorded Windows environment: 336 decisions support 168 selected pairs there. W1 adds the weather report schema and B1 adds exact temperature candidate storage; NOAA source packaging/import (B2) is now implemented. Reviewed station-hour/proxy construction (W3), persisted analysis and Django delivery remain later tasks. Initial-selection staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately; see the [selection decision/results](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md), [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md), [weather sequence](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md#phase-1-weather-sequence) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
 
 The final [ADR-0017](docs/decisions/pr-phase0-design/0017-data-evidence-packaging.md) / [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) contract requires committed full-study source extracts/manifests and official-source reconstruction tools. After dependencies are installed, `review_demo` must eventually prepare the full available 2025 three-authority data once and reuse persisted results on matching warm starts. It is planned, not runnable now. No external audit directory, API key, or prebuilt database will be an ordinary reviewer prerequisite.
 
@@ -226,3 +270,7 @@ Read the code-grounded [Django guide](docs/DJANGO_GUIDE.md), [implementation roa
 For the EIA import, Codex (GPT-6) implemented the developer-approved ADRs 0026/0027 and exact plan, including raw-byte packaging, commands, transaction/reuse services, synthetic/authentic tests, documentation and verification. Scoped student answers, a restored 124-test pass and full/staged diff review are recorded separately in AI_LOG.md. For initial selection, Codex implemented approved ADR-0028's service, command, isolated tests and documentation. Its scoped answer/practical exercise, restored 153-test student pass, full generated-diff review and explicit report approval are recorded. Codex executed the authorized ordinary application/replay/anchor checks. Staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately. No broader understanding is inferred.
 
 For W1, Codex (GPT-6) implemented approved ADR-0029's two weather models, generated migration, 24 synthetic tests, the discovery-only existing-test update and documentation. The student supplied scoped schema answers, a pre-run practical prediction, the deliberate timestamp-validation error, a corrected explanation and a restored **177-test pass in 16.311s**. Agent inspection confirmed restoration and that all five code/test/migration diffs match the original agent-tested patch. This is separate from the agent's 16.323s pass. The student confirmed full generated-diff review, explicitly authorized commit/push and then confirmed staged inspection. Actual Git outcomes are reported separately. Broader understanding is not inferred.
+
+For B1, Codex (GPT-6) implemented the approved STATION mapping correction, exact temperature helper/field, migration and synthetic tests, and updated the operational/learning documentation. Agent verification and pending developer practical/diff review are recorded in [AI_LOG.md](../AI_LOG.md); implementation approval is not a claim of generated-code review or comprehension.
+
+For B2, Codex (GPT-6) implemented the approved offline NOAA package/parser, station import/reuse executor, two commands and thirty tests. ADR-0034 records the developer-selected source recovery, and actual checks are in [AI_LOG.md](../AI_LOG.md). B2 practical modification/passing rerun and full-diff inspection are recorded; staged inspection and explicit commit/push authorization are confirmed; the branch is published in [Draft PR #15](https://github.com/WTAMU-CIDM6395/CIDM6395-Fall2026-Jake-Burleson/pull/15), awaiting developer merge; Broader source-tracing understanding remains a guided learning task, as recorded in AI_LOG.md.

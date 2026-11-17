@@ -7,6 +7,8 @@
 
 **Approval recorded:** 2026-11-16 — The developer explicitly stated "ADR approved, you're clear to get started" after receiving this record and its concrete W1 plan. This approves W1's twelve-file scope, including the discovery-only existing-test update. Earlier proposal/drafting language below is retained as history; this header governs. W2/W3 and Git publication remain separate.
 
+**Source-column erratum (2026-11-17):** The authentic GHCNh v1.1 parents inspected under Approved ADR-0030 use `STATION`, not the historical `Station_ID` spelling below. Developer approval of ADRs 0031-0033 and B1 authorizes correcting only this raw station-field mapping and its tests. Preserve the original source field; no alias or raw rewrite is introduced. All other W1 schema/time/lineage requirements and this Approved status remain unchanged. B1 also implements the separately approved numeric extension in [ADR-0032](../pr-phase1-noaa-import/0032-temperature-storage.md).
+
 This record includes the Phase 1 weather task sequence and the concrete first task below. The student authorized drafting and renaming the current branch, not acceptance of this decision or implementation. No weather code, migration, source package or database rows have been created.
 
 ## Context

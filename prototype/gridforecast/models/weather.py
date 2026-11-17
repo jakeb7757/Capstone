@@ -7,6 +7,8 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.timezone import is_naive
 
+from gridforecast.ingestion.temperature import parse_temperature_tenths
+
 from .provenance import SourceRecord, _reject_evidence_changes, _require_text
 
 
@@ -34,6 +36,7 @@ class WeatherObservation(models.Model):
     report_type = models.CharField(max_length=64, blank=True, default="")
     source_code = models.CharField(max_length=64, blank=True, default="")
     source_station_id = models.CharField(max_length=128, blank=True, default="")
+    temperature_tenths_c = models.BigIntegerField(null=True, blank=True, default=None)
 
     class Meta:
         indexes = [
@@ -60,7 +63,7 @@ class WeatherObservation(models.Model):
                 "source_station_id": "temperature_Source_Station_ID",
             }
             required = (
-                "Station_ID", *date_fields, *identity_fields.values(),
+                "STATION", *date_fields, *identity_fields.values(),
                 "temperature", "temperature_Measurement_Code", "temperature_Quality_Code",
             )
             if not isinstance(raw, dict) or any(
@@ -68,8 +71,14 @@ class WeatherObservation(models.Model):
             ):
                 errors["source_record"] = "Retain every required weather field as source text."
             else:
-                if station is not None and raw["Station_ID"] != station.ghcnh_id:
-                    errors["station"] = "Station must agree with the retained Station_ID."
+                if station is not None and raw["STATION"] != station.ghcnh_id:
+                    errors["station"] = "Station must agree with the retained STATION."
+                temperature, _ = parse_temperature_tenths(raw["temperature"])
+                if self.temperature_tenths_c != temperature:
+                    errors["temperature_tenths_c"] = (
+                        "Temperature must agree exactly with retained source text; "
+                        "missing or unrepresentable values require NULL."
+                    )
                 for field, source_field in identity_fields.items():
                     if getattr(self, field) != raw[source_field]:
                         errors[field] = "Identity must agree exactly with retained source text."
@@ -89,7 +98,7 @@ class WeatherObservation(models.Model):
         _reject_evidence_changes(
             self,
             ("station_id", "source_record_id", "observed_at_utc", "report_type",
-             "source_code", "source_station_id"),
+             "source_code", "source_station_id", "temperature_tenths_c"),
             errors,
         )
         if errors:

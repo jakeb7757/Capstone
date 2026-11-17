@@ -1,143 +1,592 @@
 # GridForecast — Agent Instructions
 
-Read this file before changing the repository. These instructions apply to Codex and other coding agents. The student owns every design decision and must be able to explain and modify all accepted code.
+Read this file before changing the repository. These instructions apply to Codex and other coding agents.
 
-## Authority, scope, and source of truth
+**The developer owns every design decision and must be able to explain, modify, and test all accepted code.** AI agents assist with implementation but do not replace developer judgment or approval.
 
-1. Read `proposal/proposal.md`, `proposal/diagram.svg`, `proposal/consultation-response.md`, `feedback/proposal.md` (if present), and `prototype/docs/IMPLEMENTATION_PLAN.md` before implementation. Read any later instructor addenda in `feedback/` (without modifying them). The latest instructor decision or conditions override this plan; report conflicts rather than silently resolving them.
-2. **Approval gate satisfied:** full instructor greenlight is recorded in `feedback/proposal-addendum-2026-11-07.md` on `origin/main` and in the matching message supplied by the developer as November 9. The developer explicitly approved all 21 Phase 0 ADRs on November 11. Begin implementation only under an approved concrete task plan and its governing decisions; new substantive choices still need an approved ADR. See `prototype/docs/PHASE0_DESIGN.md` for source-date provenance and the Phase 0 closeout.
-3. The prototype must have a complete, runnable **SS → DM → BA → SS** path: official electricity/weather records → validated relational data → useful analysis → Django decision-support output. The full-year **CN** extensions are *described*, not implemented this term.
-4. The revised prototype emphasizes **retrospective forecast reliability across SWPP, MISO, and ERCO**, with a separate, clearly qualified multiple-regression experiment. Do not assert operationally proven next-day alerts, forecast improvements, or as-issued historical backtesting.
-5. Keep deliverables in their course-required locations. Do not reorganize `portfolio/`, `proposal/`, `feedback/`, or `deliverables/` without explicit authorization. `feedback/` is instructor-managed; never modify it.
+## 1. Authority, Scope, and Source of Truth
 
-## Working method: governed AI-assisted development
+1. Before implementation, review:
+   - `proposal/proposal.md`
+   - `proposal/diagram.svg`
+   - `proposal/consultation-response.md`
+   - `feedback/proposal.md`, if present
+   - `prototype/docs/IMPLEMENTATION_PLAN.md`
+   - `prototype/docs/PHASE0_DESIGN.md`
+   - Relevant approved ADRs in `prototype/docs/decisions/`
 
-- **Plan before editing.** For anything touching more than two files, propose the files, intended behavior, tests, risks, and rejected alternatives first. Wait for student approval before editing.
-- Decompose work into small, testable tasks. Each task needs an objective, acceptance criteria, and a reproducible verification command. Do not build the entire app in one task.
-- Use small, **atomic commits** containing one logical change. Commit only after relevant tests pass; describe the change in an imperative subject (ideally ≤50 characters). Keep short ADRs in originating-PR folders under `prototype/docs/decisions/` for substantive choices and explain rejected alternatives.
-- **Never work or commit directly on `main`.** Use one feature branch per prototype phase or well-scoped task; draft PRs are the review boundary. **Do not merge, mark a PR ready, or approve on the student's behalf.** Do not push unless explicitly directed.
-- Before any staging/commit, show `git status`, relevant `git diff`, test results, and proposed commit contents. Prefer `git add -p` or named files over indiscriminate staging. The student must inspect `git diff --staged`; after committing provide commit hashes and summary. For PRs, include purpose, tests actually run, risks, and AI contributions.
-- **Forbidden without explicit human authorization:** force-push; `git reset --hard`; destructive cleanup; rewriting shared history; deleting branches/data; changing repository settings; merging PRs; publishing/deploying the app; adding third-party services; modifying instructor files.
-- Do not accept unreviewed changes simply because automated checks pass. Explain any unexpected files or scope expansion. Stop on ambiguity, failed tests, or conflicting requirements.
+   Read subsequent instructor instructions in `feedback/` without modifying those files. Report conflicting requirements rather than silently resolving them.
 
-## Architecture Decision Records (ADRs)
+2. **Instructor approval has been received.** The professor approved the revised GridForecast proposal in November 2026. The approved scope covers retrospective forecast reliability across SPP, MISO, and ERCOT using 2025 electricity and weather data. The developer approved the original Phase 0 ADRs on November 11, 2026. New substantive technical decisions require separate approval.
 
-All meaningful technical, architectural, analytical, and data-management decisions must be documented in an Architecture Decision Record (ADR), regardless of whether the decision originates with the developer or Codex.
+3. The working synthesis prototype must demonstrate a complete **SS → DM → BA → SS** workflow:
+   - **SS:** Acquire source data and operate the Django application.
+   - **DM:** Validate, transform, join, and persist authentic records.
+   - **BA:** Analyze forecast reliability and evaluate statistical models.
+   - **SS:** Present useful results through the Django interface.
 
-### Requirements
+4. Networking and Cybersecurity (CN) contributes to the proposed one-year system. Its larger operational capabilities are documented extensions rather than required prototype features.
 
-1. **Document decisions before implementation.** Create an ADR before implementing any decision affecting architecture, database design, data sources, data transformations, forecasting methods, evaluation procedures, dependencies, security, or application behavior.
-2. **One decision per ADR.** Each ADR must address one specific decision, including the problem, alternatives considered, rationale, and consequences.
-3. **Human approval required.** Codex may propose and draft ADRs but must not mark them accepted or implement their decisions until I have reviewed and explicitly approved them.
-4. **No undocumented decisions.** If a task requires a decision not covered by an accepted ADR, stop and propose an ADR before proceeding. Never silently make significant design choices.
-5. **Preserve decision history.** Accepted ADRs must not be deleted or rewritten when a decision changes. Create a new ADR that supersedes the previous one.
-6. **Link decisions to implementation.** Reference relevant ADRs in commits, pull requests, documentation, and tests where applicable.
-7. **Review ADRs during pull requests.** Every PR must identify the ADRs governing its changes or explicitly state that no new architectural decisions were required.
+5. GridForecast's primary purpose is to help analysts identify **where, when, and under what conditions archived electricity demand forecasts have historically been least reliable**. A separate regression experiment provides additional analytical evidence.
+
+6. Do not claim operationally validated next-day alerts, proven improvements over utility forecasts, or historically verified as-issued forecasting performance.
+
+7. Preserve course-required repository locations. Do not reorganize `portfolio/`, `proposal/`, `feedback/`, or `deliverables/` without explicit authorization. Never edit instructor-managed feedback or deadline-confirmation files.
+
+## 2. Working Method: Governed AI-Assisted Development
+
+### Planning and Execution
+
+- **Plan before editing.** For tasks affecting more than two files, propose the files, expected behavior, tests, risks, and significant alternatives. Obtain developer approval before making changes.
+- Break work into small, testable tasks with clearly defined acceptance criteria.
+- Prefer implementing an already approved design over proposing new architecture.
+- Do not build unrelated features or refactor working code without authorization.
+- Prioritize a complete, working source-to-screen workflow before adding optional infrastructure.
+- Implement only the database models, services, and interfaces necessary for the current approved milestone.
+- Stop and report substantive ambiguities, conflicting requirements, or failed tests that cannot be resolved within the approved task.
+
+### Git and Pull Requests
+
+- Never work or commit directly on `main`.
+- Use feature branches for prototype phases or appropriately scoped tasks.
+- Create small, atomic commits containing one logical change.
+- Commit only after relevant checks and tests pass.
+- Use imperative commit subjects, preferably no longer than 50 characters.
+- Do not push without explicit developer authorization.
+- Keep pull requests in Draft status until the developer approves moving them forward.
+- Never merge a PR, mark it ready, or approve changes on the developer's behalf.
+
+Before committing:
+
+1. Show `git status`.
+2. Show the relevant `git diff`.
+3. Report tests actually executed and their results.
+4. Identify the files intended for the commit.
+5. Allow the developer to inspect `git diff --staged`.
+6. Commit only after the required authorization.
+
+Prefer `git add -p` or explicitly named files instead of indiscriminate staging.
+
+After committing, report the commit hash and summarize the changes.
+
+### Prohibited Actions
+
+Without explicit developer authorization, do not:
+
+- Force-push or rewrite shared Git history.
+- Run `git reset --hard`.
+- Delete branches, files, databases, or source evidence.
+- Perform destructive repository cleanup.
+- Merge or approve pull requests.
+- Change repository settings or permissions.
+- Deploy or publicly expose the application.
+- Introduce third-party services.
+- Modify instructor-managed files.
+
+Never interpret passing tests or successful execution as developer approval.
+
+## 3. Architecture Decision Records (ADRs)
+
+Meaningful technical, architectural, analytical, and data-management decisions must be documented in an Architecture Decision Record, regardless of whether the decision originates with Codex or the developer.
+
+### When an ADR Is Required
+
+Create an ADR before implementing a new or changed substantive decision involving:
+
+- Application or system architecture.
+- Database structure and relationships.
+- Data-source selection or acquisition strategy.
+- Significant data transformation, validation, or selection policies.
+- Forecasting and statistical methodology.
+- Evaluation design and analytical assumptions.
+- Major dependencies or external services.
+- Security policies.
+- Significant user-facing functionality or requirements.
+- Changes to an existing approved technical decision.
+
+Each ADR must document the context, selected approach, alternatives, rationale, consequences, and verification strategy.
+
+### When an ADR Is Not Required
+
+Routine implementation choices that follow existing approved decisions do not require additional ADRs.
+
+Examples include:
+
+- Naming variables, functions, or modules.
+- Correcting source-column mappings to match documented source contracts.
+- Fixing bugs without changing approved behavior.
+- Adding tests for existing requirements.
+- Straightforward refactoring within an approved design.
+- Implementing validation already required by an accepted policy.
+- Updating documentation to reflect implemented functionality.
+
+Document these changes through source code, tests, commits, pull requests, and the AI log.
+
+**Do not create new ADRs solely to document routine implementation details.**
+
+If a task reveals a substantive decision not covered by an approved ADR, stop, draft the necessary ADR, and request developer approval.
+
+### ADR Statuses
+
+Use the following statuses consistently:
+
+| Status | Meaning |
+|---|---|
+| Proposed | Drafted but not yet reviewed by the developer |
+| Needs Revision | Developer has requested changes before approval |
+| Conditional Approval | Developer agrees with the general approach, but conditions remain |
+| Approved | Developer explicitly accepts the decision and authorizes implementation |
+| Superseded | A later approved ADR replaces the decision |
+
+**Only Approved authorizes implementation of the decision.**
+
+Conditional Approval does not automatically become Approved when Codex believes the conditions have been satisfied. Return the revised decision for explicit developer confirmation.
+
+Existing ADRs using the label `Accepted` retain their historical meaning as approved decisions when supported by explicit developer approval evidence. Use `Approved` for new records.
 
 ### ADR Location and Naming
 
-Store each ADR once in `prototype/docs/decisions/pr-<task-slug>/`, using globally sequential numbering across folders. Keep `prototype/docs/decisions/README.md` as the cross-PR index. The Phase 0 folder is `pr-phase0-design/`; record the actual PR URL in its README and link governing ADRs from later PRs rather than copying or moving approved records.
+Store ADRs under:
 
-Existing developer-reviewed records use **Approved** as the label for an accepted decision. Preserve that label and explicit approval evidence; **Superseded** marks a decision replaced by another approved ADR. Historical proposal/conditional language inside approved records is retained as decision history; headers and supersession metadata govern current status. The format below uses Accepted with the same human-approval meaning.
+`prototype/docs/decisions/`
 
-Example filenames:
+Use the existing originating-PR folder structure:
 
-- `0001-django-framework.md`
-- `0002-sqlite-database.md`
-- `0003-eia-data-ingestion.md`
-- `0004-forecasting-methodology.md`
+`prototype/docs/decisions/pr-<task-slug>/`
+
+Maintain globally sequential ADR numbers across folders.
+
+Keep `prototype/docs/decisions/README.md` as the cross-PR index.
+
+Do not duplicate approved ADRs across folders. Reference existing records from subsequent PRs instead.
 
 ### Required ADR Format
 
-Each ADR must use the following structure:
-
     # ADR-XXXX: Decision Title
 
-    **Status:** Proposed | Accepted | Superseded
+    **Status:** Proposed
     **Date:** YYYY-MM-DD
     **Decision Owner:** Developer
     **Proposed By:** Developer | Codex
     **Supersedes:** ADR-XXXX (if applicable)
 
     ## Context
-    What problem or requirement requires a decision?
+    What problem requires a decision?
 
     ## Decision
-    What approach was selected?
+    What approach is proposed or selected?
 
     ## Alternatives Considered
-    What other approaches were evaluated, and why were they rejected?
+    What alternatives were evaluated?
 
     ## Rationale
-    Why is this the best choice for GridForecast?
+    Why is this appropriate for GridForecast?
 
     ## Consequences
-    What are the benefits, drawbacks, risks, and trade-offs?
+    What are the benefits, limitations, risks, and trade-offs?
 
     ## Verification
     How will the decision be tested or evaluated?
 
-### Codex Workflow
+### ADR Workflow
 
-Before starting a task, Codex must:
+Before beginning a task:
 
-1. Review existing ADRs relevant to the task.
-2. Identify any new decisions the task requires.
-3. Draft proposed ADRs for decisions not already documented.
-4. Request my approval before implementing those decisions.
-5. Implement only the accepted approach.
-6. Report any additional decisions discovered during implementation and obtain approval before proceeding.
+1. Review the relevant existing ADRs.
+2. Identify any uncovered substantive decisions.
+3. Draft new ADRs only when necessary.
+4. Obtain explicit developer approval.
+5. Implement the approved approach.
+6. Reference governing ADRs in relevant PRs and documentation.
 
-**An accepted ADR records my approval of a decision, not merely Codex's recommendation. Codex must never infer approval from a passing test, successful build, or lack of objection.**
+Every PR must identify its governing ADRs or explain that no new substantive decision was required.
 
-## Technical contract
+Preserve approved decision history. If an approved decision changes, create a superseding ADR rather than rewriting the original decision.
 
-- Python 3.12; Django; SQLite; Pandas, NumPy, Requests, scikit-learn, Matplotlib, pytest, using compatible pinned versions in `prototype/requirements.txt`. Target Windows, macOS, and Linux. Prefer Django management commands for ingestion and analysis; separate data/analytics logic from Django views.
-- Use the approved frozen full-study source snapshot and official-source rebuild strategy in ADRs 0003/0017. The bulk EIA-930/workbook construction path preserves the existing audit lineage; a verified API is a viable alternative, not intrinsically inferior. The October audit did **not** authenticate the API; the developer reports later feasibility, which this session did not independently reproduce. Never claim an API test was run when it was not. NOAA GHCNh observations are historical **regional temperature proxies**, not BA-wide exposure or historical weather forecasts.
-- Preserve raw source provenance: source URLs, retrieval time, source file hashes, original interval conventions, reporting authority, series type, and transformation history. Normalize EIA *UTC hour-ending* labels to UTC interval starts, while preserving the original labels. Be precise about MISO fixed EST versus SWPP/ERCO Central clock behavior and DST. Never deduplicate on naive local time.
-- Treat **demand, published forecasts, aggregate generation, fuel-specific generation, total interchange, neighboring bilateral interchange, and weather station observations as distinct record families**. Normalize with appropriate natural keys, validate joins, and preserve gaps, negative values when meaningful, conflicting records, and revisions. No invented zeros, silent interpolation, or fabricated observations.
-- The three-authority 2025 spine is **26,280 expected authority-hour intervals**, not 26,280 necessarily valid rows. Additional series observations are not extra hours. Weather airport combinations are only proxies; disclose representation and missingness limits.
-- Regression inputs: calendar indicators, demand at `t-168h`, mean demand over `t-191h..t-168h`, lagged gas and wind generation shares, lagged aggregate net interchange, and lagged temperature-derived heating/cooling terms. Implement a transparent seasonal-naive or moving-average baseline. Published EIA day-ahead forecasts are **not predictors**.
-- Define each target's prediction origin as **noon on the preceding local operating day**, record an availability ledger, and exclude any feature whose **assumed** availability is later than the origin (grid interval end +48h, weather observation +24h). These delays are **assumptions**, not historical release/vintage evidence. Archived values may have been revised: label resulting tests *retrospective under availability assumptions*, never fully verified as-issued day-ahead forecasts.
-- Follow approved ADR-0011: nominal Jan–Aug training, Sep–Oct diagnostic validation, Nov–Dec holdout; one fixed per-authority fit as of August 31 local noon with the declared label embargo, training-only preprocessing, no validation-driven tuning/refit, and identical eligible comparator rows/days. Report MAE, suitable scale-normalized metrics, and peak magnitude/timing errors without asserting regression beats the baseline.
-- The initial interface should answer: **where/when have archived forecasts been least reliable, compared across three authorities?** Show supporting actuals/archived forecasts, conditions, source provenance, quality caveats, and qualified regression benchmarks. No unsupported prospective alerting.
+Do not infer approval from successful tests, silence, or a previous approval of a different task.
 
-## Quality, security, and demonstration
+## 4. Efficient Development and Documentation
 
-- Build the smallest end-to-end slice first. No standalone notebook-only deliverable and no dashboard detached from the data layer.
-- Add tests for data keys/joins, hour-ending conversion, DST, duplicate imports, missingness, feature cutoffs, chronological splits, regression evaluation, and Django response paths. Run appropriate tests locally and record exact commands/results. Do not claim tests were run if they were not.
-- Never commit secrets, `.env`, private URLs, real internal scan outputs, credentials, raw sensitive data, large accidental downloads, or undocumented third-party datasets. Use `.env.example`; review staged diffs for secrets and unsafe Django settings. Do not use production `DEBUG=True` or expose untrusted inputs unsafely.
-- Keep `prototype/README.md` usable from a clean clone, including Python version, installation, official data retrieval or a legal committed snapshot, migration/import/analysis/run commands, limitations, and an **AI use** section naming tools/models and their contributions.
-- Preserve evidence of human comprehension: ADRs, reviewed diffs, tests rerun by the student, user-authored modifications, and a trace from one raw source record through ORM queries, forecasting, view, and template. Be ready to explain Django URLs, request handling, models, migrations, queries, settings, and templates.
-- End each task with: changes, touched files, verification performed versus not performed, data/model caveats, any AI assistance, and the next small decision for the student. Never silently represent incomplete work as finished.
+Maintain required review and accountability without duplicating information unnecessarily.
 
-## Repository/documentation notes
+- Reference accepted ADRs instead of repeating their full rationale.
+- Keep implementation plans focused on intended behavior, affected files, acceptance criteria, risks, and verification.
+- Record detailed test results and development history in the AI log, PRs, or task evidence.
+- Avoid repeating implementation history in learning documentation.
+- Combine related routine changes into coherent, reviewable tasks when they share an approved design.
+- Do not stop implementation for minor details already governed by approved requirements.
+- Do not introduce unnecessary abstractions to solve hypothetical future problems.
+- Keep status reports concise and identify the next concrete task.
+- Maintain meaningful data-quality and integrity safeguards without building generic infrastructure beyond the prototype's needs.
 
-- Use `prototype/docs/IMPLEMENTATION_PLAN.md` as the task roadmap and keep `PHASE0_DESIGN.md` beside it. Do not move or consolidate these files without explicit authorization.
-- Keep proposal and consultation texts intact unless the student explicitly asks for edits. Cite exact instructor feedback when changing scope.
-- The course's required final artifacts include a runnable prototype, portfolio/bio, 5–10 page synthesis paper, slides, 5–15 minute video/link, and debrief preparation. Do not let prototype polishing consume those delivery tasks.
+**Prioritize working, tested functionality over excessive internal documentation.**
 
-## Mandatory AI Activity Log
+These efficiency rules do not waive required developer approval, source validation, tests, ADRs for substantive decisions, or AI-use disclosure.
 
-Maintain `AI_LOG.md` at the repository root. Every Codex session must produce an entry documenting:
+## 5. Technical Contract
 
-- Date, tool, and model used.
-- Task requested and work performed.
+### Application and Dependencies
+
+- Use Python 3.12, Django, and SQLite.
+- Use compatible pinned dependencies in `prototype/requirements.txt`.
+- Approved supporting libraries include Pandas, NumPy, Requests, scikit-learn, Matplotlib, and the existing testing dependencies.
+- Support Windows, macOS, and Linux.
+- Prefer one Django project and one application with clearly separated modules.
+- Prefer straightforward function-based views, Django ORM queries, and server-rendered templates.
+- Use Django management commands for data acquisition, ingestion, validation, and analytical processing.
+- Keep ingestion and analytical logic separate from HTTP views.
+- Avoid unnecessary JavaScript frameworks, third-party services, and architectural complexity.
+
+### Data Sources and Record Families
+
+The approved 2025 study covers:
+
+- SWPP (SPP)
+- MISO
+- ERCO (ERCOT)
+
+Use authentic EIA-930 and NOAA GHCNh data.
+
+Follow approved ADRs for source acquisition, including official bulk-file ingestion, source snapshots, and any subsequently approved retrieval alternatives.
+
+Treat the following as distinct record families:
+
+- Actual electricity demand.
+- Archived published demand forecasts.
+- Aggregate electricity generation.
+- Generation by fuel.
+- Aggregate interchange.
+- Bilateral interchange between balancing authorities.
+- NOAA weather station observations and derived regional proxies.
+
+Preserve source URLs, retrieval timestamps, file hashes, original record locators, reporting authorities, units, and transformation history.
+
+### Data Integrity
+
+- Normalize EIA UTC hour-ending labels to canonical UTC interval starts while preserving the original labels.
+- Distinguish SWPP/ERCO Central clock behavior from MISO's fixed UTC−05 operating convention.
+- Never deduplicate using ambiguous local timestamps.
+- Preserve meaningful negative values, missing records, duplicate evidence, conflicting observations, and revisions.
+- Do not invent zeros, silently interpolate, or fabricate missing observations.
+- Validate natural keys and join cardinality.
+- Keep selected records traceable to original source evidence.
+- Retain and report coverage failures and exclusions.
+
+The complete 2025 study contains **26,280 expected authority-hour intervals**, not necessarily 26,280 valid demand or forecast observations.
+
+Fuel, interchange, and weather records may contain multiple observations for an authority-hour and must not multiply demand observations during analytical joins.
+
+Weather station combinations are regional temperature proxies, not direct measurements of balancing-authority-wide temperature exposure.
+
+## 6. Forecasting and Analytical Requirements
+
+### Reliability Analysis
+
+The primary interface should answer:
+
+**Where, when, and under what historical conditions have archived electricity demand forecasts been least reliable?**
+
+Provide appropriate comparisons using:
+
+- Actual demand and archived published forecasts.
+- Forecast errors and reliability metrics.
+- Balancing authority, date, hour, season, and available weather conditions.
+- Eligible observation counts and exclusions.
+- Relevant source provenance and data-quality limitations.
+
+Distinguish retrospective observations from validated prospective predictions.
+
+### Regression Experiment
+
+Use the approved separate multiple-regression approach for each balancing authority.
+
+Predictors include:
+
+- Calendar and seasonal indicators.
+- Demand at `t−168h`.
+- Mean demand from `t−191h` through `t−168h`.
+- Lagged natural gas and wind generation shares.
+- Lagged aggregate interchange.
+- Lagged temperature-based heating and cooling indicators.
+
+Published EIA demand forecasts must not be used as regression predictors.
+
+Compare the regression against approved seasonal-naive and/or moving-average baselines.
+
+If regression performs worse, report the result without changing the evaluation to favor regression.
+
+### Feature Availability and Leakage
+
+Define each prediction origin as noon on the preceding local operating day.
+
+Verify constituent-level feature availability using the approved assumptions:
+
+- Grid observations: interval end +48 hours.
+- Weather observations: observation time +24 hours.
+
+Exclude features unavailable at the prediction origin.
+
+These delays are **assumptions**, not evidence of actual historical publication times.
+
+Archived records may contain revisions. Label regression results as **retrospective under availability assumptions**.
+
+### Chronological Evaluation
+
+Follow the approved chronological design in ADR-0011:
+
+- January–August: training.
+- September–October: diagnostic validation.
+- November–December: holdout evaluation.
+
+Respect the approved training cutoff, label embargo, and fit timing.
+
+Use training-only preprocessing, avoid validation-driven leakage into earlier predictions, and compare models on identical eligible observations.
+
+Report appropriate error and peak-demand metrics, including MAE, WAPE where defined, and peak magnitude/timing errors.
+
+Disclose missing data and evaluation exclusions.
+
+## 7. Full-Dataset Reproducibility
+
+**The final delivered prototype must support the full available 2025 dataset for SWPP, MISO, and ERCO.**
+
+The developer and instructor must be able to operate the same full-data Django application using the repository and its documented instructions.
+
+### Data Availability
+
+Follow the approved distribution strategy in ADR-0017.
+
+The repository may include:
+
+- Committed authentic datasets or source extracts.
+- Reproducible Python retrieval scripts.
+- A justified combination of both approaches.
+
+Do not assume retrieval scripts are preferable to committed data, or vice versa.
+
+Record official source URLs, retrieval dates, source hashes, transformations, and known revisions. Preserve the ability to identify the source snapshot used for reported results.
+
+If current official archives differ from the original study snapshot, disclose those differences rather than claiming exact reproduction.
+
+### Application Operation
+
+Separate full-data preparation from normal Django startup.
+
+Initial preparation must support:
+
+1. Acquiring or locating the approved data.
+2. Verifying source integrity.
+3. Importing and validating the observations.
+4. Populating the persistent SQLite database.
+5. Performing the required reliability and regression analyses.
+6. Persisting results needed by the application.
+
+Subsequent Django launches should reuse the prepared database rather than downloading, importing, or fitting models unnecessarily.
+
+Development may use smaller authentic samples for efficient testing. These are not substitutes for the full dataset during final presentation or instructor review.
+
+### Verification
+
+Before final submission:
+
+- Reproduce the full-data preparation workflow from a fresh clone.
+- Verify all three authorities and required record families.
+- Confirm actual observation counts and missing-data exclusions.
+- Run the full-year reliability analysis and regression evaluation.
+- Verify that Django displays results derived from the prepared database.
+- Confirm that restarting Django does not repeat data preparation.
+- Document setup and execution using `prototype/README.md`.
+
+Do not represent sample-based testing as verification of the complete dataset.
+
+## 8. Testing, Security, and Quality
+
+### Testing
+
+Implement appropriate automated tests covering:
+
+- Database keys, relationships, and constraints.
+- Source parsing and timestamp conversion.
+- Daylight saving time and operating-clock behavior.
+- Repeat-import idempotency.
+- Missing observations and conflicting revisions.
+- Record selection and join cardinality.
+- Analytical metrics and exclusion rules.
+- Forecast-origin feature availability.
+- Chronological model evaluation.
+- Django selectors, views, templates, and HTTP responses.
+
+Run relevant tests after each task.
+
+Report the exact commands executed, their results, and any unperformed verification. Never claim tests passed without executing them.
+
+### Security
+
+- Never commit credentials, secrets, `.env` files, API keys, private source URLs, internal network information, or sensitive data.
+- Use `.env.example` for configuration documentation.
+- Review staged changes for exposed secrets.
+- Keep the prototype local unless deployment is explicitly approved.
+- Validate untrusted inputs.
+- Avoid unsafe Django settings and unnecessary external services.
+- Do not modify or delete existing source evidence without authorization.
+
+### End-to-End Acceptance
+
+The prototype must demonstrate authentic data moving through:
+
+**Source → Ingestion → Validation → SQLite → Analysis → Django View → User**
+
+A passing test suite without an operational source-to-screen path is not sufficient.
+
+## 9. Mandatory AI Activity Log
+
+Maintain `AI_LOG.md` at the repository root.
+
+Every Codex session must produce a contemporaneous entry documenting:
+
+- Date, tool, and model.
+- Task requested.
+- Work performed and output produced.
 - Files created or modified.
-- Decisions proposed or implemented, with links to relevant ADRs.
-- Changes accepted, rejected, or modified by the developer.
-- Tests performed and verification results.
+- Decisions proposed or implemented, with relevant ADR references.
+- Developer changes accepted, rejected, or revised.
+- Tests and verification actually performed.
+- Outstanding limitations or review requirements.
 
-Update the log throughout development, not retroactively at project completion. Do not claim human review or approval until the developer explicitly confirms it.
+Do not reconstruct the entire AI log at the end of development.
 
-Every pull request must include its relevant AI log entries. Do not merge changes without documented human review and verification.
+Do not claim that the developer reviewed, understood, or approved code unless that activity explicitly occurred.
 
-## Django Simplicity and Understanding
+Every PR must include or reference relevant AI-log entries.
 
-Favor the simplest Django implementation that satisfies the approved requirements and can be explained, modified, and tested by the developer. Avoid unnecessary abstractions, dependencies, and frontend complexity.
+The root README or prototype README must contain an **AI Use** section identifying the tools and models used, their contributions, and a link to `AI_LOG.md`.
 
-Maintain `prototype/docs/DJANGO_GUIDE.md` with explanations grounded in the actual application code. Update it whenever Django models, migrations, URLs, views, templates, settings, or management commands change.
+## 10. Django Simplicity and Developer Understanding
 
-After each implementation phase, conduct an interactive code-review quiz covering the affected components and at least one practical modification or debugging task. Do not provide answers before the developer attempts the questions.
+Favor the simplest Django implementation that satisfies the approved requirements and can be explained, modified, and tested by the developer.
 
-Record quiz sessions and verification activities in `AI_LOG.md`. Do not claim developer understanding or approval based solely on generated documentation, automated test results, or unanswered questions.
+Avoid unnecessary abstractions, dependencies, complex frontend frameworks, and speculative features.
+
+### Django Learning Guide
+
+Maintain:
+
+`prototype/docs/DJANGO_GUIDE.md`
+
+This document is a concise, practical learning resource, not an implementation-history archive.
+
+Explain:
+
+- The purpose of major Django files and components.
+- How `manage.py`, settings, and installed applications work.
+- How Django models correspond to database tables.
+- How relationships, migrations, and ORM queries work.
+- How custom management commands operate.
+- The request lifecycle: URL → view → selector/ORM → template → HTTP response.
+- How authentic GridForecast data move from source records to an analytical result displayed in Django.
+- How to make common modifications to a model, query, calculation, or page.
+
+Use actual GridForecast files and functions, not generic examples disconnected from the project.
+
+Clearly distinguish implemented functionality from planned functionality.
+
+Use straightforward language appropriate for someone learning Django.
+
+Do not include extensive:
+
+- Historical test results or execution timings.
+- Commit approvals and review acknowledgments.
+- Repeated ADR rationale.
+- Detailed implementation-session histories.
+- Low-level validation edge cases that belong in tests or source comments.
+
+Link to the relevant documentation instead.
+
+Update the guide when meaningful application functionality changes. Minor implementation changes do not require rewriting unrelated sections.
+
+### Developer Comprehension Checks
+
+After each implementation phase, conduct an interactive quiz based on the actual code developed.
+
+Emphasize:
+
+1. Explaining relevant functions and their purpose.
+2. Tracing a record through the application.
+3. Identifying which files would need modification for a requested change.
+4. Completing at least one practical code modification or debugging exercise.
+
+Allow the developer to attempt answers before providing explanations.
+
+Record the actual exercise, developer response, changes, and verification in `AI_LOG.md`.
+
+Do not treat a generated guide, passing tests, or an unanswered quiz as evidence of developer understanding.
+
+Developer comprehension and code acceptance require actual review and participation.
+
+## 11. Documentation Responsibilities
+
+Use each document for its intended purpose.
+
+| Document | Responsibility |
+|---|---|
+| `AGENTS.md` | Standing instructions and development rules |
+| `prototype/docs/IMPLEMENTATION_PLAN.md` | Project roadmap, milestones, and acceptance criteria |
+| `prototype/docs/PHASE0_DESIGN.md` | Approved design direction and technical context |
+| `prototype/docs/decisions/` | Why substantive decisions were made |
+| `prototype/docs/DJANGO_GUIDE.md` | How the Django application works and can be modified |
+| `AI_LOG.md` | AI contributions, developer involvement, and verification history |
+| `prototype/README.md` | Installation, data acquisition, reproducibility, and startup |
+| Tests and source comments | Detailed implementation behavior and edge cases |
+| Pull requests | Reviewable change sets, decisions, and verification |
+
+Avoid duplicating detailed information across documents when a concise explanation and link are sufficient.
+
+Preserve important evidence in its appropriate location.
+
+## 12. Course Deliverables and Priorities
+
+The final submission requires more than a functioning Django application.
+
+Preserve time for:
+
+- The completed professional portfolio and bio.
+- The approved proposal and consultation response.
+- The runnable GridForecast prototype.
+- A synthesis paper of 5–10 pages.
+- Presentation slides.
+- A narrated video of 5–15 minutes.
+- Final repository verification.
+- The instructor's live closeout and practical code review.
+
+Use the instructor-confirmed submission deadline. Do not assume an extension was approved.
+
+The implementation should progress toward useful functionality without allowing unnecessary complexity or documentation work to consume the time reserved for required deliverables.
+
+### Final Verification
+
+Before the final commit:
+
+1. Confirm that all course-required files exist at their exact repository paths.
+2. Verify that the root README links work.
+3. Test the full prototype from a fresh clone using only documented instructions.
+4. Confirm that the required full-year data can be obtained and processed.
+5. Verify that all tests and required analytical workflows execute successfully.
+6. Review the repository for credentials, sensitive data, and unintended files.
+7. Confirm that the developer can explain and modify the important Django components.
+8. Confirm that the AI-use disclosure and activity log are complete.
+
+## 13. End-of-Task Reporting
+
+At the end of each task, provide a concise report containing:
+
+1. **Completed:** What changed and which files were affected.
+2. **Verification:** Tests and checks actually run, with results.
+3. **Outstanding:** Incomplete work, risks, or known limitations.
+4. **Decisions:** Relevant ADRs and any new approvals required.
+5. **Next step:** The smallest useful next task.
+
+Do not repeat extensive implementation history already recorded elsewhere.
+
+Do not claim that unfinished work is complete.
+
+**The overriding goal is a functioning, reproducible GridForecast prototype that the developer understands, can independently modify, and can confidently defend during the capstone closeout.**

@@ -1,0 +1,38 @@
+{
+  "mapping": {
+    "byte_size": 58340,
+    "completed_at_utc": "2026-11-17T16:44:54.789427+00:00",
+    "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KOKC",
+    "http_headers": {
+      "Content-Type": "application/json"
+    },
+    "http_status": 200,
+    "icao": "KOKC",
+    "product": "NOAA HOMR station identity response",
+    "requested_at_utc": "2026-11-17T16:44:54.231239+00:00",
+    "schema": "gridforecast-noaa-acquisition-v1",
+    "sha256": "b8799408eff130f342234b326e14614620480c687b97ba100da0a86127bbfdaf",
+    "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KOKC",
+    "station": "USW00013967"
+  },
+  "parent": {
+    "byte_size": 11813454,
+    "completed_at_utc": "2026-11-17T16:44:59.815216+00:00",
+    "final_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00013967_2025.psv",
+    "http_headers": {
+      "Content-Length": "11813454",
+      "Content-Type": "application/octet-stream",
+      "ETag": "\"e5311965e069e637b9b3561b32420403\"",
+      "Last-Modified": "Fri, 23 Oct 2026 05:50:30 GMT"
+    },
+    "http_status": 200,
+    "icao": "KOKC",
+    "product": "NOAA GHCNh v1.1 2025 station-year PSV",
+    "requested_at_utc": "2026-11-17T16:44:57.527099+00:00",
+    "schema": "gridforecast-noaa-acquisition-v1",
+    "sha256": "f437ed584c11b5492f487696a48838d45335e3948ef76c64f293b8eed416ea3a",
+    "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00013967_2025.psv",
+    "station": "USW00013967"
+  },
+  "schema": "gridforecast-noaa-retrieval-v1"
+}

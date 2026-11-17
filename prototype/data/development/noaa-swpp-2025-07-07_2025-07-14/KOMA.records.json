@@ -1,0 +1,1899 @@
+{
+  "extract": {
+    "decoded": {
+      "byte_size": 266454,
+      "sha256": "3a8e4dbbfc53e86f104fa09135b109613da121b317ecb2869f11c358403d23b8"
+    },
+    "stored": {
+      "byte_size": 24748,
+      "sha256": "26239af2b0e611a57ce0bf5f6fcf4742358cb19269d43d689fcdf1dd52e1f474"
+    }
+  },
+  "header": {
+    "names_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+    "raw": {
+      "byte_size": 9748,
+      "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+    }
+  },
+  "icao": "KOMA",
+  "mapping": {
+    "ncdc_station_id": "20013226",
+    "original": {
+      "byte_size": 57959,
+      "sha256": "cd731748866dd0410ee342d176240bd6de62c7e1365e49cf137e80385e1abff2"
+    },
+    "stored": {
+      "byte_size": 12850,
+      "sha256": "f8f79b740975746ae27be7af9b35a7154d3b1abd3890eb370783f694835c9183"
+    }
+  },
+  "parent": {
+    "byte_size": 11635802,
+    "sha256": "36411e0e0fbe01b503ab40133e94ad94c6520d48c2e995921a6a58203b95aef6"
+  },
+  "records": [
+    {
+      "extract_record": 2,
+      "parent_record": 6615,
+      "physical_end": 6615,
+      "physical_start": 6615,
+      "raw_sha256": "c12a2a29123364b3d109ac945fcd54661598838e3c79f996b118ebe2a4f3a768"
+    },
+    {
+      "extract_record": 3,
+      "parent_record": 6616,
+      "physical_end": 6616,
+      "physical_start": 6616,
+      "raw_sha256": "e2207e9d50e89b1c671e4a3bff410b772064b60923d18f0ab166528564a843c1"
+    },
+    {
+      "extract_record": 4,
+      "parent_record": 6617,
+      "physical_end": 6617,
+      "physical_start": 6617,
+      "raw_sha256": "419283893ffa2e385bb07b568df01a8a8a25f526a2386fc984e98fac6cfe273f"
+    },
+    {
+      "extract_record": 5,
+      "parent_record": 6618,
+      "physical_end": 6618,
+      "physical_start": 6618,
+      "raw_sha256": "54200b410174b0eacf8b7f2755c8429bd83b1e6565d8216820c057e0e3a54dfd"
+    },
+    {
+      "extract_record": 6,
+      "parent_record": 6619,
+      "physical_end": 6619,
+      "physical_start": 6619,
+      "raw_sha256": "4998d710b7cd535837cc3cc4081fe48d04e796ad2f579f203d69c60d93d91370"
+    },
+    {
+      "extract_record": 7,
+      "parent_record": 6620,
+      "physical_end": 6620,
+      "physical_start": 6620,
+      "raw_sha256": "55ec0259c004299d8378e274358db3232c6bfa3da56652413cc2a3ead76f3a77"
+    },
+    {
+      "extract_record": 8,
+      "parent_record": 6621,
+      "physical_end": 6621,
+      "physical_start": 6621,
+      "raw_sha256": "716c590fef7e893205ffdeaae921a79483e4fa7b59781155be8c625b32c50f60"
+    },
+    {
+      "extract_record": 9,
+      "parent_record": 6622,
+      "physical_end": 6622,
+      "physical_start": 6622,
+      "raw_sha256": "1bb193f7963c9364b017d8188dda49dafbecd43f4ee6a48839a708a205985be7"
+    },
+    {
+      "extract_record": 10,
+      "parent_record": 6623,
+      "physical_end": 6623,
+      "physical_start": 6623,
+      "raw_sha256": "0f222135c805258ab204a2edd165864e0d20a29bc2ebf84f514a3d029d7ea902"
+    },
+    {
+      "extract_record": 11,
+      "parent_record": 6624,
+      "physical_end": 6624,
+      "physical_start": 6624,
+      "raw_sha256": "5c6c397c99a6a45e47f2b59fa54bb0321a510b50c265bda62d5fe06a14f3620c"
+    },
+    {
+      "extract_record": 12,
+      "parent_record": 6625,
+      "physical_end": 6625,
+      "physical_start": 6625,
+      "raw_sha256": "ce89c1b0308fa5589d2800177d3d693a3bdc3bc913f5cca3d0b76e17511ae040"
+    },
+    {
+      "extract_record": 13,
+      "parent_record": 6626,
+      "physical_end": 6626,
+      "physical_start": 6626,
+      "raw_sha256": "fe416a180c1ec34c6759d906f41c47f0562b52c94fc6224b59a2a74a0b0d2332"
+    },
+    {
+      "extract_record": 14,
+      "parent_record": 6627,
+      "physical_end": 6627,
+      "physical_start": 6627,
+      "raw_sha256": "dc94093f90701ce83588bf337f4a8f31068bd16a8544432229f673b4b0e9ad35"
+    },
+    {
+      "extract_record": 15,
+      "parent_record": 6628,
+      "physical_end": 6628,
+      "physical_start": 6628,
+      "raw_sha256": "afd914cc09f8cdea5f0535e42dcb12b4ba23211061ef3975a2a0d3e0fc1cb51a"
+    },
+    {
+      "extract_record": 16,
+      "parent_record": 6629,
+      "physical_end": 6629,
+      "physical_start": 6629,
+      "raw_sha256": "2118f21c6b150bc32e274c079ca14534c8948ea3cd886720c7a3e3e5a6d55962"
+    },
+    {
+      "extract_record": 17,
+      "parent_record": 6630,
+      "physical_end": 6630,
+      "physical_start": 6630,
+      "raw_sha256": "2a9f9289f4aa6e210a66bfacc41f0838b91791934df0482a917c6813a2799101"
+    },
+    {
+      "extract_record": 18,
+      "parent_record": 6631,
+      "physical_end": 6631,
+      "physical_start": 6631,
+      "raw_sha256": "2e9ba8dc67a79b6516ef39d2345392ebfa37256fe952e9d113328128dd71df51"
+    },
+    {
+      "extract_record": 19,
+      "parent_record": 6632,
+      "physical_end": 6632,
+      "physical_start": 6632,
+      "raw_sha256": "f7d1ca0836a00f1983d656cf4b43d8a4e2c7bfbf9a3d6f7adcbf7369321879f4"
+    },
+    {
+      "extract_record": 20,
+      "parent_record": 6633,
+      "physical_end": 6633,
+      "physical_start": 6633,
+      "raw_sha256": "07c4c5c5a7032ba2f6b55f7ed6e11bb7fc68f6bd7caad161323f1d1f6df35549"
+    },
+    {
+      "extract_record": 21,
+      "parent_record": 6634,
+      "physical_end": 6634,
+      "physical_start": 6634,
+      "raw_sha256": "9032e60f3d0a76ca245519d9a80987b4802ec6dd9e4c7be51af7db6c9e348606"
+    },
+    {
+      "extract_record": 22,
+      "parent_record": 6635,
+      "physical_end": 6635,
+      "physical_start": 6635,
+      "raw_sha256": "69a7babc7667d0aa3bf128dd24e1879c4b0e649f530e2cff0839a629c9d74d36"
+    },
+    {
+      "extract_record": 23,
+      "parent_record": 6636,
+      "physical_end": 6636,
+      "physical_start": 6636,
+      "raw_sha256": "b9ee3f3f83cf52ec6e265e4ce2e14200e03a588016ebabc42c7ac0693af7b91c"
+    },
+    {
+      "extract_record": 24,
+      "parent_record": 6637,
+      "physical_end": 6637,
+      "physical_start": 6637,
+      "raw_sha256": "1ca903ca9b705dfcb93392ceeb6021a7c7ef53f93b0b4c6187fce02a8a087fbb"
+    },
+    {
+      "extract_record": 25,
+      "parent_record": 6638,
+      "physical_end": 6638,
+      "physical_start": 6638,
+      "raw_sha256": "0749ea701ce6e5105781bbdff33357f7ad24191d918e820662480736022fed12"
+    },
+    {
+      "extract_record": 26,
+      "parent_record": 6639,
+      "physical_end": 6639,
+      "physical_start": 6639,
+      "raw_sha256": "9f6d3911bd3037af76f698de11d4338afb0097a9bd14726aa59c931074c99f18"
+    },
+    {
+      "extract_record": 27,
+      "parent_record": 6640,
+      "physical_end": 6640,
+      "physical_start": 6640,
+      "raw_sha256": "8dcd87d8e199af9bd02989f51a1845aa9d8a0e49899ceae28c6a2744afda7d1a"
+    },
+    {
+      "extract_record": 28,
+      "parent_record": 6641,
+      "physical_end": 6641,
+      "physical_start": 6641,
+      "raw_sha256": "c1d0fbed99c0790cc2b9ca85669a28a68327776c77ab58cdfca0d563e9eef38d"
+    },
+    {
+      "extract_record": 29,
+      "parent_record": 6642,
+      "physical_end": 6642,
+      "physical_start": 6642,
+      "raw_sha256": "bdc728c71e3c5cdaa0a4b5b0103088482db0648c61831a6e2c12c617e91c122b"
+    },
+    {
+      "extract_record": 30,
+      "parent_record": 6643,
+      "physical_end": 6643,
+      "physical_start": 6643,
+      "raw_sha256": "a5c65a4c62b287b1ff70d3789ec3c3f8b23fc1116f61b5b6b40807e07cd5716e"
+    },
+    {
+      "extract_record": 31,
+      "parent_record": 6644,
+      "physical_end": 6644,
+      "physical_start": 6644,
+      "raw_sha256": "cb1586095100e00eada4091d9c8b43e9a770970aa3ab89713198075aea6b893f"
+    },
+    {
+      "extract_record": 32,
+      "parent_record": 6645,
+      "physical_end": 6645,
+      "physical_start": 6645,
+      "raw_sha256": "f7d8df7860d9198249a4c3c125f5fc93abc58e7d6239ed0341a912bfd14e4357"
+    },
+    {
+      "extract_record": 33,
+      "parent_record": 6646,
+      "physical_end": 6646,
+      "physical_start": 6646,
+      "raw_sha256": "6591fb415cdec7d8e97c12be22bd58364c318573f32f0e76443220c09761f498"
+    },
+    {
+      "extract_record": 34,
+      "parent_record": 6647,
+      "physical_end": 6647,
+      "physical_start": 6647,
+      "raw_sha256": "f08a912cc5ea73b901b9ca10ea345be9e14cd4415fff32de3c25a9d7e76422ae"
+    },
+    {
+      "extract_record": 35,
+      "parent_record": 6648,
+      "physical_end": 6648,
+      "physical_start": 6648,
+      "raw_sha256": "65006c55a04b6bbaf54ab8483dd10501919b16b5373633b727f880b7a2a100fe"
+    },
+    {
+      "extract_record": 36,
+      "parent_record": 6649,
+      "physical_end": 6649,
+      "physical_start": 6649,
+      "raw_sha256": "ca47a31281e46cb10adf7c02c504bfb0dba7fa24be7764f929df1906f2d7a436"
+    },
+    {
+      "extract_record": 37,
+      "parent_record": 6650,
+      "physical_end": 6650,
+      "physical_start": 6650,
+      "raw_sha256": "2ffc7b5f8fb84fc8eae7506fb0fb3317c7b1edb69b2289f09da2eef82886ddd8"
+    },
+    {
+      "extract_record": 38,
+      "parent_record": 6651,
+      "physical_end": 6651,
+      "physical_start": 6651,
+      "raw_sha256": "14d5c721e59c06736904a76ff8b5f0c0182363fbb2762748e969a9dea14c74bc"
+    },
+    {
+      "extract_record": 39,
+      "parent_record": 6652,
+      "physical_end": 6652,
+      "physical_start": 6652,
+      "raw_sha256": "469b94ab8d5dac97302254c17ead00554668ed1bcd0db89aec151cf62570bc9e"
+    },
+    {
+      "extract_record": 40,
+      "parent_record": 6653,
+      "physical_end": 6653,
+      "physical_start": 6653,
+      "raw_sha256": "6b4b713a695e75af629a17abafbff1782aceb81f669c6716e2ce2a4e9897985a"
+    },
+    {
+      "extract_record": 41,
+      "parent_record": 6654,
+      "physical_end": 6654,
+      "physical_start": 6654,
+      "raw_sha256": "294577ff80bae73d4792560081f1425308a303f6f8a5560c23556ce729c0d739"
+    },
+    {
+      "extract_record": 42,
+      "parent_record": 6655,
+      "physical_end": 6655,
+      "physical_start": 6655,
+      "raw_sha256": "187157370bb2a501bb57c9102018488b30c7807588fe793d8552a5c659cef975"
+    },
+    {
+      "extract_record": 43,
+      "parent_record": 6656,
+      "physical_end": 6656,
+      "physical_start": 6656,
+      "raw_sha256": "be35988610a8db2259b8d762354ef2708d68d9cb46fd328c1d9fa906496e0eb3"
+    },
+    {
+      "extract_record": 44,
+      "parent_record": 6657,
+      "physical_end": 6657,
+      "physical_start": 6657,
+      "raw_sha256": "ee64783e8e962352b4cc481359a78301a8f41380ab9466d85c9d8ade5cefcc4b"
+    },
+    {
+      "extract_record": 45,
+      "parent_record": 6658,
+      "physical_end": 6658,
+      "physical_start": 6658,
+      "raw_sha256": "4502a2eafcc111fab83ca8c20bb26e72fa14212d6d2580982fadaf51edf43ddc"
+    },
+    {
+      "extract_record": 46,
+      "parent_record": 6659,
+      "physical_end": 6659,
+      "physical_start": 6659,
+      "raw_sha256": "3743f7e53baea1198e080f156d1d2e2d6581ff953fe6409b4d1b64c5222efd5c"
+    },
+    {
+      "extract_record": 47,
+      "parent_record": 6660,
+      "physical_end": 6660,
+      "physical_start": 6660,
+      "raw_sha256": "e00488724a4de99ea1291f79a7c44beae2fe9ceb2f3e48f0457cdad5eae9ce13"
+    },
+    {
+      "extract_record": 48,
+      "parent_record": 6661,
+      "physical_end": 6661,
+      "physical_start": 6661,
+      "raw_sha256": "c293e231c012b3235cc0d3fcd80a0a1e13b4d195b1fc43f8b55ea8103c7f09f7"
+    },
+    {
+      "extract_record": 49,
+      "parent_record": 6662,
+      "physical_end": 6662,
+      "physical_start": 6662,
+      "raw_sha256": "90da331187ff434fd67f2306afb82dbdd7fc188a534480a33f29e9c688a45ca1"
+    },
+    {
+      "extract_record": 50,
+      "parent_record": 6663,
+      "physical_end": 6663,
+      "physical_start": 6663,
+      "raw_sha256": "d8b2c934c7aac28d160cbe766383e251c953c6b4dceec12e6c11785f6da16dd8"
+    },
+    {
+      "extract_record": 51,
+      "parent_record": 6664,
+      "physical_end": 6664,
+      "physical_start": 6664,
+      "raw_sha256": "09836a6e3c90078cb84444e3184fce1de4a07c69d1f53dcf98265aefaa2f3083"
+    },
+    {
+      "extract_record": 52,
+      "parent_record": 6665,
+      "physical_end": 6665,
+      "physical_start": 6665,
+      "raw_sha256": "842a86f3796a4362dd68e6fdb843210114e91ff1336647233234c484c991ce60"
+    },
+    {
+      "extract_record": 53,
+      "parent_record": 6666,
+      "physical_end": 6666,
+      "physical_start": 6666,
+      "raw_sha256": "7ba91e74f51b01012f7affffe617ab0f75b765694a0c84f3285003f6cd3afebf"
+    },
+    {
+      "extract_record": 54,
+      "parent_record": 6667,
+      "physical_end": 6667,
+      "physical_start": 6667,
+      "raw_sha256": "2275c66ac0474523068181db82e77a8b3da366830e1d47ef874f39db3ba6f0a3"
+    },
+    {
+      "extract_record": 55,
+      "parent_record": 6668,
+      "physical_end": 6668,
+      "physical_start": 6668,
+      "raw_sha256": "63aaf11c3ddd0a97101cb63d18e8e19562e50a85acb0553ff7c140060051df11"
+    },
+    {
+      "extract_record": 56,
+      "parent_record": 6669,
+      "physical_end": 6669,
+      "physical_start": 6669,
+      "raw_sha256": "5b5dc592f791a12f4d60147f8029f4b288b05b8138acc44dd28e2b7963758302"
+    },
+    {
+      "extract_record": 57,
+      "parent_record": 6670,
+      "physical_end": 6670,
+      "physical_start": 6670,
+      "raw_sha256": "dee984437f0f51f5461f27619b9b1ea99906c95c1b7fcad33e67e1242d1f6f47"
+    },
+    {
+      "extract_record": 58,
+      "parent_record": 6671,
+      "physical_end": 6671,
+      "physical_start": 6671,
+      "raw_sha256": "32cc9c71472f090d61c1f7abf383a25bd14904659928a6fddbda86309d34b69f"
+    },
+    {
+      "extract_record": 59,
+      "parent_record": 6672,
+      "physical_end": 6672,
+      "physical_start": 6672,
+      "raw_sha256": "1f2f9bb14cb53f93a58bafe00a76a5f860786a8070ab5cff9572db89ad0d23d4"
+    },
+    {
+      "extract_record": 60,
+      "parent_record": 6673,
+      "physical_end": 6673,
+      "physical_start": 6673,
+      "raw_sha256": "3df0748bf7dc572016faa560d8873259708acbfef3a8ee0870b521a8c1ccd099"
+    },
+    {
+      "extract_record": 61,
+      "parent_record": 6674,
+      "physical_end": 6674,
+      "physical_start": 6674,
+      "raw_sha256": "be62f24207e3a2975be63fd4e2c4bfbb0adfec7f8cc31fd40fd3c49fa295fd9d"
+    },
+    {
+      "extract_record": 62,
+      "parent_record": 6675,
+      "physical_end": 6675,
+      "physical_start": 6675,
+      "raw_sha256": "58917121a2a26b905a70c9006b1512a6fd19eb61cad795901fe0fa0429811e65"
+    },
+    {
+      "extract_record": 63,
+      "parent_record": 6676,
+      "physical_end": 6676,
+      "physical_start": 6676,
+      "raw_sha256": "3726784ef51248ba4919970a4deb334f3dd47ba56cc243f31925784fafb8801c"
+    },
+    {
+      "extract_record": 64,
+      "parent_record": 6677,
+      "physical_end": 6677,
+      "physical_start": 6677,
+      "raw_sha256": "468a6568bd6206afd888260f347e9a9cd5e83266797bac50b0c2f3a92791b45a"
+    },
+    {
+      "extract_record": 65,
+      "parent_record": 6678,
+      "physical_end": 6678,
+      "physical_start": 6678,
+      "raw_sha256": "ad514b5693f0aa4cf1913ec2b44fec174d62a3e4a600ecd6af879396ef8cb40a"
+    },
+    {
+      "extract_record": 66,
+      "parent_record": 6679,
+      "physical_end": 6679,
+      "physical_start": 6679,
+      "raw_sha256": "0ade0635fe3a45903dc5d14852e0f2843e53c8e5ef031a2235535f6909cbb9e9"
+    },
+    {
+      "extract_record": 67,
+      "parent_record": 6680,
+      "physical_end": 6680,
+      "physical_start": 6680,
+      "raw_sha256": "b83e4bedee12cf51c69215dc753dacce8d0ee216cf974e3b4de5b78f8fe57408"
+    },
+    {
+      "extract_record": 68,
+      "parent_record": 6681,
+      "physical_end": 6681,
+      "physical_start": 6681,
+      "raw_sha256": "b94fa5972b158e1edad1ef956dddc584e7e842a98a49e56cba38195f59960e4c"
+    },
+    {
+      "extract_record": 69,
+      "parent_record": 6682,
+      "physical_end": 6682,
+      "physical_start": 6682,
+      "raw_sha256": "00d32344b11730a780f000d38db91da053a836ab9615c7ccecbeabbc76bc528b"
+    },
+    {
+      "extract_record": 70,
+      "parent_record": 6683,
+      "physical_end": 6683,
+      "physical_start": 6683,
+      "raw_sha256": "9ad61950aaa5b1ac012e24ff3258fe39b89ecfbfca98072a2e8de805cb7275ce"
+    },
+    {
+      "extract_record": 71,
+      "parent_record": 6684,
+      "physical_end": 6684,
+      "physical_start": 6684,
+      "raw_sha256": "325666d59a920f2e60930c790f92f74b377a4821b15dffb1160000d3e030ebff"
+    },
+    {
+      "extract_record": 72,
+      "parent_record": 6685,
+      "physical_end": 6685,
+      "physical_start": 6685,
+      "raw_sha256": "4be5746cd8428f55e067f84d461bdeb34ce9198f44ea41e66e1428bbf8848187"
+    },
+    {
+      "extract_record": 73,
+      "parent_record": 6686,
+      "physical_end": 6686,
+      "physical_start": 6686,
+      "raw_sha256": "a114518333a5b14b898baf223ca92d1eda8513713c01ca790120fb8ea54a71b6"
+    },
+    {
+      "extract_record": 74,
+      "parent_record": 6687,
+      "physical_end": 6687,
+      "physical_start": 6687,
+      "raw_sha256": "2bba4311a38391003b2378eb1553269d7d3c0bf8cd3628fb2fb56a2a9dcb0390"
+    },
+    {
+      "extract_record": 75,
+      "parent_record": 6688,
+      "physical_end": 6688,
+      "physical_start": 6688,
+      "raw_sha256": "4929ce12f285d0702ed00b5fe78a08659c8f4484cc631b6acaa733d515f61a8c"
+    },
+    {
+      "extract_record": 76,
+      "parent_record": 6689,
+      "physical_end": 6689,
+      "physical_start": 6689,
+      "raw_sha256": "0eaec7a654efe601a854ff954a0dfd411102a48b4a92750d31973be897bde582"
+    },
+    {
+      "extract_record": 77,
+      "parent_record": 6690,
+      "physical_end": 6690,
+      "physical_start": 6690,
+      "raw_sha256": "1645cbe2d4f44b46c89aec8d0473ec766e0c310231b261ff29211741f36e2b45"
+    },
+    {
+      "extract_record": 78,
+      "parent_record": 6691,
+      "physical_end": 6691,
+      "physical_start": 6691,
+      "raw_sha256": "ab57c45648deda2e55f71f8c131eb4d4edf4f769d8f798f9dee987362b62565c"
+    },
+    {
+      "extract_record": 79,
+      "parent_record": 6692,
+      "physical_end": 6692,
+      "physical_start": 6692,
+      "raw_sha256": "8a9da7a2b018469b1da80450f8cba3fc2486c29d131cefb581e439e2b99328b0"
+    },
+    {
+      "extract_record": 80,
+      "parent_record": 6693,
+      "physical_end": 6693,
+      "physical_start": 6693,
+      "raw_sha256": "29681e7523817239c0763a0f69c0469cc6cb889293536f721fba1960c42299f8"
+    },
+    {
+      "extract_record": 81,
+      "parent_record": 6694,
+      "physical_end": 6694,
+      "physical_start": 6694,
+      "raw_sha256": "5763c8043cc33f2aaa3b2131430618fd8e4c38514e0e6dd5d4fa662a70187cac"
+    },
+    {
+      "extract_record": 82,
+      "parent_record": 6695,
+      "physical_end": 6695,
+      "physical_start": 6695,
+      "raw_sha256": "d1a6ca798fec5b947af3b9dfcf188cab7522bdad13ddc48ae7823384a45351ee"
+    },
+    {
+      "extract_record": 83,
+      "parent_record": 6696,
+      "physical_end": 6696,
+      "physical_start": 6696,
+      "raw_sha256": "706c3e11b6eb1453bea8777fb07956ce46303ca1a91e8aa865828365b16542cc"
+    },
+    {
+      "extract_record": 84,
+      "parent_record": 6697,
+      "physical_end": 6697,
+      "physical_start": 6697,
+      "raw_sha256": "1bd061130ac1f8ee05dc612d5207e8dbb4116edeb7beab8ce471c6ec36358765"
+    },
+    {
+      "extract_record": 85,
+      "parent_record": 6698,
+      "physical_end": 6698,
+      "physical_start": 6698,
+      "raw_sha256": "bba59ff8dd689b1fa94ac5d79b0a4a7c1db7108be740ec65438627ca71311adb"
+    },
+    {
+      "extract_record": 86,
+      "parent_record": 6699,
+      "physical_end": 6699,
+      "physical_start": 6699,
+      "raw_sha256": "09d288f59fbfd0f110d8028c2105a20e350837b6bde845177855a45957714213"
+    },
+    {
+      "extract_record": 87,
+      "parent_record": 6700,
+      "physical_end": 6700,
+      "physical_start": 6700,
+      "raw_sha256": "aaf3f27ea9f89ba91abf819c3352c097881067a45c605ae40a8bb58694106f75"
+    },
+    {
+      "extract_record": 88,
+      "parent_record": 6701,
+      "physical_end": 6701,
+      "physical_start": 6701,
+      "raw_sha256": "574b754d0dca8b0138d8860367a218ed8a5e01c0434b719d2973d494a40d554b"
+    },
+    {
+      "extract_record": 89,
+      "parent_record": 6702,
+      "physical_end": 6702,
+      "physical_start": 6702,
+      "raw_sha256": "07091055d49b1eb9a2a28b481ca4c23018e92133d6119b10b6f259d790d9b67b"
+    },
+    {
+      "extract_record": 90,
+      "parent_record": 6703,
+      "physical_end": 6703,
+      "physical_start": 6703,
+      "raw_sha256": "2236bdcfb57e73d6db567e9235fa9e5de44ba938274aecd5b2238c7d37f6e1d3"
+    },
+    {
+      "extract_record": 91,
+      "parent_record": 6704,
+      "physical_end": 6704,
+      "physical_start": 6704,
+      "raw_sha256": "e5bc3c3a7b8aab700a2efb3b990030aab93b3bb832ae606e73f0c23d0cca6ab6"
+    },
+    {
+      "extract_record": 92,
+      "parent_record": 6705,
+      "physical_end": 6705,
+      "physical_start": 6705,
+      "raw_sha256": "c4659d132c753822f1d5af5acb70e5bea8fd28e46d54513589244defa31cdb6a"
+    },
+    {
+      "extract_record": 93,
+      "parent_record": 6706,
+      "physical_end": 6706,
+      "physical_start": 6706,
+      "raw_sha256": "8329bb61739a1da0e67e0c7096ec3a3898f705bfabe5ea998b30d74623e88f0a"
+    },
+    {
+      "extract_record": 94,
+      "parent_record": 6707,
+      "physical_end": 6707,
+      "physical_start": 6707,
+      "raw_sha256": "7ee3eef7fea355d3a3c983f6995dcada830a260f6103600f1fb99ff8484826b3"
+    },
+    {
+      "extract_record": 95,
+      "parent_record": 6708,
+      "physical_end": 6708,
+      "physical_start": 6708,
+      "raw_sha256": "579694f75a45f7fb492bbd4ff40198e5da2acb53e495c8ce1cabacf3d44883f5"
+    },
+    {
+      "extract_record": 96,
+      "parent_record": 6709,
+      "physical_end": 6709,
+      "physical_start": 6709,
+      "raw_sha256": "23f9a4e2934ff7d8ef10503297af69d499dba9324428ff5aab5989017330444c"
+    },
+    {
+      "extract_record": 97,
+      "parent_record": 6710,
+      "physical_end": 6710,
+      "physical_start": 6710,
+      "raw_sha256": "e16febf794e78f97ed433e60bbe107f9050c5d03999336ffb1b7c860c47e1a92"
+    },
+    {
+      "extract_record": 98,
+      "parent_record": 6711,
+      "physical_end": 6711,
+      "physical_start": 6711,
+      "raw_sha256": "ecc68593953cc73886629366f88521fe3111f852f4aed82e713150d08abd0381"
+    },
+    {
+      "extract_record": 99,
+      "parent_record": 6712,
+      "physical_end": 6712,
+      "physical_start": 6712,
+      "raw_sha256": "5ca0272b9166283bdd92f64fdfa59cf74dd9eb253808b048ce72e2df52abc42d"
+    },
+    {
+      "extract_record": 100,
+      "parent_record": 6713,
+      "physical_end": 6713,
+      "physical_start": 6713,
+      "raw_sha256": "8ca28a42a264e8daca076892487574f84ab9126de63659ef8cd472bf763c9084"
+    },
+    {
+      "extract_record": 101,
+      "parent_record": 6714,
+      "physical_end": 6714,
+      "physical_start": 6714,
+      "raw_sha256": "1a9e8e03b82b6bc4612ef55503b2beaf149a3ab177f962b9a1fdf138fee7be0b"
+    },
+    {
+      "extract_record": 102,
+      "parent_record": 6715,
+      "physical_end": 6715,
+      "physical_start": 6715,
+      "raw_sha256": "bead2a94d005111934301f0c517479fd587cf23c2a35850cc84e25824da352e5"
+    },
+    {
+      "extract_record": 103,
+      "parent_record": 6716,
+      "physical_end": 6716,
+      "physical_start": 6716,
+      "raw_sha256": "d879585d3b9f6a8fe1deb503505d8ff234177539cdb17b3b2e6856f803462026"
+    },
+    {
+      "extract_record": 104,
+      "parent_record": 6717,
+      "physical_end": 6717,
+      "physical_start": 6717,
+      "raw_sha256": "bcbc8f2cfb0abfd2a4f9c4bf0a6a9b58804a14196764e45c9830fbb7af77e69f"
+    },
+    {
+      "extract_record": 105,
+      "parent_record": 6718,
+      "physical_end": 6718,
+      "physical_start": 6718,
+      "raw_sha256": "4c84ca18596128bed47486c1af5a13be69fb3f56103abc7338a554836428e145"
+    },
+    {
+      "extract_record": 106,
+      "parent_record": 6719,
+      "physical_end": 6719,
+      "physical_start": 6719,
+      "raw_sha256": "be9633165421c3d08144b57fc0b7757dbd602b2925d9efc7854ae3ce3e570036"
+    },
+    {
+      "extract_record": 107,
+      "parent_record": 6720,
+      "physical_end": 6720,
+      "physical_start": 6720,
+      "raw_sha256": "07136158c50e8eb251334aa612658b5677c25214b37f9657d3f58a87d3730510"
+    },
+    {
+      "extract_record": 108,
+      "parent_record": 6721,
+      "physical_end": 6721,
+      "physical_start": 6721,
+      "raw_sha256": "f570af6d4d7261825ecc08eea03ee15488230644ff20e73a5c8848d28ffd995a"
+    },
+    {
+      "extract_record": 109,
+      "parent_record": 6722,
+      "physical_end": 6722,
+      "physical_start": 6722,
+      "raw_sha256": "8f73e946a2602ee50db78d307ebb587efc17ecd07f1ced3c308e279326492bac"
+    },
+    {
+      "extract_record": 110,
+      "parent_record": 6723,
+      "physical_end": 6723,
+      "physical_start": 6723,
+      "raw_sha256": "4f604f8ee5fad509a8c97b92ada876ec704ab54674b8a3886c7d2a19ac176336"
+    },
+    {
+      "extract_record": 111,
+      "parent_record": 6724,
+      "physical_end": 6724,
+      "physical_start": 6724,
+      "raw_sha256": "c007378eac7baf9fc84f003cad6625d6be88ec0b160bf2796360cbec145a96a5"
+    },
+    {
+      "extract_record": 112,
+      "parent_record": 6725,
+      "physical_end": 6725,
+      "physical_start": 6725,
+      "raw_sha256": "a1797492b76c8ab00ed8d813ff412e0d36477ec01984df647240c1f58ab62cf3"
+    },
+    {
+      "extract_record": 113,
+      "parent_record": 6726,
+      "physical_end": 6726,
+      "physical_start": 6726,
+      "raw_sha256": "f85105a00fb88ffd92948583edd10a6c147de7df247bddff4743821a822485ab"
+    },
+    {
+      "extract_record": 114,
+      "parent_record": 6727,
+      "physical_end": 6727,
+      "physical_start": 6727,
+      "raw_sha256": "14c0f832dc9415e69bc31d70e1d851b59637ba270882bc40ac233cd40c6c74f8"
+    },
+    {
+      "extract_record": 115,
+      "parent_record": 6728,
+      "physical_end": 6728,
+      "physical_start": 6728,
+      "raw_sha256": "918e69f944d09844dca48c5aca6a9fc1e684bead85fe6d3a793eb00951cedd0a"
+    },
+    {
+      "extract_record": 116,
+      "parent_record": 6729,
+      "physical_end": 6729,
+      "physical_start": 6729,
+      "raw_sha256": "8d17996974d23c35d70cbba0059de928ad62a272291b5cfbbe2dedfccd693f29"
+    },
+    {
+      "extract_record": 117,
+      "parent_record": 6730,
+      "physical_end": 6730,
+      "physical_start": 6730,
+      "raw_sha256": "3a034e6d5fc266f1c767c907db613392669f52ed6fdff2d7ead7c5837d70cd7a"
+    },
+    {
+      "extract_record": 118,
+      "parent_record": 6731,
+      "physical_end": 6731,
+      "physical_start": 6731,
+      "raw_sha256": "0491c4734e5d2a3b309d0fa29ff529717f291c8ff537a403ee1aac20fe781794"
+    },
+    {
+      "extract_record": 119,
+      "parent_record": 6732,
+      "physical_end": 6732,
+      "physical_start": 6732,
+      "raw_sha256": "c02a693e55fcd65683d9e471464c33ee51f4c17779b1d3e0d9ff4aa0c675e999"
+    },
+    {
+      "extract_record": 120,
+      "parent_record": 6733,
+      "physical_end": 6733,
+      "physical_start": 6733,
+      "raw_sha256": "cff5c069f55566b821ea05a50569261261a9ac883d2054dacd2a62c53b3fc9bb"
+    },
+    {
+      "extract_record": 121,
+      "parent_record": 6734,
+      "physical_end": 6734,
+      "physical_start": 6734,
+      "raw_sha256": "9dadc85d21e66af54bfd2ba7e66fde81a43289ebcfb7a20e78ee2db1b8915ea6"
+    },
+    {
+      "extract_record": 122,
+      "parent_record": 6735,
+      "physical_end": 6735,
+      "physical_start": 6735,
+      "raw_sha256": "827e7627dec10f11d011e9c5508b59d197751dc82f16e40379d0288fe0f47698"
+    },
+    {
+      "extract_record": 123,
+      "parent_record": 6736,
+      "physical_end": 6736,
+      "physical_start": 6736,
+      "raw_sha256": "d0ead994ea947b1dc83ef3a9977ce450fb6a43275432d47d2736d566f7cdd383"
+    },
+    {
+      "extract_record": 124,
+      "parent_record": 6737,
+      "physical_end": 6737,
+      "physical_start": 6737,
+      "raw_sha256": "7db2554c6ca7b5385b2e411afa63eafe6a2233d59c076343cf64241495170c9e"
+    },
+    {
+      "extract_record": 125,
+      "parent_record": 6738,
+      "physical_end": 6738,
+      "physical_start": 6738,
+      "raw_sha256": "0cc9f1ab47a24acc3d799939ee324c0c2ebefb704353b11b3bd81010acba45a1"
+    },
+    {
+      "extract_record": 126,
+      "parent_record": 6739,
+      "physical_end": 6739,
+      "physical_start": 6739,
+      "raw_sha256": "03c09e0a95c82167f9daf19225b8cc51f8f3b1dfcd50a74bd302d982a40b5cbb"
+    },
+    {
+      "extract_record": 127,
+      "parent_record": 6740,
+      "physical_end": 6740,
+      "physical_start": 6740,
+      "raw_sha256": "95484a41512d0851efe7e74f5a4d5348ca3bcfd9c699a9e5548452c273859c1c"
+    },
+    {
+      "extract_record": 128,
+      "parent_record": 6741,
+      "physical_end": 6741,
+      "physical_start": 6741,
+      "raw_sha256": "7a3465727bcf9dff1e0d31f938b4fe3f8a556b44154726beff355ac32eadca6b"
+    },
+    {
+      "extract_record": 129,
+      "parent_record": 6742,
+      "physical_end": 6742,
+      "physical_start": 6742,
+      "raw_sha256": "e69a753e168fadcba3adab9f88302fd2e5ff4d98e254c29e4ed16dc4eb0c0a48"
+    },
+    {
+      "extract_record": 130,
+      "parent_record": 6743,
+      "physical_end": 6743,
+      "physical_start": 6743,
+      "raw_sha256": "6c35e3be46c75f54fc8ca6f730f9603ebbb41b30efbf3c726ba295e10f118a58"
+    },
+    {
+      "extract_record": 131,
+      "parent_record": 6744,
+      "physical_end": 6744,
+      "physical_start": 6744,
+      "raw_sha256": "20b0a133da1fb49648aaf3345aadeee6d44e35bab04e6f4a706a60bb74f5e8ce"
+    },
+    {
+      "extract_record": 132,
+      "parent_record": 6745,
+      "physical_end": 6745,
+      "physical_start": 6745,
+      "raw_sha256": "6a9fbe815946c2c8651027111a07e2414c418e94b27e621cf2b9d007f5e344da"
+    },
+    {
+      "extract_record": 133,
+      "parent_record": 6746,
+      "physical_end": 6746,
+      "physical_start": 6746,
+      "raw_sha256": "b604ce76426f0ff674fb1b52823dad34a610400b3b44ab66e555dec26337443b"
+    },
+    {
+      "extract_record": 134,
+      "parent_record": 6747,
+      "physical_end": 6747,
+      "physical_start": 6747,
+      "raw_sha256": "2ba29b50a28591e46ca22c66714052aa68c7b34a7b82c25724ca8939ef64afc5"
+    },
+    {
+      "extract_record": 135,
+      "parent_record": 6748,
+      "physical_end": 6748,
+      "physical_start": 6748,
+      "raw_sha256": "63f091e2bdda1b11c6eba184e928caa40a775ff2b81b51ddbeb465865c1a88a5"
+    },
+    {
+      "extract_record": 136,
+      "parent_record": 6749,
+      "physical_end": 6749,
+      "physical_start": 6749,
+      "raw_sha256": "526f7e94fd050b5918c0a29bbafdae50aedb8fa4439c9c2c46a4c1a574eb71f3"
+    },
+    {
+      "extract_record": 137,
+      "parent_record": 6750,
+      "physical_end": 6750,
+      "physical_start": 6750,
+      "raw_sha256": "64e524d09fb2d71c0fa3cdab0cef68516a5f10e14dab27496fd070dc5bf8f318"
+    },
+    {
+      "extract_record": 138,
+      "parent_record": 6751,
+      "physical_end": 6751,
+      "physical_start": 6751,
+      "raw_sha256": "22c18da1ea7a09d85f1227892f04870bd6b6455432ace6d7e110a6f9bd2e268b"
+    },
+    {
+      "extract_record": 139,
+      "parent_record": 6752,
+      "physical_end": 6752,
+      "physical_start": 6752,
+      "raw_sha256": "031439b54587e8ab0903c26e4e17b2c2c2f90a67be58f4e997bb82f10eeb4635"
+    },
+    {
+      "extract_record": 140,
+      "parent_record": 6753,
+      "physical_end": 6753,
+      "physical_start": 6753,
+      "raw_sha256": "fe6505d386a64e4595be8a65474528a126adbcf380280f6dc1ffb610d26e1877"
+    },
+    {
+      "extract_record": 141,
+      "parent_record": 6754,
+      "physical_end": 6754,
+      "physical_start": 6754,
+      "raw_sha256": "7be5833126bcf1dd1c8b9fc1f62dafd53aa28edff7b9ebcd1d51eaa6e06322d6"
+    },
+    {
+      "extract_record": 142,
+      "parent_record": 6755,
+      "physical_end": 6755,
+      "physical_start": 6755,
+      "raw_sha256": "d69357a38367d2000bf6ee91c400225c802b4f2bcab3511f4ad2ca3c7981f7c1"
+    },
+    {
+      "extract_record": 143,
+      "parent_record": 6756,
+      "physical_end": 6756,
+      "physical_start": 6756,
+      "raw_sha256": "58637b1e8ee9d73b1f911c8eadb48ceac7d51539d1a864342e5deeaae58f22ca"
+    },
+    {
+      "extract_record": 144,
+      "parent_record": 6757,
+      "physical_end": 6757,
+      "physical_start": 6757,
+      "raw_sha256": "4415550c4626c7b280f39166fbe8640e737145fa4551a418e9b2cd6ade80f5ae"
+    },
+    {
+      "extract_record": 145,
+      "parent_record": 6758,
+      "physical_end": 6758,
+      "physical_start": 6758,
+      "raw_sha256": "2bb0dbaf6eac75eee226a92203860e732d768cb1b7ea77ba82806869df907964"
+    },
+    {
+      "extract_record": 146,
+      "parent_record": 6759,
+      "physical_end": 6759,
+      "physical_start": 6759,
+      "raw_sha256": "3ed0c6241219788c74ff683a4a92c080b1294e7edeea0674137249e8b9fa0aa8"
+    },
+    {
+      "extract_record": 147,
+      "parent_record": 6760,
+      "physical_end": 6760,
+      "physical_start": 6760,
+      "raw_sha256": "12a2941dcbe91fc909623a3a8efe8f31aa1c1754cc20e419027ea988a06c1d66"
+    },
+    {
+      "extract_record": 148,
+      "parent_record": 6761,
+      "physical_end": 6761,
+      "physical_start": 6761,
+      "raw_sha256": "23af4e2a63e129b6da8904f3529bf44191d74222f9833044663f69a0b045a6e4"
+    },
+    {
+      "extract_record": 149,
+      "parent_record": 6762,
+      "physical_end": 6762,
+      "physical_start": 6762,
+      "raw_sha256": "efe951a8737411f0eb0d916f3281d5387faf355b1486d898f60344f1a05414c1"
+    },
+    {
+      "extract_record": 150,
+      "parent_record": 6763,
+      "physical_end": 6763,
+      "physical_start": 6763,
+      "raw_sha256": "4c5d47596d34ee90ceb97e163980d1d00309d8dc05b1a081a06af8c9e6cfe8d1"
+    },
+    {
+      "extract_record": 151,
+      "parent_record": 6764,
+      "physical_end": 6764,
+      "physical_start": 6764,
+      "raw_sha256": "b5cd2f8ab0b5778891e13c2f3eceb630eb9b47de2fff3f9003d2ec64629f628f"
+    },
+    {
+      "extract_record": 152,
+      "parent_record": 6765,
+      "physical_end": 6765,
+      "physical_start": 6765,
+      "raw_sha256": "4d462e57aedd08a9ca0503ab515bf775ec703c4836b71e50b79099732bf7aeca"
+    },
+    {
+      "extract_record": 153,
+      "parent_record": 6766,
+      "physical_end": 6766,
+      "physical_start": 6766,
+      "raw_sha256": "e3176d82b145472d65f23ec62e4b580f944fc9e600b99f6a75f0271df5c4a2de"
+    },
+    {
+      "extract_record": 154,
+      "parent_record": 6767,
+      "physical_end": 6767,
+      "physical_start": 6767,
+      "raw_sha256": "f88bed29645c5ae9bd465303d7a0a61348349574a8740ad47faf6bb8913d6643"
+    },
+    {
+      "extract_record": 155,
+      "parent_record": 6768,
+      "physical_end": 6768,
+      "physical_start": 6768,
+      "raw_sha256": "a3b6e6f6d3a58b5bc40f6a92b3382591447f449a8bd2ccee78dbf1b993bff124"
+    },
+    {
+      "extract_record": 156,
+      "parent_record": 6769,
+      "physical_end": 6769,
+      "physical_start": 6769,
+      "raw_sha256": "c4c0478073bd61f7a4475af3d2d347c89c93e7ce70b2faeefab0375265b64c69"
+    },
+    {
+      "extract_record": 157,
+      "parent_record": 6770,
+      "physical_end": 6770,
+      "physical_start": 6770,
+      "raw_sha256": "529beca318d519eb7c3f8f56308877369530eb3a6b50c0a765152aff797f0428"
+    },
+    {
+      "extract_record": 158,
+      "parent_record": 6771,
+      "physical_end": 6771,
+      "physical_start": 6771,
+      "raw_sha256": "7b5479a6566144df66f0f4eff4307e8851b9133a01954d221ee8baa8d5a670f0"
+    },
+    {
+      "extract_record": 159,
+      "parent_record": 6772,
+      "physical_end": 6772,
+      "physical_start": 6772,
+      "raw_sha256": "e061da8673bfb22982c5c55a6a3def3403052fd232085e3545e066b1bd082e06"
+    },
+    {
+      "extract_record": 160,
+      "parent_record": 6773,
+      "physical_end": 6773,
+      "physical_start": 6773,
+      "raw_sha256": "6fb2808786ac57b5a540ddd46025a8a686b08375e5aa33c93ba5c0012bda09ed"
+    },
+    {
+      "extract_record": 161,
+      "parent_record": 6774,
+      "physical_end": 6774,
+      "physical_start": 6774,
+      "raw_sha256": "b6b46139886d374d4292757a121a400c8816751ea44368c01f5cb3c50a47a7fc"
+    },
+    {
+      "extract_record": 162,
+      "parent_record": 6775,
+      "physical_end": 6775,
+      "physical_start": 6775,
+      "raw_sha256": "5a3988c3d00da1c50b07dc97d8d17eb02750e2637e9731882d80c72dd4f44b7a"
+    },
+    {
+      "extract_record": 163,
+      "parent_record": 6776,
+      "physical_end": 6776,
+      "physical_start": 6776,
+      "raw_sha256": "33153efff4dc9a5f66ec879a8f34d63601a03e3701af84e9751df87750928c34"
+    },
+    {
+      "extract_record": 164,
+      "parent_record": 6777,
+      "physical_end": 6777,
+      "physical_start": 6777,
+      "raw_sha256": "70564f522a5fa71cae2228be247eb9b2f6ce43eafbfbfd252c40ef6da01e65df"
+    },
+    {
+      "extract_record": 165,
+      "parent_record": 6778,
+      "physical_end": 6778,
+      "physical_start": 6778,
+      "raw_sha256": "382052911e7efb2c5e4294efc1389dcc4c40821b2bc9e7a9d3f99ba975d932b8"
+    },
+    {
+      "extract_record": 166,
+      "parent_record": 6779,
+      "physical_end": 6779,
+      "physical_start": 6779,
+      "raw_sha256": "b48059a8f6da3ae930f56a49dd85a5472fe350484b6d7e3ac8c2614720480bc3"
+    },
+    {
+      "extract_record": 167,
+      "parent_record": 6780,
+      "physical_end": 6780,
+      "physical_start": 6780,
+      "raw_sha256": "106053e3e384d047854be3ec240d79ad7df88a3901394c2f60d4152fcfe02897"
+    },
+    {
+      "extract_record": 168,
+      "parent_record": 6781,
+      "physical_end": 6781,
+      "physical_start": 6781,
+      "raw_sha256": "52b9857bd8dfa559702899e53c996d6c2510492c319ab7f7f499a75e8df8a9da"
+    },
+    {
+      "extract_record": 169,
+      "parent_record": 6782,
+      "physical_end": 6782,
+      "physical_start": 6782,
+      "raw_sha256": "fdb614b96dcd87c0a03ef9e741e08a9a8965f418662083bc7df90c7c341865f8"
+    },
+    {
+      "extract_record": 170,
+      "parent_record": 6783,
+      "physical_end": 6783,
+      "physical_start": 6783,
+      "raw_sha256": "4e3e42eb2d92f2019d6c1c235b6f8bc45ff507a2820cc05dc41c1dea2eee554a"
+    },
+    {
+      "extract_record": 171,
+      "parent_record": 6784,
+      "physical_end": 6784,
+      "physical_start": 6784,
+      "raw_sha256": "bbbb606385cd68dd550463eec05611321c8ac157f99751543881993b05fb9c6f"
+    },
+    {
+      "extract_record": 172,
+      "parent_record": 6785,
+      "physical_end": 6785,
+      "physical_start": 6785,
+      "raw_sha256": "e7f4d80382ddb47499aaf24b1e18ce429777d6d3c9c53c54e4ff3a5cb15909a3"
+    },
+    {
+      "extract_record": 173,
+      "parent_record": 6786,
+      "physical_end": 6786,
+      "physical_start": 6786,
+      "raw_sha256": "4c7b6e25a1225e119f9e87cdcdd0180690290bd2df201ad3a0e0c093279a1804"
+    },
+    {
+      "extract_record": 174,
+      "parent_record": 6787,
+      "physical_end": 6787,
+      "physical_start": 6787,
+      "raw_sha256": "6f05c1a87e509f8010868f19834f02d7ab18efdfd3ceabd259568154f2e9811e"
+    },
+    {
+      "extract_record": 175,
+      "parent_record": 6788,
+      "physical_end": 6788,
+      "physical_start": 6788,
+      "raw_sha256": "b72df5b6945b86091b12ebb4eb75f601280655875c33bca002f3da1867ff0e4b"
+    },
+    {
+      "extract_record": 176,
+      "parent_record": 6789,
+      "physical_end": 6789,
+      "physical_start": 6789,
+      "raw_sha256": "029e90a79b70c398a5ae8e02a36c7c1e55f5411bcb0a51a313af3eafb1f3e3de"
+    },
+    {
+      "extract_record": 177,
+      "parent_record": 6790,
+      "physical_end": 6790,
+      "physical_start": 6790,
+      "raw_sha256": "43dbc7e42954ac66d1b756a7c2aacb3b7d93a347accca2dd5e7cf8069a3d101c"
+    },
+    {
+      "extract_record": 178,
+      "parent_record": 6791,
+      "physical_end": 6791,
+      "physical_start": 6791,
+      "raw_sha256": "5d36b5b584859ee17fac6edba0a1675ad05aa918caff528805606f87f1da600d"
+    },
+    {
+      "extract_record": 179,
+      "parent_record": 6792,
+      "physical_end": 6792,
+      "physical_start": 6792,
+      "raw_sha256": "cacc33eeba017e63552fe33adc346bc7e6f9803509d1c4e3b02cb0f5a21792dc"
+    },
+    {
+      "extract_record": 180,
+      "parent_record": 6793,
+      "physical_end": 6793,
+      "physical_start": 6793,
+      "raw_sha256": "3673f93441261ed4dd336055aef5b3bfaee445af24cd34e67e1de54a0f192fc3"
+    },
+    {
+      "extract_record": 181,
+      "parent_record": 6794,
+      "physical_end": 6794,
+      "physical_start": 6794,
+      "raw_sha256": "ca8670cd9dce6588600b2bc6b9042f9cf15d804093d8ba58707c49ad43f2b495"
+    },
+    {
+      "extract_record": 182,
+      "parent_record": 6795,
+      "physical_end": 6795,
+      "physical_start": 6795,
+      "raw_sha256": "6d86f65052a1ecacfa073290a9cc1eb4cac6eeb9d688f9bc5dafe28d28489fdc"
+    },
+    {
+      "extract_record": 183,
+      "parent_record": 6796,
+      "physical_end": 6796,
+      "physical_start": 6796,
+      "raw_sha256": "99332220231d9a98d30ddc3cc502ce55a726b13337381304a93354b5a0ad1a5b"
+    },
+    {
+      "extract_record": 184,
+      "parent_record": 6797,
+      "physical_end": 6797,
+      "physical_start": 6797,
+      "raw_sha256": "021b24cf55f2b2c64a4a3a526d7984956321e7950502bcd4b8d35a068acb5ad0"
+    },
+    {
+      "extract_record": 185,
+      "parent_record": 6798,
+      "physical_end": 6798,
+      "physical_start": 6798,
+      "raw_sha256": "be943f2776fb083412bc8355259131467e3032c2244f09f6328e15f4c071cfc7"
+    },
+    {
+      "extract_record": 186,
+      "parent_record": 6799,
+      "physical_end": 6799,
+      "physical_start": 6799,
+      "raw_sha256": "77009bfaad9cf57a481554504481bc0bee85b9537c356cf4929cb9ecf533d49c"
+    },
+    {
+      "extract_record": 187,
+      "parent_record": 6800,
+      "physical_end": 6800,
+      "physical_start": 6800,
+      "raw_sha256": "43af948918805cc497a3ce850b8b6840b7f6b9d39d51d6ccdd77e7b24e6f92a6"
+    },
+    {
+      "extract_record": 188,
+      "parent_record": 6801,
+      "physical_end": 6801,
+      "physical_start": 6801,
+      "raw_sha256": "5f34a9a90da8547f39b27a9f1c435ee5da0ab66a68c5387983bd6df774a5741f"
+    },
+    {
+      "extract_record": 189,
+      "parent_record": 6802,
+      "physical_end": 6802,
+      "physical_start": 6802,
+      "raw_sha256": "3bc97ca1693c5691c1c1650ffc01025a6c8a7da01fe6afcd035d391a55ad662a"
+    },
+    {
+      "extract_record": 190,
+      "parent_record": 6803,
+      "physical_end": 6803,
+      "physical_start": 6803,
+      "raw_sha256": "885e3b1b7e616cce09a1fbd8ecf7842226edaa394e9ecebecacbc700fa7e48b0"
+    },
+    {
+      "extract_record": 191,
+      "parent_record": 6804,
+      "physical_end": 6804,
+      "physical_start": 6804,
+      "raw_sha256": "0846666e3f7b2cd6c3500464308ac64c4ea79726ad813aa5f7295aae7c63d049"
+    },
+    {
+      "extract_record": 192,
+      "parent_record": 6805,
+      "physical_end": 6805,
+      "physical_start": 6805,
+      "raw_sha256": "11295ddc93d8de10c33ee4c52e3281b248fce473589fb0d9646496e3fca66107"
+    },
+    {
+      "extract_record": 193,
+      "parent_record": 6806,
+      "physical_end": 6806,
+      "physical_start": 6806,
+      "raw_sha256": "7d1d8b85cef7fda2b33d33d838df5d7c5cb34114d505fe969cf67bed92b126a4"
+    },
+    {
+      "extract_record": 194,
+      "parent_record": 6807,
+      "physical_end": 6807,
+      "physical_start": 6807,
+      "raw_sha256": "d39bdf41f8988350668cd059c0ba8fe437f54817d865a620b424fb70f6b7f8b3"
+    },
+    {
+      "extract_record": 195,
+      "parent_record": 6808,
+      "physical_end": 6808,
+      "physical_start": 6808,
+      "raw_sha256": "5a4410c8199cafe52b5647769e806ac6a484d5bd06341fa6a9b322a05b01d48b"
+    },
+    {
+      "extract_record": 196,
+      "parent_record": 6809,
+      "physical_end": 6809,
+      "physical_start": 6809,
+      "raw_sha256": "82bf07ddc708e81dfc5c001a8040a8011da10ffa9c425ef3be41511c1918be0a"
+    },
+    {
+      "extract_record": 197,
+      "parent_record": 6810,
+      "physical_end": 6810,
+      "physical_start": 6810,
+      "raw_sha256": "f0e4a437b55337844a7373674c5c86ee4e44b843889eeffb87465479072ef45a"
+    },
+    {
+      "extract_record": 198,
+      "parent_record": 6811,
+      "physical_end": 6811,
+      "physical_start": 6811,
+      "raw_sha256": "a753ffa99a58000d885431afdf3d5fee2c02dca0c8eba25ffa185e5318677d1c"
+    },
+    {
+      "extract_record": 199,
+      "parent_record": 6812,
+      "physical_end": 6812,
+      "physical_start": 6812,
+      "raw_sha256": "3541129f5b392924212e7f5a9512c1d01db65536833476cf20f4a0c2bac44782"
+    },
+    {
+      "extract_record": 200,
+      "parent_record": 6813,
+      "physical_end": 6813,
+      "physical_start": 6813,
+      "raw_sha256": "5772dcd55257c2abbf813935c866ad11af892817c1c18b75216f8c631ecdf131"
+    },
+    {
+      "extract_record": 201,
+      "parent_record": 6814,
+      "physical_end": 6814,
+      "physical_start": 6814,
+      "raw_sha256": "9d4e9aa38bee1b3657b953db166020b578a229e0f161400b0d54527ce8f3779e"
+    },
+    {
+      "extract_record": 202,
+      "parent_record": 6815,
+      "physical_end": 6815,
+      "physical_start": 6815,
+      "raw_sha256": "646f458b30441dff217083f18af0c90950eeb86339d42f1eb65101ac8d91d145"
+    },
+    {
+      "extract_record": 203,
+      "parent_record": 6816,
+      "physical_end": 6816,
+      "physical_start": 6816,
+      "raw_sha256": "1aa7f32b35758f7db78964fd740a1cf2b612226b1f0b2a9fa7a9adcfb0913d6f"
+    },
+    {
+      "extract_record": 204,
+      "parent_record": 6817,
+      "physical_end": 6817,
+      "physical_start": 6817,
+      "raw_sha256": "bcc23cbd67bc8f1b3cce56edbd142035aa40b4b2ee5263f2438ab0216c4099df"
+    },
+    {
+      "extract_record": 205,
+      "parent_record": 6818,
+      "physical_end": 6818,
+      "physical_start": 6818,
+      "raw_sha256": "e7a3224e2c01124906ab12b85d2fedaefc76e97478c2b1ba26bae0c31f1737e8"
+    },
+    {
+      "extract_record": 206,
+      "parent_record": 6819,
+      "physical_end": 6819,
+      "physical_start": 6819,
+      "raw_sha256": "932885abe311ed957b46d77dac26fb92fcdfb94084e7495c0ad0398696ef5d05"
+    },
+    {
+      "extract_record": 207,
+      "parent_record": 6820,
+      "physical_end": 6820,
+      "physical_start": 6820,
+      "raw_sha256": "7f2879dd8e12f107e9bf20979174fa32ce880b797a3f59515897dff47d133ec1"
+    },
+    {
+      "extract_record": 208,
+      "parent_record": 6821,
+      "physical_end": 6821,
+      "physical_start": 6821,
+      "raw_sha256": "f48c3908c45eebe786bfa7139d49fe9c7bba64c08322111091b053276543042b"
+    },
+    {
+      "extract_record": 209,
+      "parent_record": 6822,
+      "physical_end": 6822,
+      "physical_start": 6822,
+      "raw_sha256": "277bcd71ddc1229626a75bd35277013244d952ba158dfb0f84e1c7f89096a57d"
+    },
+    {
+      "extract_record": 210,
+      "parent_record": 6823,
+      "physical_end": 6823,
+      "physical_start": 6823,
+      "raw_sha256": "55dbcec08666f0cdf5effa2b08eee28b682494daf836bb0dcca82380cadf8d2d"
+    },
+    {
+      "extract_record": 211,
+      "parent_record": 6824,
+      "physical_end": 6824,
+      "physical_start": 6824,
+      "raw_sha256": "57ef22659c1e5b6306580de449a3a3ff94b6e0b08a8783eb9b67933fb4fac852"
+    },
+    {
+      "extract_record": 212,
+      "parent_record": 6825,
+      "physical_end": 6825,
+      "physical_start": 6825,
+      "raw_sha256": "d1df99a9bb3c760c001a16d700fd2dc5d00879d152c77052d218e4cca71ba5e5"
+    },
+    {
+      "extract_record": 213,
+      "parent_record": 6826,
+      "physical_end": 6826,
+      "physical_start": 6826,
+      "raw_sha256": "ad0f1fce870704407bcdfb9ddbd1239aac0f5afaa42ed36d8d2caaac65512634"
+    },
+    {
+      "extract_record": 214,
+      "parent_record": 6827,
+      "physical_end": 6827,
+      "physical_start": 6827,
+      "raw_sha256": "8bd02fb64aef49307099e4df36acee56d02e2125184adaf75e8d623ad385bcb4"
+    },
+    {
+      "extract_record": 215,
+      "parent_record": 6828,
+      "physical_end": 6828,
+      "physical_start": 6828,
+      "raw_sha256": "f1611bc14d38da68f522155c59808a94bcad1e81747aabb121b1463df7b71ff4"
+    },
+    {
+      "extract_record": 216,
+      "parent_record": 6829,
+      "physical_end": 6829,
+      "physical_start": 6829,
+      "raw_sha256": "94ce686746e2f021fc7a4999562bc54ee45acf418f6a5349abe9d28b1b9f76dd"
+    },
+    {
+      "extract_record": 217,
+      "parent_record": 6830,
+      "physical_end": 6830,
+      "physical_start": 6830,
+      "raw_sha256": "187fd7528af35e2cdaeee91c3915f14318c522b127cead87156de73dcb43def9"
+    },
+    {
+      "extract_record": 218,
+      "parent_record": 6831,
+      "physical_end": 6831,
+      "physical_start": 6831,
+      "raw_sha256": "069031a8141f35139e1b9df6cac12c58ab8769037941ddb0f8a2af95a5650ee2"
+    },
+    {
+      "extract_record": 219,
+      "parent_record": 6832,
+      "physical_end": 6832,
+      "physical_start": 6832,
+      "raw_sha256": "db43c33ae5c0f84f1986a4257ae2d19f5e1c80a6c1458a55117f192891e046a4"
+    },
+    {
+      "extract_record": 220,
+      "parent_record": 6833,
+      "physical_end": 6833,
+      "physical_start": 6833,
+      "raw_sha256": "eb4cbf7291eebe9df418b9ecb37689d41135af2ff54ca2e7b805bffd440f9520"
+    },
+    {
+      "extract_record": 221,
+      "parent_record": 6834,
+      "physical_end": 6834,
+      "physical_start": 6834,
+      "raw_sha256": "357b26100d33e60ce7fc5067274446f3b326be37b2f578fbc752622169bb6986"
+    },
+    {
+      "extract_record": 222,
+      "parent_record": 6835,
+      "physical_end": 6835,
+      "physical_start": 6835,
+      "raw_sha256": "a671398384162be73bef8a3920df987308a501f34f35b6eaf9fc91a9ee69b1ef"
+    },
+    {
+      "extract_record": 223,
+      "parent_record": 6836,
+      "physical_end": 6836,
+      "physical_start": 6836,
+      "raw_sha256": "0b2661b3c856ce5b9916663dd4b57c7157fd7a3883194ad43b52bd50097a88f1"
+    },
+    {
+      "extract_record": 224,
+      "parent_record": 6837,
+      "physical_end": 6837,
+      "physical_start": 6837,
+      "raw_sha256": "f0f4e365a3e6894543120a121eaa695fcc7372b1eb254ee89348950d4de7a368"
+    },
+    {
+      "extract_record": 225,
+      "parent_record": 6838,
+      "physical_end": 6838,
+      "physical_start": 6838,
+      "raw_sha256": "ff0e9816cd8548f147547acaf1707004eda85b8cd796ef00460ae9a9a3e6724c"
+    },
+    {
+      "extract_record": 226,
+      "parent_record": 6839,
+      "physical_end": 6839,
+      "physical_start": 6839,
+      "raw_sha256": "c49ec5ebfa3b30902b4579a3d7d9b6b986f2c121ebecffed1df96634622c9a14"
+    },
+    {
+      "extract_record": 227,
+      "parent_record": 6840,
+      "physical_end": 6840,
+      "physical_start": 6840,
+      "raw_sha256": "b5cc1e5bc243385ad14badce15a8607ba6d2a9442bd819be607ac2688634866b"
+    },
+    {
+      "extract_record": 228,
+      "parent_record": 6841,
+      "physical_end": 6841,
+      "physical_start": 6841,
+      "raw_sha256": "5e03b25d83f8323c4e8c81855b0342a09a507ef9d2e13187fd45775dd6a67031"
+    },
+    {
+      "extract_record": 229,
+      "parent_record": 6842,
+      "physical_end": 6842,
+      "physical_start": 6842,
+      "raw_sha256": "efaedb88c888a60079ae5cc07033301c4acc3f9a04fbc19eac78545f151c66d8"
+    },
+    {
+      "extract_record": 230,
+      "parent_record": 6843,
+      "physical_end": 6843,
+      "physical_start": 6843,
+      "raw_sha256": "f6e3db375a751960a45e65e594841de8ed9cc8f76b802eb3e35724ece613ab90"
+    },
+    {
+      "extract_record": 231,
+      "parent_record": 6844,
+      "physical_end": 6844,
+      "physical_start": 6844,
+      "raw_sha256": "1f82031f616c58572aa71e0bffb739177da41602f47329d776f100d23f0ae865"
+    },
+    {
+      "extract_record": 232,
+      "parent_record": 6845,
+      "physical_end": 6845,
+      "physical_start": 6845,
+      "raw_sha256": "c79ff987a93fe11fd004d18b6897bb138e74a9939cea877951b2102d382408ad"
+    },
+    {
+      "extract_record": 233,
+      "parent_record": 6846,
+      "physical_end": 6846,
+      "physical_start": 6846,
+      "raw_sha256": "2c75002268762e28cf4df1a404daa05e055a87bcb4ae0d51665164e955ab5cba"
+    },
+    {
+      "extract_record": 234,
+      "parent_record": 6847,
+      "physical_end": 6847,
+      "physical_start": 6847,
+      "raw_sha256": "1ca00d1a6781bd5cd035b3f2f1b6f4beb789d25805c4908cf2ab06e43d2e8879"
+    },
+    {
+      "extract_record": 235,
+      "parent_record": 6848,
+      "physical_end": 6848,
+      "physical_start": 6848,
+      "raw_sha256": "dd617977e82d0c3635cecc23bc64af87d601609bfe1f031ac67c1899bde3b9ce"
+    },
+    {
+      "extract_record": 236,
+      "parent_record": 6849,
+      "physical_end": 6849,
+      "physical_start": 6849,
+      "raw_sha256": "aba51e4415fbe565e2398ed2571a06a05bae727823a088728333154337e5c8a1"
+    },
+    {
+      "extract_record": 237,
+      "parent_record": 6850,
+      "physical_end": 6850,
+      "physical_start": 6850,
+      "raw_sha256": "4706124d447cde4af263959340e23a376f9a27c5d3921acea79af7e0b2629646"
+    },
+    {
+      "extract_record": 238,
+      "parent_record": 6851,
+      "physical_end": 6851,
+      "physical_start": 6851,
+      "raw_sha256": "4f557a1477a8b430220583d1861611c21d4da1455962b9fe40ab5624d3f428bc"
+    },
+    {
+      "extract_record": 239,
+      "parent_record": 6852,
+      "physical_end": 6852,
+      "physical_start": 6852,
+      "raw_sha256": "ab153210381e662ceedb8c8e79a4c0f5bb734946c7d26b355530de1fae6aba7c"
+    },
+    {
+      "extract_record": 240,
+      "parent_record": 6853,
+      "physical_end": 6853,
+      "physical_start": 6853,
+      "raw_sha256": "5f9a55db9b49d798bd447610cd53f54a76760ceb582fac1f0e25a3098ded2a32"
+    },
+    {
+      "extract_record": 241,
+      "parent_record": 6854,
+      "physical_end": 6854,
+      "physical_start": 6854,
+      "raw_sha256": "0fda5e7b45c266b6403197a2cf286d2467a305c4b81957c91ced2b817adc8535"
+    },
+    {
+      "extract_record": 242,
+      "parent_record": 6855,
+      "physical_end": 6855,
+      "physical_start": 6855,
+      "raw_sha256": "2f6a9e4b2968c5cb9dc7d47fbc10f9dab2304f842d3f7f99f0a3f76f700c3e9e"
+    },
+    {
+      "extract_record": 243,
+      "parent_record": 6856,
+      "physical_end": 6856,
+      "physical_start": 6856,
+      "raw_sha256": "e46f8206003215c5edc1e4b72a6c608d22265232b7ae30b188982e2dfd2214ee"
+    },
+    {
+      "extract_record": 244,
+      "parent_record": 6857,
+      "physical_end": 6857,
+      "physical_start": 6857,
+      "raw_sha256": "a56698ea837bfd831e91bcac7cb64ee9325b8d89cc857b80e6fdcbab8ecc4ec8"
+    },
+    {
+      "extract_record": 245,
+      "parent_record": 6858,
+      "physical_end": 6858,
+      "physical_start": 6858,
+      "raw_sha256": "cd5e5f935c79d901718f477d885a3d70dbfef07e6d739ebaa023fa863a033e47"
+    },
+    {
+      "extract_record": 246,
+      "parent_record": 6859,
+      "physical_end": 6859,
+      "physical_start": 6859,
+      "raw_sha256": "deb0d5d9c634c513d3aba64e7ef010e0afd1d34db97889689d2f42ce4383c30d"
+    },
+    {
+      "extract_record": 247,
+      "parent_record": 6860,
+      "physical_end": 6860,
+      "physical_start": 6860,
+      "raw_sha256": "0c832546b0a90a3433e19333c004a57d63d4a11fab705f47f6c227af06403f5a"
+    },
+    {
+      "extract_record": 248,
+      "parent_record": 6861,
+      "physical_end": 6861,
+      "physical_start": 6861,
+      "raw_sha256": "1e0dba88d4ac6fbc8162ab5a606c0503cf512154c3111ce961f821a1964200de"
+    },
+    {
+      "extract_record": 249,
+      "parent_record": 6862,
+      "physical_end": 6862,
+      "physical_start": 6862,
+      "raw_sha256": "1064e4259181457a7a733e20f68c8c8e39f9d3122ad0ff640c13d13da5156852"
+    },
+    {
+      "extract_record": 250,
+      "parent_record": 6863,
+      "physical_end": 6863,
+      "physical_start": 6863,
+      "raw_sha256": "c7deb2a09fb9a49b1c77f11944e21d8fe2ce7323e2f542b27834f8541d9d4749"
+    },
+    {
+      "extract_record": 251,
+      "parent_record": 6864,
+      "physical_end": 6864,
+      "physical_start": 6864,
+      "raw_sha256": "105678618537779426aa8b539985a7e019361014b12cfc18f77e35405c1c7235"
+    },
+    {
+      "extract_record": 252,
+      "parent_record": 6865,
+      "physical_end": 6865,
+      "physical_start": 6865,
+      "raw_sha256": "b92985f4a652fc47d2ed87cb1b5233c4ebec80aa91b75a6ab29dd4c11c6d5d4e"
+    },
+    {
+      "extract_record": 253,
+      "parent_record": 6866,
+      "physical_end": 6866,
+      "physical_start": 6866,
+      "raw_sha256": "1fbb789320aef066e521bb4efb7be56feb04aeab7f70141e074c9b24cc21606e"
+    },
+    {
+      "extract_record": 254,
+      "parent_record": 6867,
+      "physical_end": 6867,
+      "physical_start": 6867,
+      "raw_sha256": "b1d69fe577c63d0eb0c5f7112c9a66fd46b6982691204a296c08da48393bc31c"
+    },
+    {
+      "extract_record": 255,
+      "parent_record": 6868,
+      "physical_end": 6868,
+      "physical_start": 6868,
+      "raw_sha256": "7a7a666bb6cd0633d5d3c152eceb8c2f7054e2348e5c60ce53299c43e198135f"
+    },
+    {
+      "extract_record": 256,
+      "parent_record": 6869,
+      "physical_end": 6869,
+      "physical_start": 6869,
+      "raw_sha256": "d3f718c4843054837b958d794128b59ce3a1fffa3e134941cd9a129d51484cac"
+    },
+    {
+      "extract_record": 257,
+      "parent_record": 6870,
+      "physical_end": 6870,
+      "physical_start": 6870,
+      "raw_sha256": "6373a24f56bbea9a9fbbe670f4b86a5a3a54648df633c1187de2e591e7d2213f"
+    },
+    {
+      "extract_record": 258,
+      "parent_record": 6871,
+      "physical_end": 6871,
+      "physical_start": 6871,
+      "raw_sha256": "924a3811dee38314cffe37870e4ed06226889b1b657b908e8e5409f6789da279"
+    },
+    {
+      "extract_record": 259,
+      "parent_record": 6872,
+      "physical_end": 6872,
+      "physical_start": 6872,
+      "raw_sha256": "70c1b428898e90bf23c673e38f829bb616ce162449082a15e0f20b6823fc8abd"
+    },
+    {
+      "extract_record": 260,
+      "parent_record": 6873,
+      "physical_end": 6873,
+      "physical_start": 6873,
+      "raw_sha256": "9a164ee27546ab55a04b3e1993f01f7940773dfc3a25ff6a8f1e6d24ad4119e9"
+    },
+    {
+      "extract_record": 261,
+      "parent_record": 6874,
+      "physical_end": 6874,
+      "physical_start": 6874,
+      "raw_sha256": "a67f88e3f305d12d2683755a7cf2ec3948ee122c187e0458daba750693e2ab7e"
+    },
+    {
+      "extract_record": 262,
+      "parent_record": 6875,
+      "physical_end": 6875,
+      "physical_start": 6875,
+      "raw_sha256": "a87150bcc4f55b26255255aadadcbf25342e1e3c7c95158d9367643fa8d9f4cf"
+    },
+    {
+      "extract_record": 263,
+      "parent_record": 6876,
+      "physical_end": 6876,
+      "physical_start": 6876,
+      "raw_sha256": "4ed13c1195a8fbf5bda2562b051a6698f46d9b9ab512c3df2a6f8039e9885c0d"
+    },
+    {
+      "extract_record": 264,
+      "parent_record": 6877,
+      "physical_end": 6877,
+      "physical_start": 6877,
+      "raw_sha256": "e38358f72881663409cc53d3c6e3e281ec804cd3fdaed1d542074637bc0ca607"
+    },
+    {
+      "extract_record": 265,
+      "parent_record": 6878,
+      "physical_end": 6878,
+      "physical_start": 6878,
+      "raw_sha256": "4782ccda08143a280c12022936ddeb52ff54805d24170fdc468eb71f558fed68"
+    },
+    {
+      "extract_record": 266,
+      "parent_record": 6879,
+      "physical_end": 6879,
+      "physical_start": 6879,
+      "raw_sha256": "8ce3c96cf9dfcd578613bfaadc42ce2c41a9b701c99dde30df4a2a87e76da461"
+    }
+  ],
+  "schema": "gridforecast-noaa-records-v1",
+  "scope": {
+    "authority": "SWPP",
+    "end_exclusive_utc": "2025-07-14T00:00:00Z",
+    "start_utc": "2025-07-07T00:00:00Z"
+  },
+  "station": "USW00014942"
+}

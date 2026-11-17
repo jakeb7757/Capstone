@@ -1,0 +1,63 @@
+{
+  "files": {
+    "KICT.homr.json.gz": {
+      "byte_size": 13765,
+      "sha256": "dafdaa9f958539e156572285e6a031fe87976f37a42b48f901e394a0739edc84"
+    },
+    "KICT.psv.gz": {
+      "byte_size": 21697,
+      "sha256": "e97f9586ea9a02489f9f80c6dcb6c26ed8225499d8fa69144d7e0c1f8aaeaee8"
+    },
+    "KICT.records.json": {
+      "byte_size": 53592,
+      "sha256": "704fa2d046bd2b47a9bcedaaef3926e8c3bd36c6c119616f33b68d5f08d36ad9"
+    },
+    "KICT.retrieval.json": {
+      "byte_size": 1677,
+      "sha256": "5a65fe721899581c863ea508a822fbec3f58807d704f50b6a74764876872275c"
+    },
+    "KOKC.homr.json.gz": {
+      "byte_size": 13026,
+      "sha256": "83a42aa53046db845c831d73c03c60b05d05e3256f9c24b9a8b87306978b0350"
+    },
+    "KOKC.psv.gz": {
+      "byte_size": 23128,
+      "sha256": "e9add132bc77e810e56a7a10c64b7c4189043027d552d95b18d41c7db1522b04"
+    },
+    "KOKC.records.json": {
+      "byte_size": 57480,
+      "sha256": "db1059c7263eda72f2e28c4d280611e1f282b5ecf2215570918773c3c58d53cb"
+    },
+    "KOKC.retrieval.json": {
+      "byte_size": 1677,
+      "sha256": "a0a7e98b15950cc8c08cb25f5baef54c28a8324fbd8de536897f391722ac32d3"
+    },
+    "KOMA.homr.json.gz": {
+      "byte_size": 12850,
+      "sha256": "f8f79b740975746ae27be7af9b35a7154d3b1abd3890eb370783f694835c9183"
+    },
+    "KOMA.psv.gz": {
+      "byte_size": 24748,
+      "sha256": "26239af2b0e611a57ce0bf5f6fcf4742358cb19269d43d689fcdf1dd52e1f474"
+    },
+    "KOMA.records.json": {
+      "byte_size": 58344,
+      "sha256": "0b9283b3de3797b75072b63e55274528c958e8380152933b60e300fef47faf6a"
+    },
+    "KOMA.retrieval.json": {
+      "byte_size": 1677,
+      "sha256": "2aea780002cca083abe463d4b2492581a69bb4687f51dbad41c971d64ba16438"
+    }
+  },
+  "schema": "gridforecast-noaa-package-v1",
+  "scope": {
+    "authority": "SWPP",
+    "end_exclusive_utc": "2025-07-14T00:00:00Z",
+    "start_utc": "2025-07-07T00:00:00Z"
+  },
+  "stations": {
+    "KICT": "USW00003928",
+    "KOKC": "USW00013967",
+    "KOMA": "USW00014942"
+  }
+}

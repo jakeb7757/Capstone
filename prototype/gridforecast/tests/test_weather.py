@@ -11,6 +11,7 @@ from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 
 from gridforecast.ingestion.identity import configuration_identity
+from gridforecast.ingestion.temperature import parse_temperature_tenths
 from gridforecast.models import (
     AuthorityHour, ImportRun, QualityIssue, SelectionDecision, SourceArtifact,
     SourceRecord, WeatherObservation, WeatherStation,
@@ -34,7 +35,7 @@ class WeatherReportTests(TestCase):
     def record(self, *, instant=None, **raw_overrides):
         instant = instant or datetime(2025, 7, 7, 0, 53, tzinfo=UTC)
         raw = {
-            "Station_ID": self.station.ghcnh_id,
+            "STATION": self.station.ghcnh_id,
             "Station_name": "Synthetic station", "Latitude": "0.00",
             "Longitude": "0.00", "Elevation": "0.0",
             "Year": str(instant.year), "Month": f"{instant.month:02d}",
@@ -65,6 +66,7 @@ class WeatherReportTests(TestCase):
             "report_type": raw["temperature_Report_Type"],
             "source_code": raw["temperature_Source_Code"],
             "source_station_id": raw["temperature_Source_Station_ID"],
+            "temperature_tenths_c": parse_temperature_tenths(raw["temperature"])[0],
         }
         fields.update(overrides)
         return WeatherObservation(**fields)
@@ -104,7 +106,7 @@ class WeatherReportTests(TestCase):
             with self.subTest(model=type(parent).__name__), self.assertRaises(ProtectedError):
                 parent.delete()
 
-    def test_raw_fields_and_full_provenance_round_trip_without_numeric_conversion(self):
+    def test_raw_fields_and_full_provenance_round_trip_without_raw_rewriting(self):
         record = self.record()
         raw, locator = deepcopy(record.raw_payload), deepcopy(record.original_locator)
         observation = self.save_valid(self.observation(record))
@@ -113,9 +115,10 @@ class WeatherReportTests(TestCase):
         self.assertEqual(record.raw_payload, raw)
         self.assertEqual(record.original_locator, locator)
         self.assertEqual(record.raw_payload["temperature"], "21.70")
+        self.assertEqual(observation.temperature_tenths_c, 217)
         self.assertEqual(record.raw_payload["other_variable"], "uninterpreted source text")
         self.assertEqual(observation.source_record.import_run.artifact_id, self.artifact.pk)
-        self.assertEqual(observation.station.ghcnh_id, raw["Station_ID"])
+        self.assertEqual(observation.station.ghcnh_id, raw["STATION"])
 
     def test_equal_and_conflicting_logical_reports_remain_distinct_candidates(self):
         for value in ("21.70", "21.70", "99.9"):
@@ -216,7 +219,7 @@ class WeatherReportTests(TestCase):
 
     def test_required_raw_fields_cannot_be_omitted_or_nontextual(self):
         required = (
-            "Station_ID", "Year", "Month", "Day", "Hour", "Minute", "temperature",
+            "STATION", "Year", "Month", "Day", "Hour", "Minute", "temperature",
             "temperature_Measurement_Code", "temperature_Quality_Code", "temperature_Report_Type",
             "temperature_Source_Code", "temperature_Source_Station_ID",
         )
@@ -312,3 +315,93 @@ class WeatherReportTests(TestCase):
             )
         self.assertEqual(constraints["weather_station_time_idx"]["columns"], ["station_id", "observed_at_utc"])
         self.assertTrue(constraints["weather_station_time_idx"]["index"])
+
+    def test_original_station_column_is_required_without_legacy_alias_fallback(self):
+        record = self.record()
+        self.save_valid(self.observation(record))
+        self.assertIn("STATION", record.raw_payload)
+        self.assertNotIn("Station_ID", record.raw_payload)
+
+        legacy = self.record()
+        original = deepcopy(legacy.raw_payload)
+        changed = dict(original)
+        changed["Station_ID"] = changed.pop("STATION")
+        SourceRecord.objects.filter(pk=legacy.pk).update(raw_payload=changed)
+        self.assert_invalid_field(self.observation_from_original(legacy, original), "source_record")
+
+        # A matching old spelling must not rescue a conflicting original STATION.
+        changed["STATION"] = "WRONG-STATION"
+        SourceRecord.objects.filter(pk=legacy.pk).update(raw_payload=changed)
+        self.assert_invalid_field(self.observation_from_original(legacy, original), "station")
+
+    def test_exact_numeric_values_round_trip_alongside_original_text(self):
+        for token, expected in (
+            ("27.8", 278), ("-4.0", -40), ("0.0", 0), ("-0.000", 0),
+            (" \t+21.700 ", 217), ("-99.9", -999), ("99.9", 999),
+            ("922337203685477580.7", 9223372036854775807),
+            ("-922337203685477580.8", -9223372036854775808),
+        ):
+            with self.subTest(token=token):
+                record = self.record(temperature=token)
+                candidate = self.save_valid(self.observation(record, temperature_tenths_c=expected))
+                candidate.refresh_from_db()
+                record.refresh_from_db()
+                self.assertEqual(candidate.temperature_tenths_c, expected)
+                self.assertEqual(record.raw_payload["temperature"], token)
+        self.assertEqual(QualityIssue.objects.count(), 0)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_missing_invalid_precision_and_overflow_remain_raw_with_null_numeric(self):
+        for token in ("", " \t", "bad", "NaN", "21.71", "922337203685477580.8"):
+            with self.subTest(token=token):
+                record = self.record(temperature=token, temperature_Quality_Code="7")
+                candidate = self.save_valid(self.observation(record, temperature_tenths_c=None))
+                candidate.refresh_from_db()
+                self.assertIsNone(candidate.temperature_tenths_c)
+                self.assertEqual(candidate.source_record.raw_payload["temperature"], token)
+                self.assertEqual(candidate.source_record.raw_payload["temperature_Quality_Code"], "7")
+        self.assertEqual(WeatherObservation.objects.count(), 6)
+        self.assertEqual(QualityIssue.objects.count(), 0)
+
+    def test_raw_and_numeric_disagreement_is_rejected_without_filling_or_repair(self):
+        record = self.record(temperature="27.8")
+        for wrong in (None, 27, 277, -278, 0):
+            with self.subTest(wrong=wrong):
+                candidate = self.observation(record, temperature_tenths_c=wrong)
+                self.assert_invalid_field(candidate, "temperature_tenths_c")
+                self.assertEqual(candidate.temperature_tenths_c, wrong)
+        for token in ("", "bad", "21.71", "922337203685477580.8"):
+            with self.subTest(token=token):
+                self.assert_invalid_field(
+                    self.observation(self.record(temperature=token), temperature_tenths_c=0),
+                    "temperature_tenths_c",
+                )
+
+    def test_null_and_zero_are_distinct_persisted_candidate_values(self):
+        missing = self.save_valid(self.observation(self.record(temperature="")))
+        zero = self.save_valid(self.observation(self.record(temperature="0.0")))
+        self.assertEqual(
+            list(WeatherObservation.objects.filter(temperature_tenths_c__isnull=True)
+                 .values_list("pk", flat=True)), [missing.pk],
+        )
+        self.assertEqual(
+            list(WeatherObservation.objects.filter(temperature_tenths_c=0)
+                 .values_list("pk", flat=True)), [zero.pk],
+        )
+
+    def test_persisted_numeric_evidence_cannot_change_even_with_rewritten_raw_text(self):
+        candidate = self.save_valid(self.observation())
+        changed = {**candidate.source_record.raw_payload, "temperature": "21.8"}
+        SourceRecord.objects.filter(pk=candidate.source_record_id).update(raw_payload=changed)
+        candidate.temperature_tenths_c = 218
+        self.assert_invalid_field(candidate, "temperature_tenths_c")
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.temperature_tenths_c, 217)
+
+    def test_direct_numeric_corruption_is_detected_but_not_implicitly_repaired(self):
+        candidate = self.save_valid(self.observation())
+        WeatherObservation.objects.filter(pk=candidate.pk).update(temperature_tenths_c=999)
+        candidate.refresh_from_db()
+        self.assert_invalid_field(candidate, "temperature_tenths_c")
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.temperature_tenths_c, 999)
