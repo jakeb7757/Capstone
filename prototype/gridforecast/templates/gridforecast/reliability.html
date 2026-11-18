@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GridForecast | Archived forecast reliability</title>
+  <style>
+    :root { color-scheme: light; --ink: #183343; --muted: #485e6b; --line: #ccd8de; --accent: #086c68; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6f7; color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
+    main { max-width: 1240px; margin: auto; padding: 2rem clamp(1rem, 3vw, 2.5rem); }
+    a { color: #075b88; text-underline-offset: .15em; }
+    a:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid #965800; outline-offset: 3px; }
+    h1 { font-size: clamp(1.8rem, 4vw, 2.7rem); line-height: 1.2; margin: .5rem 0; }
+    h2 { margin-top: 0; font-size: 1.35rem; }
+    h3 { font-size: 1.1rem; }
+    .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-weight: 700; color: var(--accent); }
+    .scope, .muted { color: var(--muted); }
+    nav { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1.5rem 0; }
+    section, .sample { background: white; border: 1px solid var(--line); border-radius: .6rem; padding: 1.3rem; margin: 1.2rem 0; }
+    .notice { border-left: 5px solid var(--accent); }
+    .samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; }
+    .sample { margin: 0; }
+    .metrics { display: flex; gap: 1.5rem; flex-wrap: wrap; }
+    .metric strong { display: block; font-size: 1.5rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .metric span { display: block; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; padding-bottom: .8rem; color: var(--muted); }
+    th, td { padding: .7rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    thead { background: #edf4f4; }
+    .hourly { min-width: 1020px; }
+    .hourly th:first-child { min-width: 12rem; }
+    .hourly td:last-child { min-width: 18rem; }
+    .hourly tbody tr:nth-child(even) { background: #fafcfc; }
+    summary { cursor: pointer; color: #075b88; font-weight: 600; }
+    details { margin: .5rem 0; }
+    details p { margin: .5rem 0; }
+    code, .hash { overflow-wrap: anywhere; font-size: .88rem; }
+    .evidence-list { overflow-wrap: anywhere; }
+    .evidence-list dl { margin: .5rem 0; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .6rem; overflow-wrap: anywhere; }
+    .skip { position: absolute; left: -10000px; }
+    .skip:focus { left: 1rem; top: 0; background: white; padding: .5rem; }
+    footer { color: var(--muted); margin: 2rem 0; }
+  </style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to results</a>
+<main id="content">
+  <header>
+    <div class="eyebrow">GridForecast · Development slice</div>
+    <h1>Archived forecast reliability</h1>
+    <p class="scope"><strong>{{ scope.authority }} / SPP</strong> · UTC interval starts<br>
+      {{ scope.start_utc }} inclusive → {{ scope.end_exclusive_utc }} exclusive</p>
+    <p>Compare archived demand forecasts with actual demand and observed weather for one historical week.</p>
+  </header>
+  {% if not available %}
+  <section class="notice" aria-labelledby="unavailable-heading">
+    <h2 id="unavailable-heading">Prepared results unavailable</h2>
+    <p>{{ message }}</p><p>{{ action }}</p>
+    <p>Verification reason: <code>{{ reason }}</code></p>
+    <p>This page does not import, approve, rebuild or repair data. No historical run has been substituted.</p>
+  </section>
+  {% else %}
+  <nav aria-label="Results sections"><a href="#summary">Summary</a><a href="#hours">Hourly comparisons</a><a href="#provenance">Source evidence</a></nav>
+  <section class="notice" aria-labelledby="limits-heading">
+    <h2 id="limits-heading">How to interpret this week</h2>
+    <ul>{% for caveat in caveats %}<li>{{ caveat }}</li>{% endfor %}</ul>
+    <p>Annual/monthly coverage gates: <strong>not evaluated</strong>. This development slice does not establish full-year or cross-authority findings.</p>
+  </section>
+  <section id="summary" aria-labelledby="summary-heading">
+    <h2 id="summary-heading">Reliability summary</h2>
+    <p>Signed error = archived forecast − actual demand. Positive error and positive bias mean the forecast exceeds demand.</p>
+    <p><strong>{{ summary.expected_hours }}</strong> expected hours · <strong>{{ summary.paired_hours }}</strong> eligible pairs ·
+      <strong>{{ summary.excluded_pair_hours }}</strong> excluded pairs · <strong>{{ summary.weather_matched_hours }}</strong> weather-matched hours ·
+      <strong>{{ summary.paired_hours_without_weather }}</strong> paired hours without weather.</p>
+    <div class="samples">
+    {% for sample in samples %}
+      <article class="sample" aria-labelledby="sample-{{ sample.key }}">
+        <h3 id="sample-{{ sample.key }}">{{ sample.label }}</h3>
+        <p>{{ sample.count }} eligible observations</p>
+        <div class="metrics">{% for metric in sample.metrics %}
+          <div class="metric"><span>{{ metric.label }}</span>
+            {% if metric.value != None %}<strong>{{ metric.value }} <small>{{ metric.units }}</small></strong>
+            {% else %}<strong>Unavailable</strong><span>{{ metric.reason }}</span>{% endif %}
+            {% if metric.exact %}<details><summary>Exact fraction</summary><p>{{ metric.exact.numerator }} / {{ metric.exact.denominator }} {{ metric.units }}</p></details>{% endif %}
+          </div>
+        {% endfor %}</div>
+      </article>
+    {% endfor %}
+    </div>
+    <p class="muted">Display values are rounded to two decimal places (half up). Saved fractions remain exact. Missing weather never removes an eligible pair from the paired summary.</p>
+    <details><summary>Exclusions and quality diagnostics</summary>
+      <h3>Exclusion reason counts</h3><p>Reason counts are non-additive: one hour may have more than one reason.</p>
+      <ul>{% for reason, count in summary.exclusion_reason_counts.items %}<li>{{ reason }}: {{ count }}</li>{% empty %}<li>No pair exclusions.</li>{% endfor %}</ul>
+      <h3>Source/review quality diagnostics</h3>
+      <ul>{% for code, count in summary.quality_issue_counts.items %}<li>{{ code }}: {{ count }}</li>{% empty %}<li>No recorded electricity quality issues.</li>{% endfor %}</ul>
+      <p>Quality diagnostics and analytical exclusions are distinct; reviewed revision conflicts remain part of the evidence.</p>
+    </details>
+  </section>
+  <section id="hours" aria-labelledby="hours-heading">
+    <h2 id="hours-heading">Hourly comparisons</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Hourly comparisons, scroll horizontally for all columns">
+    <table class="hourly">
+      <caption>One row per expected UTC interval. Forecasts are archived published values; temperature is an observed station proxy.</caption>
+      <thead><tr><th scope="col">UTC interval start</th><th scope="col">Actual (MW)</th><th scope="col">Forecast (MW)</th><th scope="col">Error (MW)</th><th scope="col">Absolute error (MW)</th><th scope="col">Temperature (°C)</th><th scope="col">Sample / evidence</th></tr></thead>
+      <tbody>{% for row in rows %}
+        <tr id="hour-{{ row.authority_hour_id }}" data-hour="{{ row.interval_start_utc }}">
+          <th scope="row">{{ row.interval_start_utc }}</th>
+          <td>{{ row.actual_mw|default_if_none:"Unavailable" }}</td><td>{{ row.forecast_mw|default_if_none:"Unavailable" }}</td>
+          <td>{{ row.error_mw|default_if_none:"Unavailable" }}</td><td>{{ row.absolute_error_mw|default_if_none:"Unavailable" }}</td>
+          <td>{% if row.temperature_display != None %}{{ row.temperature_display }}{% else %}Unavailable{% endif %}<br><small>{{ row.weather.contributor_count }} station contributors</small></td>
+          <td>{% if row.paired %}Paired{% else %}Excluded pair{% endif %} · {% if row.weather_matched %}Weather-matched{% else %}No weather match{% endif %}
+            {% for reason in row.exclusion_reasons %}<p>{{ reason }}</p>{% endfor %}
+            {% if row.weather.exclusion_reason %}<p>Weather: {{ row.weather.exclusion_reason }}</p>{% endif %}
+            <details><summary>Trace this hour</summary>
+              {% for trace in row.electricity %}
+              <p><strong>{{ trace.label }}</strong>: {{ trace.selection_reason }}.
+                {% if trace.candidate %}Candidate {{ trace.candidate.id }}, field <code>{{ trace.candidate.source_value_field }}</code>,
+                  <a href="#source-{{ trace.candidate.source_record_id }}">source record {{ trace.candidate.source_record_id }}</a>.{% endif %}
+                {% if trace.decision %}Selection decision {{ trace.decision.id }}, sequence {{ trace.decision.sequence }}.{% endif %}
+                {% for reason in trace.exclusion_reasons %}{{ reason }}. {% endfor %}</p>
+              {% endfor %}
+              <p>Weather proxy {{ row.weather.id }} from run {{ run.weather_proxy_run_id }}.
+                {% if row.temperature_exact %}Exact temperature: {{ row.temperature_exact.numerator }} / {{ row.temperature_exact.denominator }} °C.{% endif %}</p>
+              {% for point in row.contributors %}
+              <p><strong>{{ point.station }}</strong>: {{ point.observed_at|date:"c" }};
+                {{ point.temperature_tenths_c }} tenths °C; station-hour {{ point.station_hour_id }}, candidate {{ point.candidate_id }}, weather decision {{ point.decision_id }};
+                {% if point.weight_numerator != None %}weight {{ point.weight_numerator }} / {{ point.weight_denominator }}{% else %}weight unavailable (insufficient primaries){% endif %};
+                <a href="#source-{{ point.source_record_id }}">source record {{ point.source_record_id }}</a>.</p>
+              {% empty %}<p>No selected station contributors.</p>{% endfor %}
+            </details>
+          </td>
+        </tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </section>
+  <section id="provenance" class="evidence-list" aria-labelledby="evidence-heading">
+    <h2 id="evidence-heading">Source evidence</h2>
+    <p>Analysis run {{ run.pk }} · prepared {{ run.created_at|date:"c" }} · {{ run.algorithm_version }}</p>
+    <dl><dt>Configuration SHA-256</dt><dd><code>{{ run.configuration_sha256 }}</code></dd>
+      <dt>Input SHA-256</dt><dd><code>{{ run.input_sha256 }}</code></dd>
+      <dt>Result SHA-256</dt><dd><code>{{ run.result_sha256 }}</code></dd></dl>
+    <details><summary>Original source records ({{ sources|length }})</summary>
+    {% for source in sources %}<details id="source-{{ source.id }}"><summary>Source record {{ source.id }} · {{ source.locator }}</summary>
+      <p><a href="#import-{{ source.import_id }}">Import {{ source.import_id }}</a></p>
+      <p>Original locator: <code>{{ source.original_locator }}</code></p>
+      <dl>{% for label, value in source.fields %}<dt>{{ label }}</dt><dd>{{ value|default_if_none:"Unavailable" }}</dd>{% endfor %}</dl>
+    </details>{% endfor %}</details>
+    <h3>Imports and transformations</h3>
+    {% for import in imports %}<details id="import-{{ import.pk }}"><summary>Import {{ import.pk }} · {{ import.parser_name }} v{{ import.parser_version }}</summary>
+      <p>Status: {{ import.status }}. <a href="#artifact-{{ import.artifact_id }}">Imported artifact {{ import.artifact_id }}</a>.</p>
+      <p>Configuration SHA-256: <code>{{ import.configuration_sha256 }}</code></p>
+      <p>Original parent SHA-256: <code>{{ import.configuration.parent_sha256|default:"Not recorded" }}</code>. Match this hash to the parent artifact below.</p>
+    </details>{% endfor %}
+    <h3>Artifacts and acquisition evidence</h3>
+    <p>Original parent files carry official retrieval evidence. Locally constructed extracts may have no retrieval event of their own.</p>
+    {% for item in artifacts %}<details id="artifact-{{ item.artifact.pk }}"><summary>Artifact {{ item.artifact.pk }} · {{ item.artifact.byte_size }} bytes</summary>
+      <p>SHA-256: <code>{{ item.artifact.sha256 }}</code></p>
+      {% for event in item.retrievals %}<p>{{ event.product }} · {{ event.retrieved_at|date:"c" }}<br><code>{{ event.source_url }}</code></p><p>{{ event.timestamp_convention }}</p>
+      {% empty %}<p>No retrieval event recorded for these artifact bytes. See the associated original parent for acquisition evidence.</p>{% endfor %}
+    </details>{% endfor %}
+  </section>
+  {% endif %}
+  <footer>GridForecast · Local retrospective research prototype · Full-study analysis and regression remain subsequent work.</footer>
+</main>
+</body>
+</html>

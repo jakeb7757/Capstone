@@ -1,3 +1,8 @@
-"""Project URL patterns; the first data-backed page comes in a later task."""
+"""Local, read-only first-slice results."""
 
-urlpatterns = []
+from django.urls import path
+
+from gridforecast.views import reliability_results
+
+
+urlpatterns = [path("", reliability_results, name="reliability-results")]
