@@ -14,13 +14,13 @@ The bounded EIA development package and build/import commands are implemented un
 
 Initial electricity selection is implemented under [ADR-0028](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md). Jake Burleson reviewed the full diff and explicitly authorized the exported evidence report. Application created 336 decisions, producing 168 selected D/DF pairs; exact replay reused all events without changes. Agent and restored student suites both passed 153 tests. Staged-diff inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately.
 
-Approved [W1 / ADR-0029](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md) adds WeatherStation and source-linked WeatherObservation candidates with schema migration `0004_weather_reports`. These retain station/report identity and UTC observation points; temperature values and flags remain original SourceRecord text. Candidate registration does not select an hourly report or certify its quality. B2 imports weather candidates as documented below; W3 now reviews them and persists hourly proxies. Forecast-error analysis and Django output remain later tasks.
+Approved [W1 / ADR-0029](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md) adds WeatherStation and source-linked WeatherObservation candidates with schema migration `0004_weather_reports`. These retain station/report identity and UTC observation points; temperature values and flags remain original SourceRecord text. Candidate registration does not select an hourly report or certify its quality. B2 imports weather candidates as documented below; W3 now reviews them and persists hourly proxies. Persisted paired-error analysis is now implemented under ADR-0037; Django output remains a later task.
 
 B1 now aligns weather candidates with original NOAA `STATION` fields and adds nullable exact `temperature_tenths_c` storage under Approved ADRs 0031-0033. Migration `0005_weather_temperature` adds only that column; source text/QC remains unchanged, and parsing success does not select a report or certify weather quality. The [NOAA plan](docs/PHASE1_NOAA_IMPORT_PLAN.md) separates this candidate step from B2 package construction/import.
 
-The server starts, but `/` returns **404** because there are no application routes yet. The current twenty-model schema and commands import the EIA/NOAA development packages, support explicit electricity/weather review and persist reviewed hourly weather proxies. Forecast-error analysis, charts/dashboard and final full-study preparation are not implemented; no `review_demo` command exists.
+The server starts, but `/` returns **404** because there are no application routes yet. The current twenty-one-model schema and commands import the EIA/NOAA development packages, support explicit electricity/weather review and persist reviewed hourly weather proxies. AnalysisRun and the bounded paired-error command are implemented; charts/dashboard and final full-study preparation are not implemented; no `review_demo` command exists.
 
-The final application must demonstrate official sources → validated relational data → useful analysis → Django output (SS → DM → BA → SS). Without SS there is no acquisition or delivery, without DM there is no validated relational evidence, and without BA there is no forecast-reliability analysis. This scaffold does not yet demonstrate that chain. CN deployment/authentication remain one-year projections.
+The final application must demonstrate official sources → validated relational data → useful analysis → Django output (SS → DM → BA → SS). Without SS there is no acquisition or delivery, without DM there is no validated relational evidence, and without BA there is no forecast-reliability analysis. The current application still needs Django delivery to demonstrate the full chain. CN deployment/authentication remain one-year projections.
 
 ## Prerequisites
 
@@ -73,7 +73,7 @@ Open `http://127.0.0.1:8000/` while the server runs; **404 is expected**. Stop i
 
 `DJANGO_SECRET_KEY` is required and must not be blank. Set it again in a new shell. The [.env.example](.env.example) file describes variables only; neither it nor a copied `.env` is automatically loaded. There is no dotenv dependency. `DEBUG` defaults to false. To opt into local diagnostic pages, set `$env:DJANGO_DEBUG = '1'` in PowerShell or `export DJANGO_DEBUG=1` in a POSIX shell before starting the server. Only the exact value `1` enables it.
 
-`check` should report no issues. On a clean database, `migrate --noinput` applies `gridforecast.0001_initial` through `gridforecast.0007_weather_proxies`, creating twenty application tables plus Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
+`check` should report no issues. On a clean database, `migrate --noinput` applies `gridforecast.0001_initial` through `gridforecast.0008_analysis_run`, creating twenty-one application tables plus Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
 
 The local `.venv`, SQLite files/journals, `.env` files, and Python/test caches are ignored. `.env.example` remains tracked. Do not commit a prebuilt database or generated environment.
 
@@ -294,9 +294,38 @@ At least two of KOKC/KICT/KOMA must supply reviewed points in an hour. Valid pro
 
 The command reports raw/QC-usable reports, selected/excluded station slots, valid/missing proxy hours, gaps and renormalized hours separately. These development-week diagnostics do not evaluate annual/monthly coverage gates. Airport station combinations remain regional observed-temperature proxies, not historical weather forecasts or direct balancing-authority-wide exposure. Persisted forecast errors and a Django page remain separate work. Actual ordinary build/reuse and source checks are recorded in [AI_LOG.md](../AI_LOG.md).
 
+## Prepare persisted paired-error analysis
+
+After the EIA/NOAA import, explicit electricity/weather review and W3 proxy preparation above, use the existing Python 3.12 environment and process secret from setup. From `prototype/` on Windows:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py migrate --noinput
+.\.venv\Scripts\python.exe manage.py analyze_reliability_slice
+.\.venv\Scripts\python.exe manage.py analyze_reliability_slice
+```
+
+On macOS/Linux use `.venv/bin/python` for the same commands. Native verification platforms and actual results are recorded in [AI_LOG.md](../AI_LOG.md). The command is restricted to the approved 168-hour SWPP development week; it does not prepare the full three-authority year. An optional `--weather-package-dir PATH` selects an explicit complete W3 package for verification.
+
+The first successful call saves an immutable `AnalysisRun`; identical subsequent calls verify exact reuse and return `reused: true` with the same run ID/time. Output includes configuration/input/result digests, counts and exact metric fractions. Explicit preparation recalculates results for verification; it is not normal server startup. Missing/stale/corrupt prerequisites stop clearly without importing, approving, rebuilding weather or repairing evidence. New current input identities require a separate run and retain old results.
+
+The paired sample uses eligible selected D/DF hours. A separately labeled weather-matched sample also requires a usable observed-temperature proxy. Missing weather does not remove an eligible electricity pair from the paired summary. Results retain hourly actuals/DF/errors, both sample memberships, quality diagnostics, exclusions and provenance references. MAE and signed bias use MW; WAPE uses percent and `sum(abs(actual))`. Empty samples and zero WAPE denominators have explicit NULL/reason values. Fractions are exact and unrounded; positive bias means archived forecast exceeds actual demand.
+
+A side-effect-free shell lookup is available after preparation:
+
+```python
+from gridforecast.reliability import current_reliability_run
+run, reason = current_reliability_run()
+print(reason)
+if run is not None:
+    print(run.results["summary"])
+    print(run.results["samples"]["paired"])
+```
+
+This read checks current identity and retained evidence without calculating reliability metrics or writing. Annual/monthly quality gates are explicitly not evaluated by a one-week sample. Archived forecasts lack verified issue/vintage evidence; observed station combinations are regional proxies. There is still no Django results page. See [ADR-0037](docs/decisions/pr-phase1-paired-error-analysis/0037-persisted-paired-error-analysis.md), the [task plan](docs/PHASE1_RELIABILITY_PLAN.md) and [tests](gridforecast/tests/test_reliability.py).
+
 ## Data, limitations, and next tasks
 
-The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. Initial electricity selection's export/apply workflow was reviewed and explicitly applied in the recorded Windows environment: 336 decisions support 168 selected pairs there. W1 adds the weather report schema and B1 adds exact temperature candidate storage; NOAA source packaging/import (B2) is now implemented. Weather review and hourly proxy construction (W3) are implemented; persisted forecast-error analysis and Django delivery remain later tasks. Initial-selection staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately; see the [selection decision/results](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md), [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md), [weather sequence](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md#phase-1-weather-sequence) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
+The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. Initial electricity selection's export/apply workflow was reviewed and explicitly applied in the recorded Windows environment: 336 decisions support 168 selected pairs there. W1 adds the weather report schema and B1 adds exact temperature candidate storage; NOAA source packaging/import (B2) is now implemented. Weather review and hourly proxy construction (W3) are implemented; persisted forecast-error analysis is implemented under ADR-0037 and Django delivery is next. Initial-selection staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately; see the [selection decision/results](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md), [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md), [weather sequence](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md#phase-1-weather-sequence) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
 
 The final [ADR-0017](docs/decisions/pr-phase0-design/0017-data-evidence-packaging.md) / [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) contract requires committed full-study source extracts/manifests and official-source reconstruction tools. After dependencies are installed, `review_demo` must eventually prepare the full available 2025 three-authority data once and reuse persisted results on matching warm starts. It is planned, not runnable now. No external audit directory, API key, or prebuilt database will be an ordinary reviewer prerequisite.
 
@@ -319,3 +348,5 @@ For W1, Codex (GPT-6) implemented approved ADR-0029's two weather models, genera
 For B1, Codex (GPT-6) implemented the approved STATION mapping correction, exact temperature helper/field, migration and synthetic tests, and updated the operational/learning documentation. Agent verification and pending developer practical/diff review are recorded in [AI_LOG.md](../AI_LOG.md); implementation approval is not a claim of generated-code review or comprehension.
 
 For B2, Codex (GPT-6) implemented the approved offline NOAA package/parser, station import/reuse executor, two commands and thirty tests. ADR-0034 records the developer-selected source recovery, and actual checks are in [AI_LOG.md](../AI_LOG.md). B2 practical modification/passing rerun and full-diff inspection are recorded; staged inspection and explicit commit/push authorization are confirmed; the branch is published in [Draft PR #15](https://github.com/WTAMU-CIDM6395/CIDM6395-Fall2026-Jake-Burleson/pull/15), awaiting developer merge; Broader source-tracing understanding remains a guided learning task, as recorded in AI_LOG.md.
+
+For paired-error analysis, Codex (GPT-6) implemented explicitly approved ADR-0037 and the bounded plan: one model/schema migration, exact metric/evidence services, a command, tests and operational/learning documentation. Actual verification is recorded in [AI_LOG.md](../AI_LOG.md); developer practical participation, generated-code acceptance and Git publication remain separate.

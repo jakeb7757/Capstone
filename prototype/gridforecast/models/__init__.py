@@ -10,11 +10,12 @@ from .weather_proxies import (
     AuthorityWeatherHour, StationHour, WeatherContributor, WeatherProxyDefinition,
     WeatherProxyMembership, WeatherProxyRun,
 )
+from .analysis import AnalysisRun
 
 __all__ = [
     "Authority", "AuthorityHour", "SourceArtifact", "SourceRetrieval", "ImportRun",
     "SourceRecord", "SeriesDefinition", "DemandObservation", "PublishedForecastObservation",
     "QualityIssue", "SelectionDecision", "WeatherStation", "WeatherObservation", "WeatherSelectionDecision",
     "WeatherProxyDefinition", "WeatherProxyMembership", "WeatherProxyRun", "StationHour",
-    "AuthorityWeatherHour", "WeatherContributor",
+    "AuthorityWeatherHour", "WeatherContributor", "AnalysisRun",
 ]

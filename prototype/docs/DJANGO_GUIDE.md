@@ -2,7 +2,7 @@
 
 Use this guide to trace the current code and locate changes during the capstone debrief. Commands and shell examples assume `prototype/`, an activated Python 3.12 environment and the process configuration in [the setup README](../README.md). Examples read existing data unless explicitly described as preparation or a future modification.
 
-**Implemented:** Django startup, twenty models/seven migrations, authentic SWPP development-week EIA/NOAA imports, exact temperature candidate storage, explicit electricity/weather review and persisted hourly weather proxies. **Not implemented:** forecast-error analytical services/AnalysisRun, regression, views, page selectors, templates and full-study preparation. The [roadmap](IMPLEMENTATION_PLAN.md) tracks those tasks. Local database contents depend on preparation; historical imports on another machine do not populate this checkout.
+**Implemented:** Django startup, twenty-one models/eight migrations, authentic SWPP development-week EIA/NOAA imports, exact temperature candidate storage, explicit electricity/weather review, persisted hourly weather proxies and AnalysisRun/paired-error services. **Not implemented:** regression, views, page selectors, templates and full-study preparation. The [roadmap](IMPLEMENTATION_PLAN.md) tracks those tasks. Local database contents depend on preparation; historical imports on another machine do not populate this checkout.
 
 ## 1. Project structure
 
@@ -31,7 +31,7 @@ The SQLite file `db.sqlite3` is generated locally and ignored by Git. No applica
 
 `python manage.py check` calls `main()` in `manage.py`. It defaults `DJANGO_SETTINGS_MODULE` to `config.settings`, then passes arguments to Django's `execute_from_command_line()`. Django loads settings, registers applications and executes the chosen command.
 
-`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
+`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty-one model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
 
 In settings:
 
@@ -56,6 +56,7 @@ A Django model class describes a table; fields describe columns and relationship
 | [WeatherSelectionDecision](../gridforecast/models/weather_review.py) | Immutable per-station/hour reviewed quality evidence and selected/excluded/unresolved history. |
 | [WeatherProxyDefinition, WeatherProxyMembership](../gridforecast/models/weather_proxies.py) | Versioned authority/station mapping, fixed weights and original HOMR evidence. |
 | `WeatherProxyRun`, `StationHour`, `AuthorityWeatherHour`, `WeatherContributor` | One completed input snapshot, explicit reviewed station/hour slots, authority-hour results and protected contributor links within that run. |
+| [AnalysisRun](../gridforecast/models/analysis.py) | One immutable configuration/input/result snapshot with hourly errors, separate paired/weather-matched summaries, exclusions and source references. |
 
 UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fixed UTC−05. `Authority.operating_timezone` provides those clocks for interpretation. Repeated local fall-back hours remain distinct UTC instants; see [time tests](../gridforecast/tests/test_authority_spine.py).
 
@@ -70,6 +71,8 @@ UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fix
 [0001_initial.py](../gridforecast/migrations/0001_initial.py) creates authority/hour tables; [0002_source_provenance.py](../gridforecast/migrations/0002_source_provenance.py) adds provenance; [0003_electricity_selection.py](../gridforecast/migrations/0003_electricity_selection.py) adds electricity/review tables; [0004_weather_reports.py](../gridforecast/migrations/0004_weather_reports.py) adds weather tables; [0005_weather_temperature.py](../gridforecast/migrations/0005_weather_temperature.py) adds the nullable integer-tenths Celsius column; [0006_weather_selection.py](../gridforecast/migrations/0006_weather_selection.py) adds the weather review ledger. These schema migrations do not import or backfill source observations.
 
 [0007_weather_proxies.py](../gridforecast/migrations/0007_weather_proxies.py) adds the six mapping/derived tables and their keys/constraints. It creates no proxy data; the separate build command populates them after authentic import and review.
+
+[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist.
 
 `makemigrations` generates schema operations from model changes. `sqlmigrate gridforecast 0001` shows SQL for inspection. `migrate` applies pending migrations and records their state; `showmigrations gridforecast` helps diagnose missing tables. Normal launches reuse the database.
 
@@ -123,7 +126,7 @@ The two NOAA commands are also thin wrappers: [build_noaa_slice](../gridforecast
 
 For NOAA, `read_package()` verifies schemas, hashes, scope, mapping and original row evidence before any database write. `_station_run()` identifies one station transformation, records provenance/status and coordinates an atomic load. `_load_or_verify()` either saves raw records/candidates or compares every expected record, numeric value, member and summary on reuse. A later station failure preserves earlier succeeded stations and reports the package incomplete. These boundaries are specified in [ADR-0033](decisions/pr-phase1-noaa-import/0033-noaa-import-execution.md) and [failure/reuse tests](../gridforecast/tests/test_noaa_import.py).
 
-A real weather trace is KOKC parent record 7026 at `2025-07-07T00:52Z`, raw temperature `27.8`. The builder retains its exact bytes in KOKC.psv.gz and parent/extract mapping in KOKC.records.json. Import saves locator `ghcnh-psv-v1:USW00013967:2025:parent-record:7026` and the original fields in SourceRecord, then a linked WeatherObservation storing 278. The import step registers a candidate; separate explicit W3 review selects it, and increment B links it through a StationHour/contributor to a persisted authority-hour proxy. Forecast-error analysis and displayed results remain unimplemented.
+A real weather trace is KOKC parent record 7026 at `2025-07-07T00:52Z`, raw temperature `27.8`. The builder retains its exact bytes in KOKC.psv.gz and parent/extract mapping in KOKC.records.json. Import saves locator `ghcnh-psv-v1:USW00013967:2025:parent-record:7026` and the original fields in SourceRecord, then a linked WeatherObservation storing 278. The import step registers a candidate; separate explicit W3 review selects it, and increment B links it through a StationHour/contributor to a persisted authority-hour proxy. AnalysisRun now retains the paired-error result and weather context; displayed results remain unimplemented.
 
 W3 increment A adds the separate [WeatherSelectionDecision](../gridforecast/models/weather_review.py) table. Its key is station + UTC interval start + sequence. A selected event points to a WeatherObservation; excluded/unresolved events have no candidate. The stored evidence and digest record exactly what was reviewed, with reviewer/reason/time. Database constraints enforce unique sequences and pointer shapes; model `full_clean()` checks raw relationships, evidence/digest agreement and immutable history. Service checks establish complete current evidence and eligibility.
 
@@ -163,13 +166,38 @@ if run is not None:
         print(slot.candidate.source_record.locator)
 ```
 
-Always supply the verified run in analytical queries; historical runs can repeat the same hour. To debug a missing proxy, inspect selected station count, StationHour exclusion reasons and underlying reviewed diagnostics. Changes to an approved minimum/QC/weight policy need a separately reviewed decision; debugging a fixture does not authorize changing policy. [Proxy tests](../gridforecast/tests/test_weather_proxies.py) cover exact thirds, missingness, atomicity, corruption and the authentic trace. No forecast-error service or web page consumes these rows yet.
+Always supply the verified run in analytical queries; historical runs can repeat the same hour. To debug a missing proxy, inspect selected station count, StationHour exclusion reasons and underlying reviewed diagnostics. Changes to an approved minimum/QC/weight policy need a separately reviewed decision; debugging a fixture does not authorize changing policy. [Proxy tests](../gridforecast/tests/test_weather_proxies.py) cover exact thirds, missingness, atomicity, corruption and the authentic trace. The reliability service now consumes one verified run; a web page remains unimplemented.
 
 `python manage.py import_eia_slice --help` shows options without importing. Actual preparation commands and review instructions are in [the README](../README.md). Export is inspection; it does not approve evidence. This initial workflow blocks missing candidates, alternatives, issues or unrelated prior decisions rather than resolving them automatically ([ADR-0028](decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md)).
 
 Inside the importer, `read_package()` verifies package consistency; `package_rows()` yields raw evidence and canonical starts. `_load_or_verify()` calls `register_candidate()` in [ingestion/electricity.py](../gridforecast/ingestion/electricity.py). `parse_whole_mw()` keeps integral values exact, rejects unsupported fractions and preserves missingness as issues rather than zeros.
 
-`transaction.atomic()` commits a block together or rolls it back on failure. The importer records run/provenance separately from its atomic data load so failure can remain inspectable. Identical successful imports verify/reuse retained evidence; pending/failed runs stop for inspection. Details belong in [ADR-0027](decisions/pr-phase1-eia-import/0027-eia-import-execution.md) and [import tests](../gridforecast/tests/test_eia_import.py). No analysis command or `review_demo` exists yet.
+`transaction.atomic()` commits a block together or rolls it back on failure. The importer records run/provenance separately from its atomic data load so failure can remain inspectable. Identical successful imports verify/reuse retained evidence; pending/failed runs stop for inspection. Details belong in [ADR-0027](decisions/pr-phase1-eia-import/0027-eia-import-execution.md) and [import tests](../gridforecast/tests/test_eia_import.py). The explicit analysis command below persists results; `review_demo` remains unimplemented.
+
+### Selected pairs to persisted analysis
+
+[AnalysisRun](../gridforecast/models/analysis.py) is one table with protected authority/weather-run relationships, scope and versioned JSON manifests. `input_evidence` freezes the exact candidate/review/source choices, including exclusions; `results` freezes 168 hourly entries and two sample summaries. JSON references are checked by the service, while protected foreign keys, unique run identity and ordered interval constraints also apply in SQLite.
+
+The thin `analyze_reliability_slice` command calls `build_reliability_slice()` in [reliability.py](../gridforecast/reliability.py). `gather_inputs()` checks the complete UTC spine, calls `current_selection()` for D/DF and obtains one verified current weather run. It never approves a candidate. Applicable non-conflict quality issues can exclude a chosen source even after revision review; a reviewed conflict itself does not undo the explicit choice.
+
+`paired_error(actual, forecast)` returns forecast minus actual and its absolute value. `summarize_pairs()` retains integer sums and exact fractions for MAE, bias and WAPE. `calculate_results()` separates eligible electricity pairs from the subset also having weather. A missing temperature affects only the latter sample. No averaging across missing hours or zero-filling occurs.
+
+The build validates and commits one complete run atomically. An identical explicit build recalculates and verifies exact reuse; changed inputs create a separate run. `current_reliability_run()` instead checks identity, stored schemas/references and checksums without calling the metric functions or writing. A stale/missing result is an explicit reason, not a request to run preparation in a view. See the [README commands](../README.md#prepare-persisted-paired-error-analysis) and [reliability tests](../gridforecast/tests/test_reliability.py).
+
+To trace one retained result after preparation:
+
+```python
+from gridforecast.reliability import current_reliability_run
+run, reason = current_reliability_run()
+if run is not None:
+    hour_result = run.results["rows"][0]
+    reviewed_inputs = run.input_evidence["entries"][0]
+    print(hour_result["actual_mw"], hour_result["forecast_mw"], hour_result["error_mw"])
+    print(reviewed_inputs["D"]["latest_decision"]["id"])
+    print(hour_result["weather"]["temperature_numerator"], hour_result["weather"]["temperature_denominator"])
+```
+
+Continue from the candidate source_record_id to SourceRecord/ImportRun/SourceArtifact and its original locator/retrieval evidence. This is a retrospective database trace; no URL/view/template displays it yet.
 
 ## 6. HTTP request lifecycle
 
@@ -190,8 +218,8 @@ This authentic [development package](../data/development/eia-swpp-2025-07-07_202
 | Time parsing | `interval_start()` converts raw `07/07/2025 1:00:00 AM` UTC ending to **2025-07-07T00:00Z**. The original label remains in `SourceRecord.raw_payload`. |
 | SQLite | `import_slice()` retains the raw row and registers D=**43,926 MW** and DF=**46,798 MW** as separate candidates for the same authority-hour. |
 | Selection | Explicit review records `SelectionDecision` events; `current_selection()` can then return each candidate if its evidence is still current. |
-| Analysis — not implemented | Hand arithmetic: DF − D = **+2,872 MW**, absolute difference **2,872 MW**. No service calculates or persists this error today. |
-| Django interface — not implemented | No URL/view/template displays the record or error. The implemented trace currently ends at selected ORM records. |
+| Persisted analysis | `build_reliability_slice()` calculates forecast minus actual = **+2,872 MW**, retains the exact hourly error and sample summaries in AnalysisRun, and links the verified weather context. |
+| Django interface — not implemented | No URL/view/template displays the record or error. The implemented trace currently ends at the persisted AnalysisRun. |
 
 Provenance follows candidate → `SourceRecord` → `ImportRun` → extract `SourceArtifact`. The configuration/locator manifest links that extract to the separate parent artifact and its `SourceRetrieval` URL/time. Content identity, acquisition and transformation are distinct; hashes identify bytes, not historical forecast issue times. See [ADRs 0022/0023](decisions/pr-phase1-task-b-provenance/README.md) and [ADR-0026](decisions/pr-phase1-eia-import/0026-eia-balance-csv-contract.md).
 
@@ -226,7 +254,7 @@ These are instructions for future approved changes; no schema or application cha
 |---|---|---|
 | Add a model field | For an approved optional analyst note on `Authority`, add a field such as `analyst_note = models.CharField(max_length=200, blank=True, default="")` in [authorities.py](../gridforecast/models/authorities.py). This field does not exist today. Decide how existing rows receive values; generate and inspect the migration before applying it. | Add field/default/validation coverage in [test_authority_spine.py](../gridforecast/tests/test_authority_spine.py); run `python manage.py makemigrations gridforecast`, inspect `python manage.py migrate --plan`, then `python manage.py migrate` against the intended local database. Run the test module and the drift check below. |
 | Modify an ORM filter | Change the bounded query in `_hours()` in [eia_import.py](../gridforecast/ingestion/eia_import.py) only when the input scope permits it. For practice, change the read-only shell query above to one day's `[start, end)` bounds. A different import window also affects package scope and review assumptions; changing one filter alone is insufficient. | Run `python manage.py test gridforecast.tests.test_authority_spine gridforecast.tests.test_eia_import gridforecast.tests.test_initial_selection`; check included/excluded boundaries and missing hours. |
-| Change a forecast-error calculation | No calculation function exists to edit. The anchor uses forecast minus actual, as specified for signed bias in [ADR-0012](decisions/pr-phase0-design/0012-reliability-interface.md). A future service must use selected D/DF for the same hour and retain exclusions. Changing the sign also affects that decision, bias labels and tests. | Current [selection tests](../gridforecast/tests/test_selection.py) verify eligible pairing only: `python manage.py test gridforecast.tests.test_selection`. Future calculation tests must cover the anchor, sign, missing pairs and metric denominators. No metric test module exists yet. |
+| Change a forecast-error calculation | `paired_error()` and `summarize_pairs()` in [reliability.py](../gridforecast/reliability.py) define the calculation; `calculate_results()` applies the sample masks. Edit tests first for an approved behavior change. The forecast-minus-actual sign is governed by ADRs 0012/0037; changed methodology also needs an algorithm/configuration version so old evidence is retained. | Run `python manage.py test gridforecast.tests.test_reliability`; check hand-calculated metrics, missing/zero denominators, historical runs and exact reuse. |
 | Add or modify page information | There is no page to edit yet. For a first page, routing starts in [config/urls.py](../config/urls.py); a new view, selector and template must be implemented. Later display changes follow context value → template; a new displayed value may also require a query/calculation change. | `python manage.py check` checks configuration, not rendered behavior. Add HTTP tests for route status, filters, context, displayed values, escaping and empty results when the page is implemented. No page tests exist today. |
 
 After a model change, run `python manage.py makemigrations --check --dry-run` to catch unrecorded schema changes. For a complete existing regression check, use `python manage.py test gridforecast.tests`; tests use a separate database. These are suggested commands, not results of this documentation edit.
