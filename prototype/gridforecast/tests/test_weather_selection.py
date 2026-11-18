@@ -182,6 +182,7 @@ class WeatherReviewTests(Fixtures, TransactionTestCase):
         self.assertFalse(any(q["sql"].lstrip().split()[0].upper() in ("INSERT", "UPDATE", "DELETE") for q in queries))
         self.assertEqual(result, self.export())
         self.assertEqual(result["summary"]["candidate_count"], 6)
+
         self.assertEqual(result["summary"]["proposed_selected"], 3)
         self.assertEqual(result["summary"]["proposed_excluded"], 501)
         self.assertEqual(result["summary"]["annual_monthly_gates"], "not_evaluated")
@@ -189,6 +190,12 @@ class WeatherReviewTests(Fixtures, TransactionTestCase):
         self.path.write_bytes(b"different")
         with self.assertRaises(review.WeatherSelectionError):
             self.export()
+
+    def test_verified_package_metadata_produces_same_live_review_snapshot(self):
+        fully_verified = self.snapshot()
+        with patch("gridforecast.ingestion.noaa_psv.psv_records",
+                   side_effect=AssertionError("Prepared verification must not parse PSV rows")):
+            self.assertEqual(review._snapshot(self.package, verify_source_rows=False), fully_verified)
 
     def test_model_validates_digest_membership_station_hour_and_immutability(self):
         evidence = self.evidence()

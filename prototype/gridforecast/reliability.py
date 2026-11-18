@@ -10,15 +10,18 @@ from datetime import UTC, timedelta
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
+from django.utils.timezone import is_naive
 
 from gridforecast.ingestion.eia_csv import END, SCOPE, START
+from gridforecast.ingestion.electricity import parse_whole_mw
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
     AnalysisRun, Authority, AuthorityHour, AuthorityWeatherHour, DemandObservation,
     ImportRun, PublishedForecastObservation, QualityIssue, SelectionDecision,
     SeriesDefinition, SourceArtifact, SourceRecord,
 )
-from gridforecast.selection import current_selection, evidence_snapshot
+from gridforecast.models.revisions import _valid_evidence_snapshot
+from gridforecast.models.provenance import _raw_tree_valid
 from gridforecast.weather_proxies import current_weather_proxy_run
 
 
@@ -124,7 +127,7 @@ def _decision(decision):
             "reason": decision.reason, "decided_at": _instant(decision.decided_at)}
 
 
-def _family(series, hour, candidates, issues, decisions, statuses):
+def _family(series, candidates, issues, decisions, statuses):
     """Serialize a complete current OR historical evidence set; never select it."""
     decision = decisions[-1] if decisions else None
     evidence = {"candidate_ids": [c.pk for c in candidates], "quality_issue_ids": [q.pk for q in issues]}
@@ -153,16 +156,69 @@ def _family(series, hour, candidates, issues, decisions, statuses):
             "exclusion_reasons": reasons}
 
 
+def _electricity_evidence(series, hours):
+    """Load each family once, including unselected and historical evidence."""
+    scope = {"series_id__in": [s.pk for s in series.values()],
+             "authority_hour_id__in": hours}
+    candidates, issues, decisions = defaultdict(list), defaultdict(list), defaultdict(list)
+    for product, _, model in PRODUCTS:
+        for candidate in model.objects.filter(series_id=series[product].pk,
+                authority_hour_id__in=hours).select_related("source_record").order_by("pk"):
+            candidates[(candidate.series_id, candidate.authority_hour_id)].append(candidate)
+    for issue in QualityIssue.objects.filter(**scope).order_by("pk"):
+        issues[(issue.series_id, issue.authority_hour_id)].append(issue)
+    for decision in SelectionDecision.objects.filter(**scope).order_by("sequence"):
+        decisions[(decision.series_id, decision.authority_hour_id)].append(decision)
+    return candidates, issues, decisions
+
+
+def _verify_electricity_rows(candidates, issues):
+    for candidate in candidates:
+        raw = candidate.source_record.raw_payload
+        field = candidate.source_value_field
+        _require(isinstance(raw, dict) and field and len(field) <= 128 and field == field.strip()
+                 and field in raw and candidate.value_mw == parse_whole_mw(raw[field]),
+                 "Electricity candidate disagrees with its raw source.")
+    for issue in issues:
+        _require(issue.code in QualityIssue.Code.values and issue.message.strip()
+                 and not is_naive(issue.created_at), "Malformed electricity quality issue.")
+
+
+def _verify_decisions(series, candidates, decisions):
+    candidate_ids = {c.pk for c in candidates}
+    for decision in decisions:
+        chosen, other = (decision.demand_candidate_id, decision.forecast_candidate_id)
+        if series.product == "DF":
+            chosen, other = other, chosen
+        evidence = decision.reviewed_evidence
+        _require(decision.sequence > 0 and decision.reason.strip() and decision.reviewer.strip()
+                 and len(decision.reviewer) <= 120 and not is_naive(decision.decided_at)
+                 and _valid_evidence_snapshot(evidence), "Malformed electricity review decision.")
+        if decision.outcome == SelectionDecision.Outcome.SELECTED:
+            _require(other is None and chosen in candidate_ids and chosen in evidence["candidate_ids"],
+                     "Electricity decision references a foreign or unreviewed candidate.")
+        else:
+            _require(decision.outcome in ("excluded", "unresolved") and chosen is None and other is None,
+                     "Excluded or unresolved electricity decision cannot select a candidate.")
+
+
 def _provenance(record_ids, historical_statuses=None):
     records = list(SourceRecord.objects.filter(pk__in=record_ids).order_by("pk"))
     _require({r.pk for r in records} == record_ids, "Source record reference is missing.")
     runs = list(ImportRun.objects.filter(pk__in={r.import_run_id for r in records}).order_by("pk"))
+    _require({r.pk for r in runs} == {r.import_run_id for r in records}, "Missing source import.")
     artifact_ids = {r.artifact_id for r in runs}
     parent_hashes = {r.configuration.get("parent_sha256") for r in runs if isinstance(r.configuration, dict)} - {None}
     parents = list(SourceArtifact.objects.filter(sha256__in=parent_hashes))
     _require({a.sha256 for a in parents} == parent_hashes, "Original parent artifact is missing.")
     artifacts = list(SourceArtifact.objects.filter(pk__in=artifact_ids | {a.pk for a in parents}).order_by("pk"))
-    for value in [*records, *runs, *artifacts]:
+    _require({a.pk for a in artifacts} >= artifact_ids, "Missing imported artifact.")
+    for record in records:
+        _require(bool(record.locator) and len(record.locator) <= 512 and record.locator == record.locator.strip()
+                 and isinstance(record.raw_payload, (dict, list)) and isinstance(record.original_locator, dict)
+                 and _raw_tree_valid(record.raw_payload) and _raw_tree_valid(record.original_locator),
+                 "Malformed electricity source record.")
+    for value in [*runs, *artifacts]:
         value.full_clean()
     return {
         "source_records": [{"id": r.pk, "import_run_id": r.import_run_id, "locator": r.locator,
@@ -196,7 +252,7 @@ def _series(value):
             "units": value.units, "description": value.description}
 
 
-def gather_inputs(*, weather_package_dir=None):
+def gather_inputs(*, weather_package_dir=None, verify_weather_sources=True):
     """Read current selected inputs; absence of a prerequisite never writes it."""
     authority = Authority.objects.filter(code="SWPP").first()
     _require(authority is not None, "Import the bounded SWPP electricity slice first.", "missing_authority")
@@ -211,9 +267,8 @@ def gather_inputs(*, weather_package_dir=None):
                                              interval_start_utc__lt=END).order_by("interval_start_utc"))
     _require([h.interval_start_utc for h in hours] == [START + timedelta(hours=i) for i in range(168)],
              "Require the complete existing 168-hour spine.", "incomplete_spine")
-    for hour in hours:
-        hour.full_clean()
-    weather_run, reason = current_weather_proxy_run(directory=weather_package_dir)
+    weather_run, reason = current_weather_proxy_run(
+        directory=weather_package_dir, verify_source_rows=verify_weather_sources)
     _require(weather_run is not None, f"Prepare/verify weather separately: {reason}.", "weather_" + reason)
     definition = weather_run.definition
     _require(definition.authority_id == authority.pk and definition.start_utc == START and definition.end_utc == END,
@@ -221,40 +276,24 @@ def gather_inputs(*, weather_package_dir=None):
     weather_rows = list(AuthorityWeatherHour.objects.filter(run=weather_run).order_by("authority_hour_id"))
     weather = {r.authority_hour_id: r for r in weather_rows}
     _require(len(weather_rows) == len(hours) and set(weather) == {h.pk for h in hours}, "Weather join is not one-to-one.")
-    candidates, issues, decisions = defaultdict(list), defaultdict(list), defaultdict(list)
-    record_ids, statuses = set(), {}
-    for product, _, model in PRODUCTS:
-        for candidate in model.objects.filter(series=series[product], authority_hour__in=hours).select_related(
-                "source_record__import_run").order_by("pk"):
-            candidate.full_clean()
-            candidates[(product, candidate.authority_hour_id)].append(candidate)
-            record_ids.add(candidate.source_record_id)
-            statuses[candidate.source_record.import_run_id] = candidate.source_record.import_run.status
-    for issue in QualityIssue.objects.filter(series__in=series.values(), authority_hour__in=hours).order_by("pk"):
-        issue.full_clean()
-        issues[(issue.series_id, issue.authority_hour_id)].append(issue)
-        if issue.source_record_id is not None:
-            record_ids.add(issue.source_record_id)
-    for decision in SelectionDecision.objects.filter(series__in=series.values(), authority_hour__in=hours).order_by("sequence"):
-        decision.full_clean()
-        decisions[(decision.series_id, decision.authority_hour_id)].append(decision)
+    candidates, issues, decisions = _electricity_evidence(series, [h.pk for h in hours])
+    record_ids = {row.source_record_id for group in (candidates, issues)
+                  for rows in group.values() for row in rows if row.source_record_id is not None}
+    provenance = _provenance(record_ids)
+    statuses = {r["id"]: r["status"] for r in provenance["imports"]}
     entries = []
     for hour in hours:
         entry = {"authority_hour_id": hour.pk, "interval_start_utc": _instant(hour.interval_start_utc)}
         for product, _, _ in PRODUCTS:
-            value = _family(series[product], hour, candidates[(product, hour.pk)],
-                            issues[(series[product].pk, hour.pk)], decisions[(series[product].pk, hour.pk)], statuses)
-            selected, reason = current_selection(series=series[product], authority_hour=hour)
-            _require(value["evidence"] == evidence_snapshot(series=series[product], authority_hour=hour)
-                     and value["selection_reason"] == reason
-                     and value["selected_candidate_id"] == (selected.pk if selected else None),
-                     "Selection evidence changed while gathering inputs.", "changed_during_build")
-            entry[product] = value
+            key = (series[product].pk, hour.pk)
+            _verify_electricity_rows(candidates[key], issues[key])
+            _verify_decisions(series[product], candidates[key], decisions[key])
+            entry[product] = _family(series[product], candidates[key], issues[key], decisions[key], statuses)
         entry["weather"] = _weather(weather[hour.pk])
         entries.append(entry)
     inputs = {"schema_version": INPUT_SCHEMA, "scope": dict(SCOPE), "authority": _authority(authority),
               "series": [_series(series[p]) for p, _, _ in PRODUCTS], "weather": _weather_identity(weather_run),
-              "entries": entries, **_provenance(record_ids)}
+              "entries": entries, **provenance}
     return authority, weather_run, inputs
 
 
@@ -349,42 +388,45 @@ def validate_analysis_evidence(run):
         entries = inputs["entries"]
         _require(isinstance(entries, list) and len(entries) == 168, "Require exactly 168 ordered input entries.")
         record_ids, hour_ids = set(), set()
-        weather_rows = {r.pk: r for r in AuthorityWeatherHour.objects.filter(run=weather_run)}
-        for index, entry in enumerate(entries):
+        for entry in entries:
             _keys(entry, ("authority_hour_id", "interval_start_utc", "D", "DF", "weather"))
             _integer(entry["authority_hour_id"], minimum=1)
-            hour = AuthorityHour.objects.get(pk=entry["authority_hour_id"])
-            _require(hour.authority_id == run.authority_id and hour.interval_start_utc == START + timedelta(hours=index)
+        hours = AuthorityHour.objects.in_bulk([entry["authority_hour_id"] for entry in entries])
+        candidate_groups, issue_groups, history = _electricity_evidence(series, hours)
+        weather_rows = {r.pk: r for r in AuthorityWeatherHour.objects.filter(run=weather_run)}
+        for index, entry in enumerate(entries):
+            hour = hours.get(entry["authority_hour_id"])
+            _require(hour is not None and hour.authority_id == run.authority_id
+                     and hour.interval_start_utc == START + timedelta(hours=index)
                      and entry["interval_start_utc"] == _instant(hour.interval_start_utc)
                      and hour.pk not in hour_ids, "Hour reference/order differs.")
             hour_ids.add(hour.pk)
-            for product, _, model in PRODUCTS:
+            for product, _, _ in PRODUCTS:
                 stored = entry[product]
                 _keys(stored, ("series_id", "evidence", "candidates", "quality_issues", "decision_count", "latest_decision",
                                "selected_candidate_id", "selection_reason", "exclusion_reasons"))
                 _keys(stored["evidence"], ("candidate_ids", "quality_issue_ids"))
                 candidate_ids = _ids(stored["evidence"]["candidate_ids"])
                 issue_ids = _ids(stored["evidence"]["quality_issue_ids"])
-                candidates = list(model.objects.filter(pk__in=candidate_ids).select_related("source_record__import_run").order_by("pk"))
-                issues = list(QualityIssue.objects.filter(pk__in=issue_ids).order_by("pk"))
+                key = (series[product].pk, hour.pk)
+                candidate_id_set, issue_id_set = set(candidate_ids), set(issue_ids)
+                candidates = [c for c in candidate_groups[key] if c.pk in candidate_id_set]
+                issues = [q for q in issue_groups[key] if q.pk in issue_id_set]
                 _require([c.pk for c in candidates] == candidate_ids and [q.pk for q in issues] == issue_ids,
                          "Frozen candidate/quality reference is missing.")
+                _verify_electricity_rows(candidates, issues)
                 for item in [*candidates, *issues]:
-                    _require(item.series_id == series[product].pk and item.authority_hour_id == hour.pk, "Foreign family/hour reference.")
-                    item.full_clean()
                     if item.source_record_id is not None:
                         record_ids.add(item.source_record_id)
                 latest = stored["latest_decision"]
                 decisions = []
                 if latest is not None:
                     _integer(latest["id"], minimum=1)
-                    decision = SelectionDecision.objects.get(pk=latest["id"])
-                    _require(decision.series_id == series[product].pk and decision.authority_hour_id == hour.pk, "Foreign review reference.")
-                    decisions = list(SelectionDecision.objects.filter(series=series[product], authority_hour=hour,
-                                                                     sequence__lte=decision.sequence).order_by("sequence"))
-                    for value in decisions:
-                        value.full_clean()
-                _require(_same(stored, _family(series[product], hour, candidates, issues, decisions, statuses)),
+                    decision = next((d for d in history[key] if d.pk == latest["id"]), None)
+                    _require(decision is not None, "Foreign or missing review reference.")
+                    decisions = [d for d in history[key] if d.sequence <= decision.sequence]
+                    _verify_decisions(series[product], candidate_groups[key], decisions)
+                _require(_same(stored, _family(series[product], candidates, issues, decisions, statuses)),
                          "Frozen family evidence disagrees with its references.")
             _integer(entry["weather"]["id"], minimum=1)
             weather = weather_rows.get(entry["weather"]["id"])
@@ -430,11 +472,18 @@ def validate_analysis_evidence(run):
 def _matching_run(authority, inputs):
     # This model currently supports only the fixed SWPP week. Validate every
     # retained row: a corrupt scope/FK must not hide outside a lookup filter.
+    config_sha256 = configuration_identity(analysis_configuration())[1]
+    input_sha256 = configuration_identity(inputs)[1]
+    matched = None
     for retained in AnalysisRun.objects.all():
         retained.full_clean()
-    return AnalysisRun.objects.filter(authority=authority,
-                                      configuration_sha256=configuration_identity(analysis_configuration())[1],
-                                      input_sha256=configuration_identity(inputs)[1]).first()
+        if (retained.authority_id == authority.pk and retained.configuration_sha256 == config_sha256
+                and retained.input_sha256 == input_sha256):
+            # The historical validator can allow later additions. The current
+            # match also requires equality with the complete live snapshot.
+            _require(_same(retained.input_evidence, inputs), "Retained analysis input differs.", "corrupt_run")
+            matched = retained
+    return matched
 
 
 def build_reliability_slice(*, weather_package_dir=None):
@@ -469,7 +518,7 @@ def current_reliability_run(*, weather_package_dir=None):
     """Return a verified current (run, reason); no metric calculation or writes."""
     try:
         with transaction.atomic():
-            authority, _, inputs = gather_inputs(weather_package_dir=weather_package_dir)
+            authority, _, inputs = gather_inputs(weather_package_dir=weather_package_dir, verify_weather_sources=False)
             run = _matching_run(authority, inputs)
             if run is None:
                 return None, "stale_run" if AnalysisRun.objects.filter(authority=authority).exists() else "not_built"

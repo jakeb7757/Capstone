@@ -22,7 +22,7 @@ from gridforecast import weather_proxies as proxies
 from gridforecast import weather_selection as review
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.ingestion.noaa_import import import_slice
-from gridforecast.ingestion.noaa_psv import DEFAULT_DIRECTORY, END, START, STATIONS
+from gridforecast.ingestion.noaa_psv import DEFAULT_DIRECTORY, END, START, STATIONS, identity, json_bytes
 from gridforecast.models import (
     Authority, AuthorityHour, AuthorityWeatherHour, ImportRun, SelectionDecision, SourceRecord,
     StationHour, WeatherContributor, WeatherObservation, WeatherProxyDefinition,
@@ -117,6 +117,32 @@ class WeatherProxyTests(ProxyFixtures,TransactionTestCase):
     def test_current_lookup_before_build_does_not_create_mapping(self):
         self.assertEqual(self.current(),(None,'not_built'))
         self.assertEqual(WeatherProxyDefinition.objects.count(),0)
+
+    def test_current_lookup_rejects_package_resealed_after_preparation(self):
+        self.derive()
+        self.assertEqual(self.current()[1], "current")
+        extract = "KOKC.psv.gz"
+        changed = (self.package / extract).read_bytes() + b"changed source bytes"
+        self.reseal(extract, changed)
+        manifest_name = "KOKC.records.json"
+        manifest = json.loads((self.package / manifest_name).read_bytes())
+        manifest["extract"]["stored"] = identity(changed)
+        self.reseal(manifest_name, json_bytes(manifest))
+        self.assertEqual(self.current(), (None, "source_evidence_unverifiable"))
+
+    def test_current_lookup_rechecks_raw_payload_and_orphan_membership(self):
+        self.derive()
+        self.assertEqual(self.current()[1], "current")
+        record = WeatherObservation.objects.first().source_record
+        before = self.graph()
+        raw = {**record.raw_payload, "Station_name": "Changed after review"}
+        SourceRecord.objects.filter(pk=record.pk).update(raw_payload=raw)
+        self.assertEqual(self.current(), (None, "stale_review"))
+        SourceRecord.objects.filter(pk=record.pk).update(raw_payload=record.raw_payload)
+        self.assertEqual(self.current()[1], "current")
+        SourceRecord.objects.create(import_run=record.import_run, locator="synthetic-orphan", raw_payload={})
+        self.assertEqual(self.current(), (None, "source_evidence_unverifiable"))
+        self.assertEqual(before, self.graph())
 
     def test_missing_or_unresolved_review_prevents_any_graph_writes(self):
         station=WeatherStation.objects.get(ghcnh_id=STATIONS['KOKC'])

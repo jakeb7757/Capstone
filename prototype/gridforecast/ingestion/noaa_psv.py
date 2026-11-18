@@ -232,7 +232,8 @@ def station_names(airport):
     return [f"{airport}.{suffix}" for suffix in ("psv.gz", "records.json", "retrieval.json", "homr.json.gz")]
 
 
-def read_package(directory):
+def read_package(directory, *, parse_rows=True):
+    """Verify package bytes; omit PSV decoding only for frozen-evidence reads."""
     directory = Path(directory)
     names = {name for airport in STATIONS for name in station_names(airport)}
     allowed = names | {"package.json", "README.md", ".gitattributes"}
@@ -261,7 +262,6 @@ def read_package(directory):
         check_identity(manifest["parent"])
         keys(manifest["extract"], ("stored", "decoded"))
         checked(files[f"{airport}.psv.gz"], manifest["extract"]["stored"])
-        source = decoded(files[f"{airport}.psv.gz"], manifest["extract"]["decoded"])
         keys(manifest["mapping"], ("original", "stored", "ncdc_station_id"))
         checked(files[f"{airport}.homr.json.gz"], manifest["mapping"]["stored"])
         mapping = decoded(files[f"{airport}.homr.json.gz"], manifest["mapping"]["original"])
@@ -272,10 +272,17 @@ def read_package(directory):
         require(retrieval["schema"] == "gridforecast-noaa-retrieval-v1", "schema_invalid", "Unsupported retrieval sidecar.")
         acquisition(retrieval["parent"], manifest["parent"], airport, station, "parent")
         acquisition(retrieval["mapping"], manifest["mapping"]["original"], airport, station, "mapping")
-        parsed = psv_records(source, station)
-        header = next(parsed)
         keys(manifest["header"], ("names_sha256", "raw"))
         require(manifest["header"]["names_sha256"] == HEADER_SHA256, "psv_header", "Wrong header fingerprint.")
+        manifest_sha256 = identity(manifest_bytes)["sha256"]
+        if not parse_rows:
+            # The caller must bind the manifest and stored extract hashes to
+            # the succeeded import and compare live records with frozen evidence.
+            result.append(StationPackage(airport, station, manifest, manifest_sha256, retrieval, (), directory))
+            continue
+        source = decoded(files[f"{airport}.psv.gz"], manifest["extract"]["decoded"])
+        parsed = psv_records(source, station)
+        header = next(parsed)
         checked(header["raw"], manifest["header"]["raw"])
         rows = list(parsed)
         require(isinstance(manifest["records"], list) and len(rows) == len(manifest["records"]),
@@ -294,8 +301,7 @@ def read_package(directory):
             row["original_locator"] = {"parent_sha256": manifest["parent"]["sha256"],
                                        **{k: str(v) for k, v in retained.items()}}
             last_record, last_line = retained["parent_record"], retained["physical_end"]
-        result.append(StationPackage(airport, station, manifest, identity(manifest_bytes)["sha256"],
-                                     retrieval, tuple(rows), directory))
+        result.append(StationPackage(airport, station, manifest, manifest_sha256, retrieval, tuple(rows), directory))
     return tuple(result)
 
 

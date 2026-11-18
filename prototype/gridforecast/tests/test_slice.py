@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from django.apps import apps
 from django.conf import settings
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import resolve, reverse
 
@@ -198,9 +199,14 @@ class AuthenticSourceToPageTests(TransactionTestCase):
         weather_proxies.build_weather_proxies(directory=noaa)
         reliability.build_reliability_slice(weather_package_dir=noaa)
         before = table_snapshot()
-        with forbid_preparation():
+        with forbid_preparation(), patch("gridforecast.ingestion.noaa_psv.psv_records",
+                side_effect=AssertionError("Prepared page must not parse the source PSV")), \
+                connection.execute_wrapper(self.reject_per_row_queries):
             response = self.client.get("/")
+            repeated = self.client.get("/")
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(response.content, repeated.content)
         self.assertEqual(table_snapshot(), before)
         rows = response.context["rows"]
         self.assertEqual(len(rows), 168)
@@ -231,10 +237,16 @@ class AuthenticSourceToPageTests(TransactionTestCase):
                 temperatures.append(temperature)
             self.assertEqual(Fraction(**row["temperature_exact"]), Fraction(sum(temperatures), 10 * len(temperatures)))
         self.assertEqual(sum(len(row["contributors"]) for row in rows), 504)
-        # Presentation queries remain batched; exclude the existing verifier's
-        # deliberate per-evidence checks when measuring new selector overhead.
+        # Count the selector's presentation queries separately from verification.
         run = AnalysisRun.objects.get()
         with patch("gridforecast.selectors.reliability.current_reliability_run", return_value=(run, "current")):
             with self.assertNumQueries(7):  # transaction begin/end + five batched reads
                 page = reliability_page()
         self.assertEqual(len(page["rows"]), 168)
+
+    def reject_per_row_queries(self, execute, sql, params, many, context):
+        for table in ("sourcerecord", "demandobservation", "publishedforecastobservation",
+                      "weatherobservation", "stationhour", "weathercontributor"):
+            name = f'"gridforecast_{table}"'
+            self.assertNotIn(f'FROM {name} WHERE {name}."id" =', sql)
+        return execute(sql, params, many, context)

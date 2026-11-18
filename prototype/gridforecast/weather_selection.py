@@ -19,7 +19,7 @@ from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.ingestion.noaa_import import PARSER_NAME, PARSER_VERSION, _load_or_verify
 from gridforecast.ingestion.noaa_psv import (
     CONTRACTS, DEFAULT_DIRECTORY, END, LOCATOR, SCOPE, START, STATIONS,
-    NOAAInputError, json_bytes, parse_json, read_package,
+    NOAAInputError, json_bytes, parse_json, point, read_package,
 )
 from gridforecast.ingestion.temperature import parse_temperature_tenths
 from gridforecast.models import (
@@ -96,12 +96,8 @@ def ranked_proposal(candidates):
     return conflicts, blockers, "selected", chosen["id"]
 
 
-def _candidate_evidence(candidate, headers):
+def _candidate_evidence(candidate, headers, artifact_hashes):
     record, run = candidate.source_record, candidate.source_record.import_run
-    candidate.full_clean()
-    record.full_clean()
-    run.full_clean()
-    run.artifact.full_clean()
     config = run.configuration
     _require(run.parser_name == PARSER_NAME and run.parser_version == PARSER_VERSION
              and set(config) == {"scope", "icao", "station", "record_manifest_sha256", "parent_sha256", "mapping_sha256", "contracts"}
@@ -111,16 +107,21 @@ def _candidate_evidence(candidate, headers):
              "Unsupported weather provenance profile; inspect all retained alternatives.")
     for key in ("record_manifest_sha256", "parent_sha256", "mapping_sha256"):
         _require(isinstance(config[key], str) and re.fullmatch(r"[0-9a-f]{64}", config[key]), "Malformed source digest.")
-    _require(SourceArtifact.objects.filter(sha256=config["parent_sha256"]).exists()
-             and SourceArtifact.objects.filter(sha256=config["mapping_sha256"]).exists(),
+    _require({config["parent_sha256"], config["mapping_sha256"]} <= artifact_hashes,
              "Parent or mapping evidence is absent.")
     raw, locator = record.raw_payload, record.original_locator
-    _require(set(raw) == headers and all(isinstance(v, str) for v in raw.values())
-             and raw["DATE"] == candidate.observed_at_utc.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S"),
+    _require(isinstance(raw, dict) and set(raw) == headers and all(isinstance(v, str) for v in raw.values())
+             and point(raw, candidate.station.ghcnh_id, record.locator) == candidate.observed_at_utc
+             and candidate.temperature_tenths_c == parse_temperature_tenths(raw["temperature"])[0]
+             and candidate.report_type == raw["temperature_Report_Type"] and len(candidate.report_type) <= 64
+             and candidate.source_code == raw["temperature_Source_Code"] and len(candidate.source_code) <= 64
+             and candidate.source_station_id == raw["temperature_Source_Station_ID"] and len(candidate.source_station_id) <= 128,
              "Raw weather header/time evidence differs from the supported profile.")
-    _require(set(locator) == {"parent_sha256", "parent_record", "physical_start", "physical_end", "extract_record", "raw_sha256"}
+    _require(isinstance(locator, dict)
+             and set(locator) == {"parent_sha256", "parent_record", "physical_start", "physical_end", "extract_record", "raw_sha256"}
              and locator["parent_sha256"] == config["parent_sha256"]
-             and re.fullmatch(r"[0-9a-f]{64}", locator["raw_sha256"] or ""), "Malformed original source locator.")
+             and isinstance(locator["raw_sha256"], str)
+             and re.fullmatch(r"[0-9a-f]{64}", locator["raw_sha256"]), "Malformed original source locator.")
     numbers = {}
     for name in ("parent_record", "physical_start", "physical_end", "extract_record"):
         token = locator[name]
@@ -175,10 +176,22 @@ def _package_provenance(package):
     return acquisitions
 
 
-def _snapshot(directory=None):
+def _verify_package_records(package, run, records):
+    """Bind every required import record to the byte-verified source manifest."""
+    expected = {
+        f"{LOCATOR}:{package.station}:2025:parent-record:{row['parent_record']}":
+        {"parent_sha256": package.manifest["parent"]["sha256"], **{k: str(v) for k, v in row.items()}}
+        for row in package.manifest["records"]
+    }
+    _require(len(records) == run.record_count == len(package.manifest["records"]) == len(expected)
+             and {record.locator: record.original_locator for record in records} == expected,
+             "Retained package record membership or locators differ.")
+
+
+def _snapshot(directory=None, *, verify_source_rows=True):
     """Verify source-to-database evidence without invoking any writing importer."""
     try:
-        packages = read_package(directory or settings.BASE_DIR / DEFAULT_DIRECTORY)
+        packages = read_package(directory or settings.BASE_DIR / DEFAULT_DIRECTORY, parse_rows=verify_source_rows)
         authority = Authority.objects.get(code="SWPP")
         authority.full_clean()
         hours = {h.interval_start_utc: h.pk for h in AuthorityHour.objects.filter(
@@ -188,6 +201,7 @@ def _snapshot(directory=None):
         stations = {s.ghcnh_id: s for s in WeatherStation.objects.filter(ghcnh_id__in=STATIONS.values())}
         _require(set(stations) == set(STATIONS.values()), "Import all three weather stations before review.")
         contexts = {}
+        required_runs = {}
         for package in packages:
             station = stations[package.station]
             station.full_clean()
@@ -199,7 +213,9 @@ def _snapshot(directory=None):
                 parser_name=PARSER_NAME, parser_version=PARSER_VERSION, configuration_sha256=configuration_identity(config)[1])
             _require(_same(run.configuration, config), "Retained package import configuration differs.")
             run.full_clean()
-            _load_or_verify(package, run, create=False)
+            if verify_source_rows:
+                _load_or_verify(package, run, create=False)
+            required_runs[run.pk] = (package, run)
             contexts[station.pk] = {"policy": POLICY, "icao": package.icao, "ghcnh_id": package.station,
                 "manifest_sha256": package.manifest_sha256, "parent": package.manifest["parent"],
                 "mapping": package.manifest["mapping"], "acquisitions": _package_provenance(package),
@@ -224,13 +240,35 @@ def _snapshot(directory=None):
                     "summary_sha256": configuration_identity(run.validation_summary)[1],
                 })
                 scoped_runs.append(run)
-        grouped = defaultdict(list)
+        grouped, package_records = defaultdict(list), defaultdict(list)
         candidates = list(WeatherObservation.objects.filter(station__in=stations.values(),
             observed_at_utc__gte=START, observed_at_utc__lt=END).select_related("station", "source_record__import_run__artifact").order_by("pk"))
-        headers = next((set(row["payload"]) for package in packages for row in package.rows), set())
+        for candidate in candidates:
+            record = candidate.source_record
+            if record.import_run_id in required_runs:
+                package, _ = required_runs[record.import_run_id]
+                _require(candidate.station.ghcnh_id == package.station, "Package candidate belongs to a different station.")
+                package_records[record.import_run_id].append(record)
+        if verify_source_rows:
+            headers = next((set(row["payload"]) for package in packages for row in package.rows), set())
+        else:
+            for package, run in required_runs.values():
+                _verify_package_records(package, run, package_records[run.pk])
+            # The complete payload fingerprints below must agree with the
+            # decisions frozen by the prepared proxy run before it is returned.
+            headers = next((set(r.raw_payload) for records in package_records.values() for r in records
+                            if isinstance(r.raw_payload, dict)), set())
+        checked_runs = {run.pk for run in scoped_runs}
+        for candidate in candidates:
+            run = candidate.source_record.import_run
+            if run.pk not in checked_runs:
+                run.full_clean()
+                run.artifact.full_clean()
+                checked_runs.add(run.pk)
+        artifact_hashes = set(SourceArtifact.objects.values_list("sha256", flat=True))
         for candidate in candidates:
             grouped[(candidate.station_id, candidate.observed_at_utc.replace(minute=0, second=0, microsecond=0))].append(
-                _candidate_evidence(candidate, headers))
+                _candidate_evidence(candidate, headers, artifact_hashes))
         # All source rows of relevant imports must have corresponding candidates;
         # restricting the query to candidate IDs would hide lost/orphaned evidence.
         run_ids = {c.source_record.import_run_id for c in candidates} | {r.pk for r in scoped_runs}
@@ -262,9 +300,10 @@ def _snapshot(directory=None):
                 events = history[key]
                 entries.append({"icao": icao, "evidence": evidence, "decision_count": len(events),
                                 "latest_decision": _decision(events[-1] if events else None)})
-        reasons = Counter(reason for c in candidates for reason in quality_diagnostics(c.source_record.raw_payload)["reasons"])
+        diagnostics = [c["diagnostics"] for group in grouped.values() for c in group]
+        reasons = Counter(reason for item in diagnostics for reason in item["reasons"])
         summary = {"expected_station_hours": 504, "expected_authority_hours": 168, "candidate_count": len(candidates),
-            "usable_report_count": sum(not quality_diagnostics(c.source_record.raw_payload)["reasons"] for c in candidates),
+            "usable_report_count": sum(not item["reasons"] for item in diagnostics),
             "proposed_selected": sum(e["evidence"]["proposed_outcome"] == "selected" for e in entries),
             "proposed_excluded": sum(e["evidence"]["proposed_outcome"] == "excluded" for e in entries),
             "blocked_slots": sum(bool(e["evidence"]["blockers"]) for e in entries),
@@ -272,7 +311,7 @@ def _snapshot(directory=None):
             "missing_report_slots": sum(not e["evidence"]["candidates"] for e in entries),
             "rejection_reasons": dict(sorted(reasons.items())), "annual_monthly_gates": "not_evaluated"}
         return {"schema_version": SCHEMA, "scope": SCOPE, "authority_id": authority.pk, "entries": entries, "summary": summary}
-    except (ValueError, ValidationError, Authority.DoesNotExist, ImportRun.DoesNotExist) as error:
+    except (KeyError, TypeError, ValueError, ValidationError, Authority.DoesNotExist, ImportRun.DoesNotExist) as error:
         raise WeatherSelectionError("Source/database evidence cannot be verified: " + str(error)) from error
 
 

@@ -15,6 +15,7 @@ from gridforecast.models import (
     WeatherObservation, WeatherProxyDefinition, WeatherProxyMembership, WeatherProxyRun,
     WeatherSelectionDecision, WeatherStation,
 )
+from gridforecast.models.provenance import sha256_validator
 
 
 VERSION = "swpp-primary-weather-v1"
@@ -63,27 +64,34 @@ def proxy_value(temperatures_tenths):
             "exclusion_reason": "" if n >= 2 else "insufficient_primaries"}
 
 
-def _prepare(directory):
+def _prepare(directory, *, verify_source_rows=True):
     """Use A's complete read-only source/review snapshot; never grant approval."""
     try:
-        report = review._snapshot(directory)
+        report = review._snapshot(directory, verify_source_rows=verify_source_rows)
     except review.WeatherSelectionError as error:
         raise WeatherProxyError("source_evidence_unverifiable", str(error)) from error
     _require(report["summary"]["blocked_slots"] == 0, "blocked_evidence", "Weather evidence has conflicts, unsuccessful imports or missing spine.")
     entries = report["entries"]
-    events = WeatherSelectionDecision.objects.in_bulk([e["latest_decision"]["id"] for e in entries if e["latest_decision"]])
+    events = {}
+    if verify_source_rows:
+        events = WeatherSelectionDecision.objects.in_bulk([e["latest_decision"]["id"] for e in entries if e["latest_decision"]])
     slots = []
     for entry in entries:
         evidence, decision = entry["evidence"], entry["latest_decision"]
-        _require(decision is not None and decision["id"] in events, "missing_review", "Every expected station hour needs explicit review, including exclusions.")
+        _require(decision is not None, "missing_review", "Every expected station hour needs explicit review, including exclusions.")
         _require(decision["outcome"] in ("selected", "excluded"), "unresolved_review", "Unresolved weather review cannot supply a proxy.")
-        _require(_same(decision["reviewed_evidence"], evidence)
-                 and decision["evidence_sha256"] == configuration_identity(evidence)[1],
+        live_json, live_digest = configuration_identity(evidence)
+        _require(decision["evidence_sha256"] == live_digest
+                 and configuration_identity(decision["reviewed_evidence"])[0] == live_json,
                  "stale_review", "Weather evidence changed after review; inspect a fresh report.")
         _require(decision["outcome"] == evidence["proposed_outcome"]
                  and decision["candidate_id"] == evidence["proposed_candidate_id"],
                  "invalid_review", "Review outcome/pointer disagrees with the approved quality/ranking policy.")
-        events[decision["id"]].full_clean()
+        _require(decision["sequence"] > 0 and decision["reviewer"].strip()
+                 and len(decision["reviewer"]) <= 120 and decision["reason"].strip(),
+                 "invalid_review", "Invalid review metadata.")
+        if decision["review_report_sha256"]:
+            sha256_validator(decision["review_report_sha256"])
         chosen = next((c for c in evidence["candidates"] if c["id"] == decision["candidate_id"]), None)
         reasons = []
         if decision["outcome"] == "excluded":
@@ -98,8 +106,6 @@ def _prepare(directory):
     expected = {START + timedelta(hours=i) for i in range(168)}
     _require({h.interval_start_utc for h in hours.values()} == expected and len(hours) == 168,
              "incomplete_spine", "Require the existing complete 168-hour SWPP spine; no hours are synthesized.")
-    for hour in hours.values():
-        hour.full_clean()
     memberships = []
     for ordinal, (icao, ghcnh) in enumerate(STATIONS.items(), 1):
         context = next(e["evidence"]["context"] for e in entries if e["icao"] == icao)
@@ -205,39 +211,33 @@ def _write_graph(run, prepared, results):
 
 def _verify_graph(run, prepared, inputs, results, summary):
     """Compare the entire graph with independently rederived fields, never repair."""
-    run.full_clean()
     _require(_fields_match(run, {"input_evidence": inputs, "input_sha256": configuration_identity(inputs)[1],
              "algorithm_version": ALGORITHM, "summary": summary}), "graph_corrupt", "Retained run evidence/summary differs.")
-    # The input snapshot can be megabytes. Joining it once per station slot
-    # would duplicate the same JSON hundreds of times; share the verified run.
-    slots = list(StationHour.objects.filter(run=run).select_related("station", "authority_hour", "review_decision", "candidate"))
+    # Exact comparisons to independently checked source/review rows cover the
+    # pointer and value constraints without one model validation per graph row.
+    slots = list(StationHour.objects.filter(run=run))
     actual = {(s.station_id, s.authority_hour_id): s for s in slots}
     expected = {(s["station_id"], s["authority_hour_id"]): s for s in prepared["slots"]}
     _require(len(slots) == 504 and set(actual) == set(expected), "graph_corrupt", "Retained station slots are missing, duplicated or foreign.")
     for key, slot in expected.items():
         row = actual[key]
-        row.run = run
-        row.full_clean()
         _require(_fields_match(row, _slot_fields(slot, run)), "graph_corrupt", "Retained station selection differs.")
-    hourly = list(AuthorityWeatherHour.objects.filter(run=run).select_related("authority_hour"))
+    hourly = list(AuthorityWeatherHour.objects.filter(run=run))
     by_hour = {h.authority_hour_id: h for h in hourly}
     _require(len(hourly) == 168 and set(by_hour) == set(results), "graph_corrupt", "Retained authority slots are missing or foreign.")
     for pk, value in results.items():
         row = by_hour[pk]
-        row.run = run
-        row.full_clean()
         _require(_fields_match(row, {"run_id": run.pk, "authority_hour_id": pk, **value}), "graph_corrupt", "Retained proxy arithmetic differs.")
-    contributions = list(WeatherContributor.objects.filter(authority_weather_hour__run=run).select_related("authority_weather_hour", "station_hour"))
+    contributions = list(WeatherContributor.objects.filter(authority_weather_hour__run=run))
     # A foreign result pointing into this run's slots is also corrupt evidence.
     _require(not WeatherContributor.objects.filter(station_hour__run=run).exclude(authority_weather_hour__run=run).exists(),
              "graph_corrupt", "Foreign-run contributor points into this graph.")
-    wanted = {(by_hour[s["authority_hour_id"]].pk, actual[(s["station_id"], s["authority_hour_id"])].pk)
-              for s in prepared["slots"] if s["outcome"] == "selected"}
-    _require(len(contributions) == len(wanted) and {(c.authority_weather_hour_id, c.station_hour_id) for c in contributions} == wanted,
+    wanted = {(by_hour[s["authority_hour_id"]].pk, actual[(s["station_id"], s["authority_hour_id"])].pk):
+              results[s["authority_hour_id"]] for s in prepared["slots"] if s["outcome"] == "selected"}
+    _require(len(contributions) == len(wanted) and {(c.authority_weather_hour_id, c.station_hour_id) for c in contributions} == set(wanted),
              "graph_corrupt", "Retained contributor membership differs.")
     for contribution in contributions:
-        contribution.full_clean()
-        value = results[contribution.station_hour.authority_hour_id]
+        value = wanted[(contribution.authority_weather_hour_id, contribution.station_hour_id)]
         valid = value["temperature_numerator"] is not None
         _require(_fields_match(contribution, {"effective_weight_numerator": 1 if valid else None,
             "effective_weight_denominator": value["contributor_count"] if valid else None}), "graph_corrupt", "Retained contributor weights differ.")
@@ -278,11 +278,11 @@ def build_weather_proxies(*, directory=None):
         raise WeatherProxyError("invalid_derived_evidence", str(error)) from error
 
 
-def current_weather_proxy_run(*, directory=None):
+def current_weather_proxy_run(*, directory=None, verify_source_rows=False):
     """Return one verified (run, reason), with no writes or historical fallback."""
     try:
         with transaction.atomic():
-            prepared = _prepare(directory)
+            prepared = _prepare(directory, verify_source_rows=verify_source_rows)
             definition, members = _definition(prepared, create=False)
             inputs = _inputs(prepared, definition, members)
             run = _matching_run(definition, inputs)

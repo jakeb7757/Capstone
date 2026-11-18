@@ -445,7 +445,7 @@ class AnalysisLifecycleTests(SyntheticInputs, TransactionTestCase):
         output = io.StringIO()
         call_command("analyze_reliability_slice", weather_package_dir="synthetic-package", stdout=output)
         self.assertFalse(json.loads(output.getvalue())["reused"])
-        self.verify_weather.assert_called_with(directory="synthetic-package")
+        self.verify_weather.assert_called_with(directory="synthetic-package", verify_source_rows=True)
         self.verify_weather.return_value = (None, "not_built")
         with self.assertRaises(CommandError):
             call_command("analyze_reliability_slice", stdout=io.StringIO())
