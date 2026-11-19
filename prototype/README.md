@@ -207,6 +207,24 @@ On macOS or Linux, use `.venv/bin/python`. The command accepts the same `--sourc
 
 The committed week yields 168 source rows, 1,344 fuel candidates including 204 reported zeros, and 1,344 blank-field diagnostics. The JSON summary includes per-product candidate and blank counts, numeric issues, conflicting keys, and absent hours. A blank diagnostic records the source token. Coverage eligibility requires a separate review. A matching repeat verifies retained evidence and returns `reused: true`. Fuel candidates remain unselected after import. [ADR-0042](docs/decisions/pr-phase2-fuel-generation-import/0042-bounded-fuel-generation-import.md)
 
+### Review reported generation by fuel for the development week
+
+Apply migration `0012_fuel_generation_selection`, run the fuel import, and export the fuel review to a new temporary file.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_fuel_generation_selection --export "$env:TEMP/gridforecast-fuel-review.json"
+```
+
+The report covers all 2,688 fuel-hour keys and includes candidates, original source records, quality issues, import status, and prior decisions. Inspect `proposed_selections`, `reported_blank_keys`, `blocked_keys`, and the `by_product` counts. The committed week has 1,344 proposed selections and 1,344 verified blanks. A verified blank retains its raw field and diagnostic and receives no decision. Missing hours, additional revisions, conflicting or invalid evidence, and unrelated review history block the initial batch. Full-study coverage eligibility is a separate task.
+
+Supply the printed SHA-256 for the inspected report, your reviewer name, and your review reason to apply the batch.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_fuel_generation_selection --apply "$env:TEMP/gridforecast-fuel-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+Application writes every proposed selection in one transaction. Keep the original report and arguments for exact replay, which verifies the selections and blank keys. For agent application to the ordinary database, explicitly authorize the inspected report digest and reviewer details. On macOS or Linux, use `.venv/bin/python` and an explicit new temporary path. [ADR-0043](docs/decisions/pr-phase2-fuel-generation-selection/0043-reviewed-fuel-generation-selection.md)
+
 ## Initial electricity selection review
 
 [Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:

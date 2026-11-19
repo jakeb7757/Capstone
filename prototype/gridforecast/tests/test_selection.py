@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 
 from gridforecast.models import DemandObservation, QualityIssue, SelectionDecision, SeriesDefinition
+from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
 from gridforecast.tests.test_electricity import ElectricityFixtures
 
@@ -20,11 +21,24 @@ class SelectionTests(ElectricityFixtures):
             authority=cls.swpp, family="aggregate_generation", product="NG", units="MW",
             description="Synthetic aggregate generation",
         )
+        cls.fuel_series = {
+            product: SeriesDefinition.objects.create(
+                authority=cls.swpp, family="fuel_generation", product=product, units="MW",
+                description="Synthetic generation by fuel",
+            )
+            for product in ("FUEL_NG", "FUEL_WND")
+        }
 
     def generation(self, value="100", *, hour=None):
         return self.register(
             self.make_record(extra={"Net Generation (MW)": value}),
             series=self.generation_series, hour=hour, field="Net Generation (MW)",
+        )
+
+    def fuel(self, product, value, *, hour=None):
+        field = FUEL_GENERATION_SOURCE_FIELDS[product][0]
+        return self.register(
+            self.make_record(extra={field: value}), series=self.fuel_series[product], hour=hour, field=field,
         )
 
     def decide(self, candidate=None, *, series=None, hour=None, outcome="selected", **overrides):
@@ -289,6 +303,49 @@ class SelectionTests(ElectricityFixtures):
             self.assertEqual(self.selected(series=series), (None, outcome))
         original.refresh_from_db()
         self.assertEqual(original.aggregate_generation_candidate_id, first.pk)
+
+    def test_fuel_pointer_is_protected_and_matches_the_reviewed_product_and_hour(self):
+        gas = self.fuel("FUEL_NG", "0")
+        wind = self.fuel("FUEL_WND", "-9")
+        series = self.fuel_series["FUEL_NG"]
+        for wrong in (wind, self.fuel("FUEL_NG", "0", hour=self.next_hour), self.generation()):
+            with self.subTest(wrong=wrong), self.assertRaises(ValidationError):
+                self.decide(wrong, series=series)
+        self.assertFalse(SelectionDecision.objects.exists())
+        event = self.decide(gas, series=series)
+        self.assertEqual(event.fuel_generation_candidate_id, gas.pk)
+        for fields in ({"fuel_generation_candidate": None}, {"aggregate_generation_candidate": self.generation()},
+                       {"outcome": "excluded"}, {"outcome": "unresolved"}):
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                SelectionDecision.objects.filter(pk=event.pk).update(**fields)
+        with self.assertRaises(ProtectedError):
+            gas.delete()
+        event.fuel_generation_candidate = self.fuel("FUEL_NG", "0")
+        with self.assertRaises(ValidationError) as error:
+            event.full_clean()
+        self.assertIn("fuel_generation_candidate_id", error.exception.message_dict)
+
+    def test_fuel_evidence_invalidates_only_its_reviewed_key(self):
+        gas, wind = self.fuel("FUEL_NG", "0"), self.fuel("FUEL_WND", "-9")
+        gas_series, wind_series = self.fuel_series["FUEL_NG"], self.fuel_series["FUEL_WND"]
+        gas_event = self.decide(gas, series=gas_series)
+        self.decide(wind, series=wind_series)
+        self.fuel("FUEL_NG", "+0.00")
+        self.assertEqual(self.selected(series=gas_series), (None, "stale_evidence"))
+        self.assertEqual(self.selected(series=wind_series), (wind, "selected"))
+        with self.assertRaises(ValidationError):
+            self.decide(gas, series=gas_series, reviewed_evidence=gas_event.reviewed_evidence)
+        self.issue(series=wind_series)
+        self.assertEqual(self.selected(series=wind_series), (None, "stale_evidence"))
+        self.decide(wind, series=wind_series)
+        for status in ("pending", "failed"):
+            self.import_run.status = status
+            self.import_run.finished_at = None if status == "pending" else self.import_run.started_at
+            self.import_run.save()
+            with self.subTest(status=status):
+                with self.assertRaises(ValidationError):
+                    self.decide(wind, series=wind_series)
+                self.assertEqual(self.selected(series=wind_series), (None, "import_not_succeeded"))
 
     def test_selected_pairing_preserves_gaps_and_distinct_fallback_hours(self):
         # Both UTC hours convert to Central 01:00, with different offsets.

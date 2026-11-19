@@ -1,11 +1,11 @@
-"""Quality evidence and reviewed revision history (ADRs 0024 and 0040)."""
+"""Quality evidence and reviewed revision history (ADRs 0024, 0040, and 0043)."""
 
 from django.core.exceptions import ValidationError
 from django.db import models
 
 from .authorities import AuthorityHour
 from .electricity import (
-    AggregateGenerationObservation, DemandObservation, PublishedForecastObservation,
+    AggregateGenerationObservation, DemandObservation, FuelGenerationObservation, PublishedForecastObservation,
     SeriesDefinition, _validate_key,
 )
 from .provenance import (
@@ -17,6 +17,7 @@ CANDIDATE_FIELDS = {
     SeriesDefinition.Family.DEMAND: ("demand_candidate", DemandObservation),
     SeriesDefinition.Family.PUBLISHED_FORECAST: ("forecast_candidate", PublishedForecastObservation),
     SeriesDefinition.Family.AGGREGATE_GENERATION: ("aggregate_generation_candidate", AggregateGenerationObservation),
+    SeriesDefinition.Family.FUEL_GENERATION: ("fuel_generation_candidate", FuelGenerationObservation),
 }
 
 
@@ -93,6 +94,9 @@ class SelectionDecision(models.Model):
     aggregate_generation_candidate = models.ForeignKey(
         AggregateGenerationObservation, on_delete=models.PROTECT, null=True, blank=True,
     )
+    fuel_generation_candidate = models.ForeignKey(
+        FuelGenerationObservation, on_delete=models.PROTECT, null=True, blank=True,
+    )
     reviewed_evidence = models.JSONField()
     reason = models.TextField()
     reviewer = models.CharField(max_length=120)
@@ -111,15 +115,21 @@ class SelectionDecision(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(outcome="selected", demand_candidate__isnull=False,
-                             forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True)
+                             forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True,
+                             fuel_generation_candidate__isnull=True)
                     | models.Q(outcome="selected", demand_candidate__isnull=True,
-                               forecast_candidate__isnull=False, aggregate_generation_candidate__isnull=True)
+                               forecast_candidate__isnull=False, aggregate_generation_candidate__isnull=True,
+                               fuel_generation_candidate__isnull=True)
                     | models.Q(outcome="selected", demand_candidate__isnull=True,
-                               forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=False)
+                               forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=False,
+                               fuel_generation_candidate__isnull=True)
+                    | models.Q(outcome="selected", demand_candidate__isnull=True,
+                               forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True,
+                               fuel_generation_candidate__isnull=False)
                     | models.Q(
                         outcome__in=["excluded", "unresolved"],
                         demand_candidate__isnull=True, forecast_candidate__isnull=True,
-                        aggregate_generation_candidate__isnull=True,
+                        aggregate_generation_candidate__isnull=True, fuel_generation_candidate__isnull=True,
                     )
                 ),
                 name="selection_pointer_shape",
@@ -155,8 +165,8 @@ class SelectionDecision(models.Model):
         _reject_evidence_changes(
             self,
             ("series_id", "authority_hour_id", "sequence", "outcome", "demand_candidate_id",
-             "forecast_candidate_id", "aggregate_generation_candidate_id", "reviewed_evidence",
-             "reason", "reviewer", "decided_at"),
+             "forecast_candidate_id", "aggregate_generation_candidate_id", "fuel_generation_candidate_id",
+             "reviewed_evidence", "reason", "reviewer", "decided_at"),
             errors,
         )
         if errors:

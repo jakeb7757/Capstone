@@ -1,4 +1,4 @@
-"""Review the fixed electricity week before selecting it (ADRs 0028 and 0040).
+"""Review the fixed electricity week before selecting it (ADRs 0028, 0040, and 0043).
 
 Review files describe this local database, not portable approvals. Importers and
 ordinary reads never call this service. Writes use the existing sole ledger.
@@ -14,7 +14,9 @@ import re
 
 from django.db import transaction
 
-from gridforecast.ingestion.eia_csv import END, SCOPE, START
+from gridforecast.ingestion.eia_csv import END, SCOPE, START, EIAInputError, interval_start
+from gridforecast.ingestion.eia_import import FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION, FUEL_SERIES
+from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
 from gridforecast.models import (
     Authority, AuthorityHour, ImportRun, QualityIssue, SelectionDecision,
     SeriesDefinition, SourceArtifact, SourceRecord,
@@ -25,9 +27,12 @@ from gridforecast.selection import record_decision
 
 SCHEMA = "gridforecast-initial-electricity-review-v1"
 GENERATION_SCHEMA = "gridforecast-initial-aggregate-generation-review-v1"
+FUEL_SCHEMA = "gridforecast-initial-fuel-generation-review-v1"
+FUEL_BALANCE_FIELDS = {product: field for _, product, field, _, _, _ in FUEL_SERIES}
 REVIEW_PRODUCTS = {
     SCHEMA: {"D": SeriesDefinition.Family.DEMAND, "DF": SeriesDefinition.Family.PUBLISHED_FORECAST},
     GENERATION_SCHEMA: {"NG": SeriesDefinition.Family.AGGREGATE_GENERATION},
+    FUEL_SCHEMA: dict.fromkeys(FUEL_BALANCE_FIELDS, SeriesDefinition.Family.FUEL_GENERATION),
 }
 EXPECTED_HOURS = (END - START) // timedelta(hours=1)
 
@@ -75,10 +80,78 @@ def _blockers(entry):
     return result
 
 
+def _is_bounded_fuel_run(run):
+    configuration = run["configuration"]
+    return (
+        run["status"] == ImportRun.Status.SUCCEEDED
+        and run["parser_name"] == FUEL_PARSER_NAME
+        and run["parser_version"] == FUEL_PARSER_VERSION
+        and isinstance(configuration, dict)
+        and configuration.get("scope") == SCOPE
+        and configuration.get("source_value_fields") == FUEL_BALANCE_FIELDS
+        and configuration.get("numeric_contract") == FUEL_NUMERIC_CONTRACT
+    )
+
+
+def _is_reported_fuel_blank(entry, records, eligible_runs):
+    if len(entry["quality_issues"]) != 1:
+        return False
+    issue = entry["quality_issues"][0]
+    record = records.get(issue["source_record_id"])
+    if (issue["code"] != QualityIssue.Code.MISSING or record is None
+            or record["import_run_id"] not in eligible_runs):
+        return False
+    payload = record["raw_payload"]
+    field = FUEL_BALANCE_FIELDS[entry["product"]]
+    if (not isinstance(payload, dict) or payload.get("Balancing Authority") != SCOPE["authority"]
+            or not isinstance(payload.get(field), str)):
+        return False
+    try:
+        if _instant(interval_start(payload.get("UTC Time at End of Hour"))) != entry["interval_start_utc"]:
+            return False
+        parse_whole_mw(payload[field])
+    except EIAInputError:
+        return False
+    except MWValueError as error:
+        return error.code == QualityIssue.Code.MISSING and issue["message"] == f"{field}: {error}"
+    return False
+
+
+def _classify_fuel_entries(report):
+    records = {record["id"]: record for record in report["source_records"]}
+    eligible_runs = {run["id"] for run in report["imports"] if _is_bounded_fuel_run(run)}
+    counts = {
+        product: {"numeric_candidates": 0, "proposed_selections": 0,
+                  "reported_blank_keys": 0, "blocked_keys": 0}
+        for product in FUEL_BALANCE_FIELDS
+    }
+    for entry in report["entries"]:
+        blockers = entry["blockers"]
+        candidates = entry["candidates"]
+        if any(records[candidate["source_record_id"]]["import_run_id"] not in eligible_runs
+               for candidate in candidates):
+            blockers.append("ineligible_fuel_import")
+        if blockers == ["missing_candidate", "quality_issues"] and _is_reported_fuel_blank(
+            entry, records, eligible_runs,
+        ):
+            blockers.clear()
+            disposition, count_field = "reported_blank", "reported_blank_keys"
+        elif blockers:
+            disposition, count_field = "blocked", "blocked_keys"
+        else:
+            disposition, count_field = "proposed_selection", "proposed_selections"
+        entry["disposition"] = disposition
+        product_counts = counts[entry["product"]]
+        product_counts["numeric_candidates"] += len(candidates)
+        product_counts[count_field] += 1
+    return counts
+
+
 def _finish_report(report):
     entries = report["entries"]
     for entry in entries:
         entry["blockers"] = _blockers(entry)
+    fuel_counts = _classify_fuel_entries(report) if report["schema_version"] == FUEL_SCHEMA else None
     report["summary"] = {
         "expected_hours": EXPECTED_HOURS, "expected_keys": len(entries),
         "represented_hours": len({e["interval_start_utc"] for e in entries if e["candidates"]}),
@@ -91,16 +164,24 @@ def _finish_report(report):
         "prior_decision_keys": sum(bool(e["decision_count"]) for e in entries),
         "blocked_keys": sum(bool(e["blockers"]) for e in entries),
     }
-    for product, family in REVIEW_PRODUCTS[report["schema_version"]].items():
-        field, _ = CANDIDATE_FIELDS[family]
-        report["summary"][f"{field}s"] = sum(len(e["candidates"]) for e in entries if e["product"] == product)
+    if fuel_counts is not None:
+        report["summary"].update(
+            fuel_generation_candidates=sum(count["numeric_candidates"] for count in fuel_counts.values()),
+            proposed_selections=sum(count["proposed_selections"] for count in fuel_counts.values()),
+            reported_blank_keys=sum(count["reported_blank_keys"] for count in fuel_counts.values()),
+            by_product=fuel_counts,
+        )
+    else:
+        for product, family in REVIEW_PRODUCTS[report["schema_version"]].items():
+            field, _ = CANDIDATE_FIELDS[family]
+            report["summary"][f"{field}s"] = sum(len(e["candidates"]) for e in entries if e["product"] == product)
     return report
 
 
 def _snapshot(schema):
     """Gather all retained alternatives and shared lineage without DB writes."""
     products = REVIEW_PRODUCTS[schema]
-    pointer_ids = [f"{CANDIDATE_FIELDS[family][0]}_id" for family in products.values()]
+    pointer_ids = tuple(f"{CANDIDATE_FIELDS[family][0]}_id" for family in dict.fromkeys(products.values()))
     authority = Authority.objects.filter(code="SWPP").first()
     if authority is None:
         raise InitialSelectionError("SWPP is absent; import the bounded EIA package first.")
@@ -263,8 +344,15 @@ def _check_live(report, reviewer, reason):
         keys = ", ".join(f"{e['interval_start_utc']}/{e['product']}:{'/'.join(e['blockers'])}"
                          for e in blocked[:8])
         raise InitialSelectionError(f"Initial batch blocked at {len(blocked)} keys: {keys}. See full review report.")
-    states = []
-    for entry in live["entries"]:
+    selected_entries, states = [], []
+    for entry, reviewed in zip(live["entries"], initial["entries"], strict=True):
+        if reviewed.get("disposition") == "reported_blank":
+            if entry["decision_count"]:
+                raise InitialSelectionError(
+                    f"Intervening decision at reported blank {entry['interval_start_utc']}/{entry['product']}."
+                )
+            continue
+        selected_entries.append(entry)
         decision = entry["latest_decision"]
         if entry["decision_count"] == 0:
             states.append("new")
@@ -280,9 +368,11 @@ def _check_live(report, reviewer, reason):
             raise InitialSelectionError(
                 f"Unrelated or intervening decision at {entry['interval_start_utc']}/{entry['product']}; no repair performed.")
         states.append("reused")
+    if not states:
+        raise InitialSelectionError("Initial batch has no proposed selections.")
     if len(set(states)) != 1:
         raise InitialSelectionError("Mixed applied/unapplied batch; no partial repair performed.")
-    return live, states[0]
+    return live, selected_entries, states[0]
 
 
 def apply_review(path, *, reviewed_sha256, reviewer, reason, schema=SCHEMA):
@@ -294,13 +384,13 @@ def apply_review(path, *, reviewed_sha256, reviewer, reason, schema=SCHEMA):
     report = _read_review(path, reviewed_sha256, schema)
     stored_reason = f"{reason}\nReview SHA-256: {reviewed_sha256}"
     with transaction.atomic():
-        live, state = _check_live(report, reviewer, stored_reason)
+        live, selected_entries, state = _check_live(report, reviewer, stored_reason)
         if state == "new":
             definitions = {s.pk: s for s in SeriesDefinition.objects.filter(
                 pk__in=[s["id"] for s in live["series"]])}
             hours = {h.pk: h for h in AuthorityHour.objects.filter(
-                pk__in=[e["authority_hour_id"] for e in live["entries"]])}
-            for entry in live["entries"]:
+                pk__in={e["authority_hour_id"] for e in selected_entries})}
+            for entry in selected_entries:
                 series = definitions[entry["series_id"]]
                 _, model = CANDIDATE_FIELDS[series.family]
                 record_decision(
@@ -310,9 +400,9 @@ def apply_review(path, *, reviewed_sha256, reviewer, reason, schema=SCHEMA):
                     candidate=model.objects.get(pk=entry["candidates"][0]["id"]),
                 )
             # Also detect changed payload/status/evidence or history during the batch.
-            _, final_state = _check_live(report, reviewer, stored_reason)
+            _, _, final_state = _check_live(report, reviewer, stored_reason)
             if final_state != "reused":
                 raise InitialSelectionError("Batch verification failed; all new decisions rolled back.")
-    count = len(live["entries"])
+    count = len(selected_entries)
     return {"sha256": reviewed_sha256, "reused": state == "reused",
             "created_decisions": count if state == "new" else 0, "verified_decisions": count}

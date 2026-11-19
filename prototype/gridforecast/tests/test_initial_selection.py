@@ -17,18 +17,19 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import IntegrityError, connection
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from gridforecast import initial_selection
-from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, START
-from gridforecast.ingestion.eia_import import import_slice
+from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, SCOPE, START
+from gridforecast.ingestion.eia_import import FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION, import_slice
+from gridforecast.ingestion.electricity import register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
-    QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
+    PublishedForecastObservation, QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
 )
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
 
@@ -71,6 +72,16 @@ class ReviewFiles:
             "review_eia_generation_selection", "--apply", str(report_path),
             "--reviewed-sha256", digest(report_path),
             "--reviewer", "Synthetic generation reviewer", "--reason", "Synthetic generation review",
+        )
+
+    def export_fuel(self, report_path=None):
+        return command_summary("review_eia_fuel_generation_selection", "--export", str(report_path or self.path))
+
+    def apply_fuel(self, reviewed_sha256=None):
+        return command_summary(
+            "review_eia_fuel_generation_selection", "--apply", str(self.path),
+            "--reviewed-sha256", reviewed_sha256 or digest(self.path),
+            "--reviewer", "Synthetic fuel reviewer", "--reason", "Synthetic fuel review",
         )
 
 
@@ -489,6 +500,200 @@ class InitialSelectionTests(ReviewFiles, TestCase):
         self.assertEqual(list(SelectionDecision.objects.all()), [event])
 
 
+class FuelInitialSelectionTests(ReviewFiles, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        fields = initial_selection.FUEL_BALANCE_FIELDS
+        authority = Authority.objects.create(code="SWPP", name="Synthetic SWPP", operating_clock="America/Chicago")
+        cls.series = {
+            product: SeriesDefinition.objects.create(
+                authority=authority, product=product, family="fuel_generation", units="MW",
+                description="Synthetic fuel review fixture",
+            )
+            for product in fields
+        }
+        cls.hours = AuthorityHour.objects.bulk_create([
+            AuthorityHour(authority=authority, interval_start_utc=START + timedelta(hours=index))
+            for index in range(168)
+        ])
+        config = {"scope": SCOPE, "source_value_fields": fields, "numeric_contract": FUEL_NUMERIC_CONTRACT}
+        now = timezone.now()
+        cls.import_run = ImportRun.objects.create(
+            artifact=SourceArtifact.objects.create(sha256="f" * 64, byte_size=123),
+            parser_name=FUEL_PARSER_NAME, parser_version=FUEL_PARSER_VERSION,
+            configuration=config, configuration_sha256=configuration_identity(config)[1],
+            status="succeeded", started_at=now, finished_at=now, record_count=168,
+        )
+        records = []
+        for index, hour in enumerate(cls.hours):
+            ending = hour.interval_start_utc + timedelta(hours=1)
+            label = f"{ending:%m/%d/%Y} {ending.hour % 12 or 12}:00:00 {'AM' if ending.hour < 12 else 'PM'}"
+            payload = dict.fromkeys(fields.values(), "")
+            payload.update({"Balancing Authority": "SWPP", "UTC Time at End of Hour": label})
+            if index == 0:
+                payload.update({fields["FUEL_NG"]: "0", fields["FUEL_WND"]: "-5"})
+            records.append(SourceRecord(import_run=cls.import_run, locator=f"synthetic-fuel:{index}",
+                                        original_locator={"row": str(index)}, raw_payload=payload))
+        cls.records = SourceRecord.objects.bulk_create(records)
+        for product in ("FUEL_NG", "FUEL_WND"):
+            register_candidate(series=cls.series[product], authority_hour=cls.hours[0],
+                               source_record=cls.records[0], source_value_field=fields[product])
+        QualityIssue.objects.bulk_create([
+            QualityIssue(series=cls.series[product], authority_hour=hour, source_record=record,
+                         code="missing", message=f"{field}: The source value is missing; no numeric candidate is created.",
+                         created_at=now)
+            for hour, record in zip(cls.hours, cls.records, strict=True)
+            for product, field in fields.items() if record.raw_payload[field] == ""
+        ])
+
+    def entry(self, product, *, index=0):
+        return next(entry for entry in self.report()["entries"]
+                    if entry["product"] == product and entry["authority_hour_id"] == self.hours[index].pk)
+
+    def test_fuel_report_is_read_only_complete_and_bound_to_its_schema(self):
+        with CaptureQueriesContext(connection) as queries:
+            result = self.export_fuel()
+        self.assertFalse(any(q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "REPLACE")) for q in queries))
+        summary = result["summary"]
+        self.assertEqual(result["sha256"], digest(self.path))
+        self.assertEqual((summary["expected_keys"], summary["fuel_generation_candidates"],
+                          summary["proposed_selections"], summary["reported_blank_keys"], summary["blocked_keys"]),
+                         (2688, 2, 2, 2686, 0))
+        self.assertEqual(summary["by_product"]["FUEL_NG"], {
+            "numeric_candidates": 1, "proposed_selections": 1, "reported_blank_keys": 167, "blocked_keys": 0,
+        })
+        entries = self.report()["entries"]
+        self.assertEqual([e["product"] for e in entries[:16]], list(initial_selection.FUEL_BALANCE_FIELDS))
+        self.assertEqual([e["interval_start_utc"] for e in entries], sorted(e["interval_start_utc"] for e in entries))
+        blank = self.entry("FUEL_WNB")
+        self.assertEqual((blank["disposition"], blank["blockers"], blank["candidates"]), ("reported_blank", [], []))
+        self.assertEqual(blank["quality_issues"][0]["source_record_id"], self.records[0].pk)
+        self.assertEqual(self.entry("FUEL_NG")["disposition"], "proposed_selection")
+        with self.assertRaisesMessage(CommandError, "no overwrite"):
+            self.export_fuel()
+        with self.assertRaisesMessage(CommandError, "Unknown review schema"):
+            self.apply_generation(self.path)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_numeric_values_apply_and_replay_and_blank_history_remains_empty(self):
+        exported = self.export_fuel()
+        with self.path.open("ab") as report:
+            report.write(b"\n")
+        with self.assertRaisesMessage(CommandError, "SHA-256 does not match"):
+            self.apply_fuel(exported["sha256"])
+        self.assertFalse(SelectionDecision.objects.exists())
+        self.assertEqual(self.apply_fuel()["created_decisions"], 2)
+        decisions = list(SelectionDecision.objects.order_by("id").values())
+        self.assertEqual(self.apply_fuel()["verified_decisions"], 2)
+        self.assertEqual(list(SelectionDecision.objects.order_by("id").values()), decisions)
+        self.assertCountEqual(SelectionDecision.objects.values_list("fuel_generation_candidate__value_mw", flat=True), [0, -5])
+        key = {"series": self.series["FUEL_WNB"], "authority_hour": self.hours[0]}
+        self.assertEqual(current_selection(**key), (None, "no_decision"))
+        record_decision(**key, outcome="unresolved", reviewed_evidence=evidence_snapshot(**key),
+                        reviewer="Synthetic intervening reviewer", reason="Exercise blank replay rejection")
+        with self.assertRaisesMessage(CommandError, "Intervening decision at reported blank"):
+            self.apply_fuel()
+        self.assertEqual(SelectionDecision.objects.count(), 3)
+
+    def test_only_source_verified_blanks_are_accepted(self):
+        fuel_field = initial_selection.FUEL_BALANCE_FIELDS["FUEL_WNB"]
+        mutations = ({fuel_field: "0"}, {fuel_field: "NaN"}, {fuel_field: None},
+                     {"UTC Time at End of Hour": "07/07/2025 2:00:00 AM"}, {"Balancing Authority": "MISO"})
+        for index, mutation in enumerate(mutations):
+            with self.subTest(mutation=mutation), transaction.atomic():
+                SourceRecord.objects.filter(pk=self.records[0].pk).update(raw_payload=self.records[0].raw_payload | mutation)
+                self.path = self.workspace / f"contradiction-{index}.json"
+                self.export_fuel()
+                self.assertEqual(self.entry("FUEL_WNB")["disposition"], "blocked")
+                with self.assertRaisesMessage(CommandError, "Initial batch blocked"):
+                    self.apply_fuel()
+                self.assertFalse(SelectionDecision.objects.exists())
+                transaction.set_rollback(True)
+
+    def test_unexplained_and_missing_keys_and_ineligible_runs_block_the_batch(self):
+        QualityIssue.objects.filter(authority_hour=self.hours[-1]).delete()
+        AuthorityHour.objects.filter(pk=self.hours[-1].pk).delete()
+        QualityIssue.objects.filter(series=self.series["FUEL_WNB"], authority_hour=self.hours[0]).delete()
+        for status in ("pending", "failed"):
+            with self.subTest(status=status):
+                ImportRun.objects.filter(pk=self.import_run.pk).update(status=status)
+                self.path = self.workspace / f"{status}.json"
+                report = self.export_fuel()
+                self.assertEqual(report["summary"]["missing_hour_keys"], 16)
+                self.assertEqual(report["summary"]["blocked_keys"], 2688)
+                self.assertEqual(self.entry("FUEL_WNB")["blockers"], ["missing_candidate"])
+                self.assertIn("ineligible_fuel_import", self.entry("FUEL_NG")["blockers"])
+                with self.assertRaisesMessage(CommandError, "Initial batch blocked"):
+                    self.apply_fuel()
+                self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_stale_numeric_or_blank_evidence_is_rejected_and_revisions_block_fresh_report(self):
+        self.export_fuel()
+        field = initial_selection.FUEL_BALANCE_FIELDS["FUEL_NG"]
+        for value in ("0", "1"):
+            with self.subTest(value=value), transaction.atomic():
+                record = SourceRecord.objects.create(
+                    import_run=self.import_run, locator="synthetic-fuel-alternative", original_locator={"row": "999"},
+                    raw_payload=self.records[0].raw_payload | {field: value},
+                )
+                register_candidate(series=self.series["FUEL_NG"], authority_hour=self.hours[0],
+                                   source_record=record, source_value_field=field)
+                with self.assertRaisesMessage(CommandError, "stale"):
+                    self.apply_fuel()
+                changed = self.workspace / f"alternative-{value}.json"
+                self.export_fuel(changed)
+                summary = json.loads(changed.read_bytes())["summary"]
+                self.assertEqual((summary["multiple_candidate_keys"], summary["blocked_keys"],
+                                  summary["conflicting_value_keys"]), (1, 1, int(value != "0")))
+                transaction.set_rollback(True)
+        QualityIssue.objects.filter(series=self.series["FUEL_WNB"], authority_hour=self.hours[0]).update(message="Altered blank diagnostic")
+        with self.assertRaisesMessage(CommandError, "stale"):
+            self.apply_fuel()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_all_reported_blanks_leave_no_selections_to_apply(self):
+        fields = initial_selection.FUEL_BALANCE_FIELDS
+        numeric_products = ("FUEL_NG", "FUEL_WND")
+        record = self.records[0]
+        SourceRecord.objects.filter(pk=record.pk).update(
+            raw_payload=record.raw_payload | {fields[product]: "" for product in numeric_products},
+        )
+        FuelGenerationObservation.objects.filter(source_record=record).delete()
+        for product in numeric_products:
+            register_candidate(series=self.series[product], authority_hour=self.hours[0],
+                               source_record=record, source_value_field=fields[product])
+        summary = self.export_fuel()["summary"]
+        self.assertEqual((summary["proposed_selections"], summary["reported_blank_keys"], summary["blocked_keys"]),
+                         (0, 2688, 0))
+        with self.assertRaisesMessage(CommandError, "no proposed selections"):
+            self.apply_fuel()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_fuel_batch_rolls_back_and_refuses_mixed_history(self):
+        self.export_fuel()
+        calls = 0
+
+        def fail_after_first(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise IntegrityError("Synthetic fuel partial write failure")
+            return record_decision(**kwargs)
+
+        with patch.object(initial_selection, "record_decision", side_effect=fail_after_first):
+            with self.assertRaisesMessage(CommandError, "no partial selection batch"):
+                self.apply_fuel()
+        self.assertEqual((calls, SelectionDecision.objects.count()), (2, 0))
+        candidate = FuelGenerationObservation.objects.get(series=self.series["FUEL_NG"])
+        key = {"series": candidate.series, "authority_hour": candidate.authority_hour}
+        event = record_decision(**key, outcome="selected", candidate=candidate,
+                                reviewed_evidence=evidence_snapshot(**key), reviewer="Synthetic fuel reviewer",
+                                reason=f"Synthetic fuel review\nReview SHA-256: {digest(self.path)}")
+        with self.assertRaisesMessage(CommandError, "Mixed applied/unapplied batch"):
+            self.apply_fuel()
+        self.assertEqual(list(SelectionDecision.objects.all()), [event])
+
+
 class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
     def test_authentic_week_selected_pairs_replay_import_reuse_and_later_staleness(self):
         directory = settings.BASE_DIR / DEFAULT_DIRECTORY
@@ -565,3 +770,40 @@ class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
         self.assertEqual(result["summary"]["prior_decision_keys"], 168)
         latest = json.loads(latest_report.read_bytes())["entries"][0]["latest_decision"]
         self.assertEqual(latest["aggregate_generation_candidate_id"], selected.pk)
+
+    def test_authentic_fuel_selection_and_replay_preserve_reported_blanks(self):
+        imported = command_summary("import_eia_fuel_generation_slice")
+        result = self.export_fuel()
+        summary = result["summary"]
+        self.assertEqual((summary["expected_keys"], summary["proposed_selections"],
+                          summary["reported_blank_keys"], summary["blocked_keys"]), (2688, 1344, 1344, 0))
+        self.assertEqual(self.apply_fuel(), {
+            "sha256": result["sha256"], "created_decisions": 1344, "verified_decisions": 1344, "reused": False,
+        })
+        decisions = SelectionDecision.objects.order_by("pk")
+        self.assertEqual(decisions.filter(fuel_generation_candidate__value_mw=0).count(), 204)
+        self.assertEqual(decisions.count(), 1344)
+        selected_products = set(decisions.values_list("series__product", flat=True))
+        self.assertEqual(selected_products, {product for product, counts in summary["by_product"].items()
+                                             if counts["proposed_selections"] == 168})
+        hour = AuthorityHour.objects.get(interval_start_utc=START)
+        products = {value.product: value for value in SeriesDefinition.objects.all()}
+        gas, gas_status = current_selection(series=products["FUEL_NG"], authority_hour=hour)
+        wind, wind_status = current_selection(series=products["FUEL_WND"], authority_hour=hour)
+        self.assertEqual((gas.value_mw, wind.value_mw, gas_status, wind_status), (17636, 5766, "selected", "selected"))
+        self.assertEqual(gas.source_record_id, wind.source_record_id)
+        self.assertEqual(gas.source_record.locator, "eia930-balance-csv-v1:parent-record:216567")
+        blank_key = {"series": products["FUEL_WNB"], "authority_hour": hour}
+        self.assertEqual(current_selection(**blank_key), (None, "no_decision"))
+        self.assertEqual(QualityIssue.objects.get(**blank_key).source_record_id, gas.source_record_id)
+        self.assertEqual(gas.source_record.raw_payload[initial_selection.FUEL_BALANCE_FIELDS["FUEL_WNB"]], "")
+        before = list(decisions.values())
+        original_issues = list(QualityIssue.objects.order_by("pk").values())
+        original_candidates = list(FuelGenerationObservation.objects.order_by("pk").values())
+        self.assertEqual(command_summary("import_eia_fuel_generation_slice"), dict(imported, reused=True))
+        self.assertEqual(self.apply_fuel(), {
+            "sha256": result["sha256"], "created_decisions": 0, "verified_decisions": 1344, "reused": True,
+        })
+        self.assertEqual(list(decisions.values()), before)
+        self.assertEqual(list(QualityIssue.objects.order_by("pk").values()), original_issues)
+        self.assertEqual(list(FuelGenerationObservation.objects.order_by("pk").values()), original_candidates)
