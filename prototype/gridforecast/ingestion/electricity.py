@@ -1,4 +1,4 @@
-"""Electricity candidate registration and exact MW validation (ADRs 0024/0025/0038/0039)."""
+"""Electricity candidate registration and exact MW validation."""
 
 import re
 
@@ -56,8 +56,10 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
     Always reload stored parents; cached or caller-mutated evidence is not an input.
     Writes are serialized locally. Locking/uniqueness errors propagate, with rollback.
     """
-    from gridforecast.models import AggregateGenerationObservation, AuthorityHour, SeriesDefinition, SourceRecord
-    from gridforecast.models.electricity import AGGREGATE_GENERATION_SOURCE_FIELDS
+    from gridforecast.models import (
+        AggregateGenerationObservation, AuthorityHour, FuelGenerationObservation, SeriesDefinition, SourceRecord,
+    )
+    from gridforecast.models.electricity import AGGREGATE_GENERATION_SOURCE_FIELDS, FUEL_GENERATION_SOURCE_FIELDS
     from gridforecast.selection import candidate_model
 
     series = SeriesDefinition.objects.get(pk=series.pk)
@@ -78,6 +80,10 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
         if source_value_field not in AGGREGATE_GENERATION_SOURCE_FIELDS:
             raise ValidationError({"source_value_field": "Identify a reported aggregate generation field."})
         model = AggregateGenerationObservation
+    elif series.family == SeriesDefinition.Family.FUEL_GENERATION:
+        if source_value_field not in FUEL_GENERATION_SOURCE_FIELDS[series.product]:
+            raise ValidationError({"source_value_field": "Identify a reported field for this fuel product."})
+        model = FuelGenerationObservation
     else:
         model = candidate_model(series)
     key = dict(series=series, authority_hour=authority_hour, source_record=source_record)

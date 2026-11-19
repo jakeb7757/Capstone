@@ -1,4 +1,4 @@
-"""Synthetic and authentic EIA import contracts (ADRs 0026/0027/0039)."""
+"""Synthetic and authentic EIA import contracts (ADRs 0026/0027/0039/0042)."""
 
 from contextlib import chdir
 import csv
@@ -23,9 +23,11 @@ from gridforecast.ingestion.eia_csv import (
     interval_start, json_bytes, package_rows, read_package, sha256,
 )
 from gridforecast.models import (
-    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
-    QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
+    PublishedForecastObservation, QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
+    SourceRetrieval,
 )
+from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
 
 
@@ -691,3 +693,212 @@ class GenerationImportTests(PackageFixtures, TransactionTestCase):
              DemandObservation.objects.count(), PublishedForecastObservation.objects.count(), SelectionDecision.objects.count()),
             (2, 1, 2, 336, 168, 168, 168, 0),
         )
+
+
+class FuelGenerationImportTests(PackageFixtures, TransactionTestCase):
+    reported_fields = {product: field for product, (field, _) in FUEL_GENERATION_SOURCE_FIELDS.items()}
+
+    def make_fuel_package(self, observations):
+        rows = [
+            ["SWPP", ending, "100", "110", "synthetic", *(tokens.get(product, "") for product in self.reported_fields)]
+            for ending, tokens in observations
+        ]
+        return self.make_package(rows, header=HEADER + list(self.reported_fields.values()))
+
+    def load_fuel(self, package):
+        output = io.StringIO()
+        call_command(
+            "import_eia_fuel_generation_slice", source=str(package["source"]), manifest=str(package["manifest"]),
+            retrieval=str(package["retrieval"]), stdout=output,
+        )
+        return json.loads(output.getvalue())
+
+    def test_requires_all_reported_headers_in_both_manifest_and_extract_before_writes(self):
+        fields = list(self.reported_fields.values())
+        package = self.make_package(
+            [["SWPP", "07/07/2025 1:00:00 AM", "100", "110", "synthetic", *(["0"] * len(fields))]],
+            header=HEADER + fields[:-1] + [f"{fields[-1]} (Adjusted)"],
+        )
+        with self.assertRaisesMessage(CommandError, f"csv_header: CSV requires reported fuel columns: {fields[-1]}"):
+            self.load_fuel(package)
+        manifest = json.loads(package["manifest"].read_bytes())
+        manifest["csv"]["header"][-1] = fields[-1]
+        package["manifest"].write_bytes(json_bytes(manifest))
+        with self.assertRaisesRegex(CommandError, "csv_header: Extract header disagrees"):
+            self.load_fuel(package)
+        self.assertFalse(SourceArtifact.objects.exists())
+        self.assertFalse(ImportRun.objects.exists())
+        self.assertFalse(AuthorityHour.objects.exists())
+
+    def test_product_counts_revisions_and_numeric_evidence_keep_hour_counts_separate(self):
+        ending = "07/07/2025 1:00:00 AM"
+        observations = [
+            (ending, {"FUEL_NG": "17", "FUEL_WND": "-0.00", "FUEL_BAT": "-3"}),
+            (ending, {"FUEL_NG": "17", "FUEL_WND": "0"}),
+            (ending, {"FUEL_NG": "18", "FUEL_WND": "0"}),
+            ("07/07/2025 2:00:00 AM", {"FUEL_NG": "-2.5", "FUEL_WND": "broken", "FUEL_BAT": str(2**63)}),
+        ]
+        package = self.make_fuel_package(observations)
+        summary = self.load_fuel(package)
+        self.assertEqual((summary["expected_hours"], summary["represented_hours"], summary["source_record_count"]),
+                         (168, 2, 4))
+        self.assertEqual(len(summary["absent_utc_hours"]), 166)
+        self.assertEqual(summary["absent_utc_hours"][0], "2025-07-07T02:00:00Z")
+        self.assertEqual(summary["fuel_generation_candidates"], 7)
+        self.assertEqual(summary["fuel_candidates_by_product"], dict.fromkeys(self.reported_fields, 0) | {
+            "FUEL_NG": 3, "FUEL_WND": 3, "FUEL_BAT": 1,
+        })
+        self.assertEqual(summary["fuel_blank_counts_by_product"], dict.fromkeys(self.reported_fields, 4) | {
+            "FUEL_NG": 0, "FUEL_WND": 0, "FUEL_BAT": 2,
+        })
+        self.assertEqual(summary["numeric_issue_counts"], {"missing": 54, "unsupported_precision": 1, "invalid_numeric": 2})
+        self.assertEqual(summary["conflicting_key_count"], 1)
+        gas = FuelGenerationObservation.objects.filter(series__product="FUEL_NG").order_by("pk")
+        self.assertEqual(list(gas.values_list("value_mw", flat=True)), [17, 17, 18])
+        self.assertEqual(gas.values("source_record_id").distinct().count(), 3)
+        self.assertEqual(gas.values("authority_hour_id").distinct().count(), 1)
+        self.assertEqual(FuelGenerationObservation.objects.get(series__product="FUEL_BAT").value_mw, -3)
+        self.assertEqual(FuelGenerationObservation.objects.filter(series__product="FUEL_WND", value_mw=0).count(), 3)
+        self.assertEqual(QualityIssue.objects.get(code="conflict").source_record_id, gas.last().source_record_id)
+        for code, product, token in (
+            ("unsupported_precision", "FUEL_NG", "-2.5"),
+            ("invalid_numeric", "FUEL_WND", "broken"),
+            ("invalid_numeric", "FUEL_BAT", str(2**63)),
+        ):
+            issue = QualityIssue.objects.get(code=code, series__product=product)
+            self.assertEqual(issue.source_record.raw_payload[self.reported_fields[product]], token)
+        self.assertEqual(self.load_fuel(package), dict(summary, reused=True))
+        self.assertEqual(QualityIssue.objects.count(), 58)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_rollback_and_pending_runs_stop_without_disturbing_existing_imports(self):
+        package = self.make_fuel_package([("07/07/2025 1:00:00 AM", {"FUEL_NG": "55"})])
+        prior = self.load(package)
+        prior_run = ImportRun.objects.values().get(pk=prior["run_id"])
+        register = eia_import.register_candidate
+
+        def fail_after_fuel_registration(**kwargs):
+            register(**kwargs)
+            if kwargs["series"].product == "FUEL_NG":
+                raise RuntimeError("Synthetic failure after a candidate and a blank issue")
+
+        with patch.object(eia_import, "register_candidate", side_effect=fail_after_fuel_registration):
+            with self.assertRaisesRegex(CommandError, "load_error"):
+                self.load_fuel(package)
+        failed = ImportRun.objects.get(parser_name=eia_import.FUEL_PARSER_NAME)
+        self.assertEqual((failed.status, failed.record_count), ("failed", 0))
+        self.assertFalse(SourceRecord.objects.filter(import_run=failed).exists())
+        self.assertFalse(FuelGenerationObservation.objects.exists())
+        self.assertFalse(QualityIssue.objects.exists())
+        self.assertFalse(SeriesDefinition.objects.filter(family="fuel_generation").exists())
+        self.assertEqual(AuthorityHour.objects.count(), 168)
+        self.assertEqual(self.load(package), dict(prior, reused=True))
+        self.assertEqual(ImportRun.objects.values().get(pk=prior["run_id"]), prior_run)
+        with self.assertRaisesRegex(CommandError, "import_not_reusable"):
+            self.load_fuel(package)
+
+        other = self.make_fuel_package([("07/07/2025 1:00:00 AM", {"FUEL_NG": "56"})])
+        with patch.object(eia_import, "_load_or_verify", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.load_fuel(other)
+        with self.assertRaisesRegex(CommandError, "import_not_reusable"):
+            self.load_fuel(other)
+        self.assertEqual(ImportRun.objects.filter(parser_name=eia_import.FUEL_PARSER_NAME, status="pending").count(), 1)
+
+    def test_replay_rejects_changed_or_extra_evidence_even_when_totals_match(self):
+        package = self.make_fuel_package([
+            ("07/07/2025 1:00:00 AM", {"FUEL_NG": "55", "FUEL_WND": "56"}),
+        ])
+        demand_summary = self.load(package)
+        summary = self.load_fuel(package)
+        run = ImportRun.objects.get(pk=summary["run_id"])
+        record = SourceRecord.objects.get(import_run=run)
+        original_locator = record.original_locator
+        record_rows = SourceRecord.objects.filter(pk=record.pk)
+        record_rows.update(original_locator=dict(original_locator, parent_record="3"))
+        with self.assertRaisesRegex(CommandError, "reuse_corrupt: Retained raw record or locator"):
+            self.load_fuel(package)
+        record_rows.update(original_locator=original_locator)
+
+        fuel = FuelGenerationObservation.objects.filter(source_record=record)
+        gas = fuel.filter(series__product="FUEL_NG")
+        wind = fuel.filter(series__product="FUEL_WND")
+        gas.update(value_mw=56)
+        wind.update(value_mw=55)
+        with self.assertRaisesRegex(CommandError, "reuse_corrupt: Retained numeric candidate"):
+            self.load_fuel(package)
+        gas.update(value_mw=55)
+        wind.update(value_mw=56)
+
+        blank = QualityIssue.objects.filter(series__product="FUEL_WNB")
+        original_message = blank.get().message
+        blank.update(message="Synthetic contradictory issue")
+        with self.assertRaisesRegex(CommandError, "reuse_corrupt: Expected numeric-rejection evidence"):
+            self.load_fuel(package)
+        blank.update(message=original_message)
+        extra = FuelGenerationObservation.objects.create(
+            series=gas.get().series, source_record=record, source_value_field=self.reported_fields["FUEL_NG"],
+            authority_hour=AuthorityHour.objects.get(interval_start_utc=START + timedelta(hours=1)), value_mw=55,
+        )
+        with self.assertRaisesRegex(CommandError, "reuse_corrupt: Logical import has extra or missing typed candidates"):
+            self.load_fuel(package)
+        extra.delete()
+        self.assertEqual(self.load_fuel(package), dict(summary, reused=True))
+
+        demand = DemandObservation.objects.get(source_record__import_run_id=demand_summary["run_id"])
+        DemandObservation.objects.create(
+            series=demand.series, authority_hour=demand.authority_hour, source_record=record,
+            source_value_field=demand.source_value_field, value_mw=demand.value_mw,
+        )
+        with self.assertRaisesRegex(CommandError, "reuse_corrupt: Fuel import contains candidates from another"):
+            self.load_fuel(package)
+        run.refresh_from_db()
+        self.assertEqual(run.validation_summary, summary)
+
+    def test_authentic_command_and_replay_preserve_two_fuel_anchors_and_blank_evidence(self):
+        output = io.StringIO()
+        with chdir(self.workspace):
+            call_command("import_eia_fuel_generation_slice", stdout=output)
+        summary = json.loads(output.getvalue())
+        populated = {"FUEL_COL", "FUEL_NG", "FUEL_NUC", "FUEL_OIL", "FUEL_WAT", "FUEL_SUN", "FUEL_WND", "FUEL_OTH"}
+        self.assertEqual(
+            (summary["expected_hours"], summary["represented_hours"], summary["source_record_count"],
+             summary["fuel_generation_candidates"], summary["absent_utc_hours"], summary["numeric_issue_counts"],
+             summary["conflicting_key_count"]),
+            (168, 168, 168, 1344, [], {"missing": 1344}, 0),
+        )
+        self.assertEqual(summary["fuel_candidates_by_product"], {
+            product: 168 if product in populated else 0 for product in self.reported_fields
+        })
+        self.assertEqual(summary["fuel_blank_counts_by_product"], {
+            product: 0 if product in populated else 168 for product in self.reported_fields
+        })
+        run = ImportRun.objects.get(pk=summary["run_id"])
+        self.assertEqual((run.parser_name, run.parser_version), ("eia930-balance-fuel-slice", "1"))
+        self.assertEqual(run.configuration["source_value_fields"], self.reported_fields)
+        self.assertEqual(run.configuration["numeric_contract"], "whole-mw-adr0041-v1")
+        record = SourceRecord.objects.get(import_run=run, locator=f"{LOCATOR}:parent-record:216567")
+        hour = AuthorityHour.objects.get(interval_start_utc=START)
+        for product, value in (("FUEL_NG", 17636), ("FUEL_WND", 5766)):
+            candidate = FuelGenerationObservation.objects.get(source_record=record, series__product=product)
+            self.assertEqual((candidate.authority_hour, candidate.value_mw), (hour, value))
+            self.assertEqual(record.raw_payload[candidate.source_value_field], str(value))
+        blank_issue = QualityIssue.objects.get(source_record=record, series__product="FUEL_WNB")
+        self.assertEqual((blank_issue.authority_hour, blank_issue.code), (hour, "missing"))
+        self.assertEqual(record.raw_payload[self.reported_fields["FUEL_WNB"]], "")
+        self.assertEqual(record.original_locator["parent_record"], "216567")
+        self.assertEqual(FuelGenerationObservation.objects.filter(value_mw=0).count(), 204)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+        def snapshots():
+            return tuple(list(model.objects.order_by("pk").values()) for model in (
+                ImportRun, SourceRecord, FuelGenerationObservation, QualityIssue, AuthorityHour,
+            ))
+
+        before = snapshots()
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        self.assertEqual(self.load_fuel({
+            "source": directory / "balance.csv.gz", "manifest": directory / "records.json",
+            "retrieval": directory / "retrieval.json",
+        }), dict(summary, reused=True))
+        self.assertEqual(snapshots(), before)

@@ -1,7 +1,8 @@
-"""Bounded EIA imports with independent run identities (ADRs 0027/0039)."""
+"""Bounded EIA imports with independent run identities (ADRs 0027/0039/0042)."""
 
 from collections import Counter
 from datetime import datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
@@ -10,14 +11,15 @@ from django.utils import timezone
 
 from gridforecast.ingestion.eia_csv import (
     CSV_CONTRACT, END, LOCATOR, NUMERIC_CONTRACT, SCOPE, START, TIME_CONTRACT,
-    EIAInputError, json_bytes, package_rows, read_package,
+    EIAInputError, csv_records, json_bytes, package_rows, read_package,
 )
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
-    QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation,
+    ImportRun, PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
 )
+from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 
 
 PARSER_NAME = "eia930-balance-slice"
@@ -26,6 +28,9 @@ GENERATION_PARSER_NAME = "eia930-balance-ng-slice"
 GENERATION_PARSER_VERSION = "1"
 GENERATION_FIELD = "Net Generation (MW)"
 GENERATION_NUMERIC_CONTRACT = "whole-mw-adr0038-v1"
+FUEL_PARSER_NAME = "eia930-balance-fuel-slice"
+FUEL_PARSER_VERSION = "1"
+FUEL_NUMERIC_CONTRACT = "whole-mw-adr0041-v1"
 SERIES = (
     ("demand", "D", "Demand (MW)", DemandObservation,
      "EIA Form 930 reported demand (D), MW.", "demand_candidates"),
@@ -35,6 +40,11 @@ SERIES = (
 GENERATION_SERIES = (
     ("aggregate_generation", "NG", GENERATION_FIELD, AggregateGenerationObservation,
      "EIA Form 930 reported aggregate net generation (NG), MW.", "aggregate_generation_candidates"),
+)
+FUEL_SERIES = tuple(
+    (SeriesDefinition.Family.FUEL_GENERATION, product, balance_field, FuelGenerationObservation,
+     f"EIA Form 930 reported {balance_field}, MW.", "fuel_generation_candidates")
+    for product, (balance_field, _) in FUEL_GENERATION_SOURCE_FIELDS.items()
 )
 
 
@@ -132,7 +142,9 @@ def _load_or_verify(package, run, parent, extract, *, series_specs, create):
     authority, definitions = _definitions(series_specs, create)
     hours = _hours(authority, create)
     represented, source_ids = set(), set()
-    candidate_ids = {product: set() for product in definitions}
+    candidate_ids = {model: set() for _, _, _, model, _, _ in series_specs}
+    candidate_counts = dict.fromkeys(definitions, 0)
+    blank_counts = dict.fromkeys(definitions, 0)
     invalid = Counter()
     conflicts = set()
     for instant, payload, locator, original_locator in package_rows(package):
@@ -158,6 +170,8 @@ def _load_or_verify(package, run, parent, extract, *, series_specs, create):
                 value = parse_whole_mw(payload[field])
             except MWValueError as error:
                 invalid[error.code] += 1
+                if error.code == QualityIssue.Code.MISSING:
+                    blank_counts[product] += 1
                 if candidate is not None or not QualityIssue.objects.filter(
                     series=series, authority_hour=hour, source_record=record,
                     code=error.code, message=f"{field}: {error}",
@@ -167,26 +181,37 @@ def _load_or_verify(package, run, parent, extract, *, series_specs, create):
                 if candidate is None or candidate.source_value_field != field or candidate.value_mw != value:
                     raise EIAInputError("reuse_corrupt", "Retained numeric candidate disagrees with its source.", locator)
                 candidate.full_clean()
-                candidate_ids[product].add(candidate.pk)
+                candidate_ids[model].add(candidate.pk)
+                candidate_counts[product] += 1
                 if create and model.objects.filter(series=series, authority_hour=hour).exclude(value_mw=value).exists():
                     conflicts.add((series.pk, hour.pk))
     if set(SourceRecord.objects.filter(import_run=run).values_list("pk", flat=True)) != source_ids:
         raise EIAInputError("reuse_corrupt", "Logical import has extra or missing source records.")
-    for _, product, _, model, _, _ in series_specs:
-        if set(model.objects.filter(source_record__import_run=run).values_list("pk", flat=True)) != candidate_ids[product]:
+    for model, expected_ids in candidate_ids.items():
+        if set(model.objects.filter(source_record__import_run=run).values_list("pk", flat=True)) != expected_ids:
             raise EIAInputError("reuse_corrupt", "Logical import has extra or missing typed candidates.")
     if "NG" in definitions and (
         DemandObservation.objects.filter(source_record__import_run=run).exists()
         or PublishedForecastObservation.objects.filter(source_record__import_run=run).exists()
     ):
         raise EIAInputError("reuse_corrupt", "Generation import contains demand or forecast candidates.")
+    if FuelGenerationObservation in candidate_ids and any(
+        model.objects.filter(source_record__import_run=run).exists()
+        for model in (DemandObservation, PublishedForecastObservation, AggregateGenerationObservation)
+    ):
+        raise EIAInputError("reuse_corrupt", "Fuel import contains candidates from another observation family.")
     summary = _base_summary(run, parent, extract)
     summary.update(
         source_record_count=len(source_ids), represented_hours=len(represented),
         absent_utc_hours=[instant.isoformat().replace("+00:00", "Z") for instant in sorted(set(hours) - represented)],
         numeric_issue_counts=dict(sorted(invalid.items())),
     )
-    summary.update({count_key: len(candidate_ids[product]) for _, product, _, _, _, count_key in series_specs})
+    counts_by_key = Counter()
+    for _, product, _, _, _, count_key in series_specs:
+        counts_by_key[count_key] += candidate_counts[product]
+    summary.update(counts_by_key)
+    if FuelGenerationObservation in candidate_ids:
+        summary.update(fuel_candidates_by_product=candidate_counts, fuel_blank_counts_by_product=blank_counts)
     if create:
         summary["conflicting_key_count"] = len(conflicts)
         return summary
@@ -203,15 +228,20 @@ def _load_or_verify(package, run, parent, extract, *, series_specs, create):
 
 def import_slice(source, manifest, retrieval, *, base_dir):
     """Import the original demand and archived forecast slice."""
-    return _import_slice(source, manifest, retrieval, base_dir=base_dir, generation=False)
+    return _import_slice(source, manifest, retrieval, base_dir=base_dir)
 
 
 def import_generation_slice(source, manifest, retrieval, *, base_dir):
     """Import reported aggregate generation under its own logical identity."""
-    return _import_slice(source, manifest, retrieval, base_dir=base_dir, generation=True)
+    return _import_slice(source, manifest, retrieval, base_dir=base_dir, family=SeriesDefinition.Family.AGGREGATE_GENERATION)
 
 
-def _import_slice(source, manifest, retrieval, *, base_dir, generation):
+def import_fuel_generation_slice(source, manifest, retrieval, *, base_dir):
+    """Import reported generation by fuel under its own logical identity."""
+    return _import_slice(source, manifest, retrieval, base_dir=base_dir, family=SeriesDefinition.Family.FUEL_GENERATION)
+
+
+def _import_slice(source, manifest, retrieval, *, base_dir, family=None):
     """Run outside an outer transaction so status survives load-block rollback."""
     if transaction.get_connection().in_atomic_block:
         raise EIAInputError("outer_transaction", "Run the import executor outside an enclosing transaction.")
@@ -221,7 +251,18 @@ def _import_slice(source, manifest, retrieval, *, base_dir, generation):
         "parent_sha256": package.manifest["parent"]["sha256"], "csv_contract": CSV_CONTRACT,
         "locator_contract": LOCATOR, "time_contract": TIME_CONTRACT, "numeric_contract": NUMERIC_CONTRACT,
     }
-    if generation:
+    if family == SeriesDefinition.Family.FUEL_GENERATION:
+        source_fields = {product: field for _, product, field, _, _, _ in FUEL_SERIES}
+        header = package.manifest["csv"]["header"]
+        missing = [field for field in source_fields.values() if field not in header]
+        if missing:
+            raise EIAInputError("csv_header", f"CSV requires reported fuel columns: {', '.join(missing)}.")
+        first_record = next(csv_records(BytesIO(package.csv_bytes)), None)
+        if first_record is None or first_record[1] != header:
+            raise EIAInputError("csv_header", "Extract header disagrees with the record manifest.")
+        configuration.update(source_value_fields=source_fields, numeric_contract=FUEL_NUMERIC_CONTRACT)
+        parser_name, parser_version, series_specs = FUEL_PARSER_NAME, FUEL_PARSER_VERSION, FUEL_SERIES
+    elif family == SeriesDefinition.Family.AGGREGATE_GENERATION:
         if GENERATION_FIELD not in package.manifest["csv"]["header"]:
             raise EIAInputError("csv_header", f"CSV requires the reported {GENERATION_FIELD} column.")
         configuration.update(product="NG", source_value_field=GENERATION_FIELD,

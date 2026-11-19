@@ -73,7 +73,7 @@ Open `http://127.0.0.1:8000/` while the server runs. A prepared current developm
 
 `DJANGO_SECRET_KEY` is required and must not be blank. Set it again in a new shell. The [.env.example](.env.example) file describes variables only; neither it nor a copied `.env` is automatically loaded. There is no dotenv dependency. `DEBUG` defaults to false. To opt into local diagnostic pages, set `$env:DJANGO_DEBUG = '1'` in PowerShell or `export DJANGO_DEBUG=1` in a POSIX shell before starting the server. Only the exact value `1` enables it.
 
-`check` should report no issues. On a clean database, `migrate --noinput` applies `gridforecast.0001_initial` through `gridforecast.0008_analysis_run`, creating twenty-one application tables plus Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
+`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0011_fuel_generation` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
 
 The local `.venv`, SQLite files/journals, `.env` files, and Python/test caches are ignored. `.env.example` remains tracked. Do not commit a prebuilt database or generated environment.
 
@@ -194,6 +194,18 @@ Inspect the report's candidate values, locators, import provenance, quality issu
 ```
 
 The command either appends all 168 decisions or rolls back the batch. Keep the original report for exact replay with the same arguments. A matching replay verifies the existing decisions without appending new ones. New evidence or intervening review requires fresh inspection. Agent application to the ordinary database requires explicit authorization of the actual report digest and reviewer details. [ADR-0040](docs/decisions/pr-phase2-aggregate-generation-selection/0040-reviewed-aggregate-generation-selection.md)
+
+### Import reported generation by fuel for the development week
+
+After applying migrations through `0011_fuel_generation`, run this command from `prototype/` on Windows.
+
+```powershell
+.venv/Scripts/python.exe manage.py import_eia_fuel_generation_slice
+```
+
+On macOS or Linux, use `.venv/bin/python`. The command accepts the same `--source`, `--manifest`, and `--retrieval` options as `import_eia_slice`. It uses the shared SWPP development package and hour spine. Its dedicated run records the exact mapping of 16 fuel products to reported source columns.
+
+The committed week yields 168 source rows, 1,344 fuel candidates including 204 reported zeros, and 1,344 blank-field diagnostics. The JSON summary includes per-product candidate and blank counts, numeric issues, conflicting keys, and absent hours. A blank diagnostic records the source token. Coverage eligibility requires a separate review. A matching repeat verifies retained evidence and returns `reused: true`. Fuel candidates remain unselected after import. [ADR-0042](docs/decisions/pr-phase2-fuel-generation-import/0042-bounded-fuel-generation-import.md)
 
 ## Initial electricity selection review
 

@@ -488,6 +488,27 @@ class FuelGenerationTests(ElectricityFixtures):
             source_record=source_record, source_value_field=field, value_mw=value_mw,
         )
 
+    def test_registration_checks_fuel_product_before_creating_numeric_diagnostics(self):
+        for field, token in ((self.wind_field, "8"), ("NG: WND", ""), (f"{self.gas_field} (Adjusted)", "bad")):
+            with self.subTest(field=field):
+                record = self.make_record(extra={field: token})
+                with self.assertRaises(ValidationError) as error:
+                    self.register(record, series=self.gas_series, field=field)
+                self.assertIn("source_value_field", error.exception.message_dict)
+        self.assertFalse(FuelGenerationObservation.objects.exists())
+        self.assertFalse(QualityIssue.objects.exists())
+
+        record = self.make_record(extra={self.gas_field: "", self.wind_field: "-8"})
+        self.assertIsNone(self.register(record, series=self.gas_series, field=self.gas_field))
+        self.assertIsNone(self.register(record, series=self.gas_series, field=self.gas_field))
+        issue = QualityIssue.objects.get()
+        self.assertEqual((issue.series, issue.authority_hour, issue.source_record, issue.code),
+                         (self.gas_series, self.hour, record, "missing"))
+        candidate = self.register(record, series=self.wind_series, field=self.wind_field)
+        self.assertIsInstance(candidate, FuelGenerationObservation)
+        self.assertEqual((candidate.value_mw, candidate.source_record), (-8, record))
+        self.assertEqual(self.register(record, series=self.wind_series, field=self.wind_field), candidate)
+
     def test_series_requires_a_known_fuel_product_and_mw_units(self):
         for family, product, units in [
             ("fuel_generation", "NG", "MW"),
