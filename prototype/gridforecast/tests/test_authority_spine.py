@@ -10,7 +10,8 @@ from django.test import TestCase
 
 from gridforecast.models import (
     Authority, AuthorityHour, ImportRun, SourceArtifact, SourceRecord, SourceRetrieval,
-    AggregateGenerationObservation, DemandObservation, FuelGenerationObservation, PublishedForecastObservation,
+    AggregateGenerationObservation, BilateralInterchangeObservation, DemandObservation, FuelGenerationObservation,
+    PublishedForecastObservation,
     QualityIssue, SelectionDecision, SeriesDefinition, TotalInterchangeObservation,
     WeatherObservation, WeatherStation, WeatherSelectionDecision,
     AnalysisRun, AuthorityWeatherHour, StationHour, WeatherContributor, WeatherProxyDefinition,
@@ -37,7 +38,8 @@ class AuthoritySpineTests(TestCase):
             set(apps.get_app_config("gridforecast").get_models()),
             {Authority, AuthorityHour, SourceArtifact, SourceRetrieval, ImportRun, SourceRecord,
              SeriesDefinition, DemandObservation, PublishedForecastObservation, AggregateGenerationObservation,
-             FuelGenerationObservation, TotalInterchangeObservation, QualityIssue, SelectionDecision,
+             FuelGenerationObservation, TotalInterchangeObservation, BilateralInterchangeObservation,
+             QualityIssue, SelectionDecision,
              WeatherStation, WeatherObservation,
              WeatherSelectionDecision,
              WeatherProxyDefinition, WeatherProxyMembership, WeatherProxyRun, StationHour,

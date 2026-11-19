@@ -1,4 +1,4 @@
-"""Exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038/0041/0044)."""
+"""Exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038/0041/0044/0047)."""
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -13,11 +13,13 @@ from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, package_rows, read
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
-    PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord,
-    TotalInterchangeObservation,
+    AggregateGenerationObservation, Authority, AuthorityHour, BilateralInterchangeObservation, DemandObservation,
+    FuelGenerationObservation, ImportRun, PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact,
+    SourceRecord, TotalInterchangeObservation,
 )
-from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
+from gridforecast.models.electricity import (
+    BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
+)
 
 
 class WholeMWTests(SimpleTestCase):
@@ -823,3 +825,240 @@ class TotalInterchangeTests(ElectricityFixtures):
         self.assertEqual(original.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
         self.assertEqual(original.original_locator["parent_record"], "216567")
         self.assertEqual(original.original_locator["parent_sha256"], package.manifest["parent"]["sha256"])
+
+
+class BilateralInterchangeTests(ElectricityFixtures):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.swpp_aeci = cls.series_for(cls.swpp, "AECI")
+        cls.swpp_miso = cls.series_for(cls.swpp, "MISO")
+        cls.miso_swpp = cls.series_for(cls.miso, "SWPP")
+
+    @staticmethod
+    def series_for(authority, counterparty):
+        series = SeriesDefinition(
+            authority=authority, family=SeriesDefinition.Family.BILATERAL_INTERCHANGE, product="BI", units="MW",
+            counterparty_code=counterparty, description="Reported bilateral interchange",
+        )
+        series.full_clean()
+        series.save()
+        return series
+
+    def candidate(self, token="-18", value_mw=-18, *, series=None, hour=None, extra=None):
+        series = series or self.swpp_aeci
+        payload = {
+            "Balancing Authority": series.authority.code,
+            BILATERAL_COUNTERPARTY_FIELD: series.counterparty_code,
+            BILATERAL_INTERCHANGE_FIELD: token,
+            "UTC Time at End of Hour": "11/02/2025 7:00:00 AM",
+        }
+        payload.update(extra or {})
+        return BilateralInterchangeObservation(
+            series=series, authority_hour=hour or self.hour, source_record=self.make_record(extra=payload),
+            source_value_field=BILATERAL_INTERCHANGE_FIELD, value_mw=value_mw,
+        )
+
+    def test_series_database_shape_and_identity(self):
+        for overrides in (
+            {},  # Duplicate SWPP–AECI series.
+            {"counterparty_code": ""},
+            {"counterparty_code": "PNM", "product": "TI"},
+            {"counterparty_code": "PNM", "units": "kW"},
+            {"family": "total_interchange", "product": "TI"},
+            {"counterparty_code": "", "family": "total_interchange"},
+        ):
+            with self.subTest(overrides=overrides):
+                fields = {"family": "bilateral_interchange", "product": "BI", "units": "MW",
+                          "counterparty_code": "AECI", **overrides}
+                series = SeriesDefinition(authority=self.swpp, description="Test series", **fields)
+                with self.assertRaises(ValidationError):
+                    series.full_clean()
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    series.save()
+
+        self.assertEqual(self.demand_series.counterparty_code, "")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SeriesDefinition.objects.filter(pk=self.demand_series.pk).update(counterparty_code="AECI")
+
+    def test_series_requires_a_distinct_canonical_code_and_protects_the_key(self):
+        for code in ("", "A", "aeci", "A C", "ÅECI", "ABCDE", "SWPP"):
+            with self.subTest(code=code), self.assertRaises(ValidationError) as error:
+                self.series_for(self.swpp, code)
+            self.assertIn("counterparty_code", error.exception.message_dict)
+
+        self.assertFalse(Authority.objects.filter(code="AECI").exists())
+        self.assertIn("SWPP to AECI", str(self.swpp_aeci))
+        self.swpp_aeci.counterparty_code = "PNM"
+        with self.assertRaises(ValidationError) as error:
+            self.swpp_aeci.full_clean()
+        self.assertIn("counterparty_code", error.exception.message_dict)
+
+    def test_neighbors_and_reporting_perspectives_share_the_existing_hour_spine(self):
+        for series, hour, value in (
+            (self.swpp_aeci, self.hour, -18), (self.swpp_miso, self.hour, 0),
+            (self.miso_swpp, self.other_hour, 21),
+        ):
+            candidate = self.candidate(str(value), value, series=series, hour=hour)
+            candidate.full_clean()
+            candidate.save()
+
+        self.assertEqual(
+            set(BilateralInterchangeObservation.objects.values_list(
+                "series__authority__code", "series__counterparty_code", "value_mw",
+            )),
+            {("SWPP", "AECI", -18), ("SWPP", "MISO", 0), ("MISO", "SWPP", 21)},
+        )
+        self.assertEqual(BilateralInterchangeObservation.objects.filter(authority_hour=self.hour).count(), 2)
+        self.assertEqual(AuthorityHour.objects.count(), 3)
+
+    def test_exact_signed_bounds_and_workbook_neighbor_columns(self):
+        for value in (-(2**63), 2**63 - 1, 0, 19):
+            with self.subTest(value=value):
+                token = f"{value}.00"
+                source = self.make_record(extra={
+                    "BA": "SWPP", "UTC time": "2025-11-02T07:00:00", "AECI": token, "MISO": "22",
+                })
+                candidate = BilateralInterchangeObservation(
+                    series=self.swpp_aeci, authority_hour=self.hour, source_record=source,
+                    source_value_field="AECI", value_mw=value,
+                )
+                candidate.full_clean()
+                candidate.save()
+                candidate.refresh_from_db()
+                self.assertEqual(candidate.value_mw, value)
+                self.assertEqual(candidate.source_record.raw_payload["AECI"], token)
+
+    def test_bulk_candidate_validates_source_and_foreign_key_alignment(self):
+        for field, changes in (
+            ("source_record", {"extra": {"Balancing Authority": "MISO"}}),
+            ("source_record", {"extra": {BILATERAL_COUNTERPARTY_FIELD: "ERCO"}}),
+            ("authority_hour", {"extra": {"UTC Time at End of Hour": "11/02/2025 7:30:00 AM"}}),
+            ("authority_hour", {"hour": self.next_hour}),
+            ("authority_hour", {"hour": self.other_hour}),
+            ("value_mw", {"value_mw": 18}),
+        ):
+            with self.subTest(field=field, changes=changes), self.assertRaises(ValidationError) as error:
+                self.candidate(**changes).full_clean()
+            self.assertIn(field, error.exception.message_dict)
+
+        candidate = self.candidate()
+        candidate.series = self.demand_series
+        with self.assertRaises(ValidationError) as error:
+            candidate.full_clean()
+        self.assertIn("series", error.exception.message_dict)
+
+    def test_rejects_substitute_fields_including_a_different_workbook_neighbor(self):
+        for field in ("Total Interchange (MW)", "Sum(Valid DIBAs) (MW)", "Interchange (MW) (Adjusted)", "AECI"):
+            with self.subTest(field=field), self.assertRaises(ValidationError) as error:
+                candidate = self.candidate(extra={field: "-18"})
+                candidate.source_value_field = field
+                candidate.full_clean()
+            self.assertIn("source_value_field", error.exception.message_dict)
+
+        candidate = BilateralInterchangeObservation(
+            series=self.swpp_aeci, authority_hour=self.hour,
+            source_record=self.make_record(extra={
+                "BA": "SWPP", "UTC time": "2025-11-02T07:00:00", "AECI": "-18", "MISO": "-18",
+            }),
+            source_value_field="MISO", value_mw=-18,
+        )
+        with self.assertRaises(ValidationError) as error:
+            candidate.full_clean()
+        self.assertIn("source_value_field", error.exception.message_dict)
+
+    def test_workbook_requires_its_reporter_and_original_utc_hour_ending(self):
+        for reporter, label, expected_error in (
+            ("MISO", "2025-11-02T07:00:00", "source_record"),
+            ("SWPP", "2025-11-02T06:00:00", "authority_hour"),
+            ("SWPP", "2025-11-02T07:00:00-05:00", "authority_hour"),
+            ("SWPP", "2025-02-30T07:00:00", "authority_hour"),
+            ("SWPP", "0001-01-01T00:00:00", "authority_hour"),
+        ):
+            with self.subTest(reporter=reporter, label=label):
+                candidate = BilateralInterchangeObservation(
+                    series=self.swpp_aeci, authority_hour=self.hour,
+                    source_record=self.make_record(extra={"BA": reporter, "UTC time": label, "AECI": "-18"}),
+                    source_value_field="AECI", value_mw=-18,
+                )
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn(expected_error, error.exception.message_dict)
+
+    def test_invalid_numeric_tokens_remain_source_evidence(self):
+        for token in (None, "", "-12.5", "broken", str(2**63), str(-(2**63) - 1)):
+            with self.subTest(token=token):
+                candidate = self.candidate(token)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("value_mw", error.exception.message_dict)
+                candidate.source_record.refresh_from_db()
+                self.assertEqual(candidate.source_record.raw_payload[BILATERAL_INTERCHANGE_FIELD], token)
+        self.assertFalse(BilateralInterchangeObservation.objects.exists())
+
+    def test_revisions_with_distinct_sources_coexist_and_duplicate_keys_fail(self):
+        for value in (-18, -18, 25):
+            candidate = self.candidate(str(value), value)
+            candidate.full_clean()
+            candidate.save()
+
+        revisions = BilateralInterchangeObservation.objects.filter(series=self.swpp_aeci, authority_hour=self.hour)
+        self.assertEqual(list(revisions.order_by("pk").values_list("value_mw", flat=True)), [-18, -18, 25])
+        self.assertEqual(revisions.values("source_record_id").distinct().count(), 3)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            BilateralInterchangeObservation.objects.create(
+                series=candidate.series, authority_hour=candidate.authority_hour, source_record=candidate.source_record,
+                source_value_field=candidate.source_value_field, value_mw=candidate.value_mw,
+            )
+
+    def test_candidate_evidence_is_immutable_and_protected(self):
+        candidate = self.candidate()
+        candidate.full_clean()
+        candidate.save()
+        candidate.source_record = self.candidate().source_record
+        with self.assertRaises(ValidationError) as error:
+            candidate.full_clean()
+        self.assertIn("source_record_id", error.exception.message_dict)
+        candidate.refresh_from_db()
+        for parent in (candidate.series, candidate.authority_hour, candidate.source_record):
+            with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
+                parent.delete()
+
+    def test_archived_swpp_miso_anchor_retains_original_row_and_signed_flow(self):
+        # Captured from the verified 2025 July–December INTERCHANGE parent at record 1085892 (ADR-0047).
+        payload = {
+            "Balancing Authority": "SWPP", "Data Date": "07/06/2025", "Hour Number": "20",
+            "Directly Interconnected Balancing Authority": "MISO", "Interchange (MW)": "-157",
+            "Local Time at End of Hour": "07/06/2025 8:00:00 PM", "UTC Time at End of Hour": "07/07/2025 1:00:00 AM",
+            "Region": "CENT", "DIBA_Region": "MIDW",
+        }
+        parent_sha256 = "6e9a627d9266975a65cf6a14f39a532332288d06c0ec1c228200585beecf13be"
+        instant = datetime(2025, 7, 7, tzinfo=UTC)
+        artifact = SourceArtifact.objects.create(sha256=parent_sha256, byte_size=104382552)
+        run = ImportRun.objects.create(
+            artifact=artifact, parser_name="bilateral-model-test", parser_version="1",
+            configuration_sha256=configuration_identity({})[1], status=ImportRun.Status.SUCCEEDED,
+            started_at=instant, finished_at=instant, record_count=1,
+        )
+        record = SourceRecord(
+            import_run=run, locator="eia-test:1085892", raw_payload=payload,
+            original_locator={"parent_record": "1085892", "parent_sha256": parent_sha256},
+        )
+        record.full_clean()
+        record.save()
+        hour = AuthorityHour.objects.create(authority=self.swpp, interval_start_utc=instant)
+        candidate = BilateralInterchangeObservation(
+            series=self.swpp_miso, authority_hour=hour, source_record=record,
+            source_value_field=BILATERAL_INTERCHANGE_FIELD, value_mw=-157,
+        )
+        candidate.full_clean()
+        candidate.save()
+        candidate.refresh_from_db()
+
+        self.assertEqual(candidate.value_mw, -157)
+        self.assertEqual(candidate.authority_hour.interval_start_utc, instant)
+        self.assertEqual(candidate.series.counterparty_code, "MISO")
+        original = candidate.source_record
+        self.assertEqual(original.raw_payload, payload)
+        self.assertEqual(original.original_locator,
+                         {"parent_record": "1085892", "parent_sha256": original.import_run.artifact.sha256})
