@@ -1,4 +1,4 @@
-"""Synthetic and authentic EIA import contracts (ADRs 0026/0027/0039/0042)."""
+"""Synthetic and authentic EIA import contracts (ADRs 0026/0027/0039/0042/0045)."""
 
 from contextlib import chdir
 import csv
@@ -25,7 +25,7 @@ from gridforecast.ingestion.eia_csv import (
 from gridforecast.models import (
     AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
     PublishedForecastObservation, QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
-    SourceRetrieval,
+    SourceRetrieval, TotalInterchangeObservation,
 )
 from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
@@ -898,6 +898,185 @@ class FuelGenerationImportTests(PackageFixtures, TransactionTestCase):
         before = snapshots()
         directory = settings.BASE_DIR / DEFAULT_DIRECTORY
         self.assertEqual(self.load_fuel({
+            "source": directory / "balance.csv.gz", "manifest": directory / "records.json",
+            "retrieval": directory / "retrieval.json",
+        }), dict(summary, reused=True))
+        self.assertEqual(snapshots(), before)
+
+
+class TotalInterchangeImportTests(PackageFixtures, TransactionTestCase):
+    field = "Total Interchange (MW)"
+    substitutes = [f"{field} (Adjusted)", f"{field} (Imputed)", "Sum(Valid DIBAs) (MW)"]
+
+    def make_interchange_package(self, observations):
+        rows = [
+            ["SWPP", ending, "100", "110", "synthetic", token, "999", "998", "997"]
+            for ending, token in observations
+        ]
+        return self.make_package(rows, header=HEADER + [self.field, *self.substitutes])
+
+    def load_interchange(self, package=None):
+        options = {} if package is None else {key: str(package[key]) for key in ("source", "manifest", "retrieval")}
+        output = io.StringIO()
+        call_command("import_eia_total_interchange_slice", stdout=output, **options)
+        return json.loads(output.getvalue())
+
+    def test_reported_header_is_required_in_manifest_and_extract_before_writes(self):
+        package = self.make_package(
+            [["SWPP", "07/07/2025 1:00:00 AM", "100", "110", "synthetic", "999", "998", "997"]],
+            header=HEADER + self.substitutes,
+        )
+        with self.assertRaisesMessage(CommandError, f"csv_header: CSV requires the reported {self.field} column"):
+            self.load_interchange(package)
+        manifest = json.loads(package["manifest"].read_bytes())
+        manifest["csv"]["header"][-1] = self.field
+        package["manifest"].write_bytes(json_bytes(manifest))
+        with self.assertRaisesMessage(CommandError, "csv_header: Extract header disagrees"):
+            self.load_interchange(package)
+        for model in (SourceArtifact, SourceRetrieval, ImportRun, AuthorityHour):
+            self.assertFalse(model.objects.exists())
+
+    def test_signed_values_revisions_and_field_issues_keep_hour_counts_separate(self):
+        ending = "07/07/2025 1:00:00 AM"
+        observations = [(ending, token) for token in ("-3", "-3.00", "2")]
+        observations.extend(
+            (f"07/07/2025 {hour}:00:00 AM", token)
+            for hour, token in enumerate(("-0.00", "", "broken", "-2.5", str(2**63)), start=2)
+        )
+        package = self.make_interchange_package(observations)
+        summary = self.load_interchange(package)
+        self.assertEqual((summary["expected_hours"], summary["represented_hours"], summary["source_record_count"]),
+                         (168, 6, 8))
+        self.assertEqual(len(summary["absent_utc_hours"]), 162)
+        self.assertEqual(summary["absent_utc_hours"][0], "2025-07-07T06:00:00Z")
+        self.assertEqual((summary["total_interchange_candidates"], summary["conflicting_key_count"]), (4, 1))
+        self.assertEqual(summary["numeric_issue_counts"], {"invalid_numeric": 2, "missing": 1, "unsupported_precision": 1})
+        candidates = TotalInterchangeObservation.objects.order_by("pk")
+        self.assertEqual(list(candidates.values_list("value_mw", flat=True)), [-3, -3, 2, 0])
+        self.assertEqual(candidates.filter(authority_hour__interval_start_utc=START).count(), 3)
+        issues = QualityIssue.objects.order_by("pk").select_related("source_record")
+        self.assertEqual(
+            [(issue.code, issue.source_record.raw_payload[self.field]) for issue in issues],
+            [("conflict", "2"), ("missing", ""), ("invalid_numeric", "broken"),
+             ("unsupported_precision", "-2.5"), ("invalid_numeric", str(2**63))],
+        )
+        self.assertEqual(issues[1].source_record.raw_payload[self.substitutes[0]], "999")
+        self.assertFalse(SelectionDecision.objects.exists())
+        self.assertEqual(self.load_interchange(package), dict(summary, reused=True))
+        self.assertEqual((SourceRecord.objects.count(), candidates.count(), issues.count()), (8, 4, 5))
+
+    def test_failed_and_pending_runs_stop_and_rollback_preserves_other_runs(self):
+        ending = "07/07/2025 1:00:00 AM"
+        package = self.make_interchange_package([(ending, ""), (ending, "55")])
+        prior = self.load(package)
+        prior_snapshot = ImportRun.objects.values().get(pk=prior["run_id"])
+        register = eia_import.register_candidate
+
+        def fail_after_candidate(**kwargs):
+            if register(**kwargs) is not None:
+                raise RuntimeError("Synthetic load failure after registering a TI candidate")
+
+        with patch.object(eia_import, "register_candidate", side_effect=fail_after_candidate):
+            with self.assertRaisesRegex(CommandError, "load_error"):
+                self.load_interchange(package)
+        failed = ImportRun.objects.get(parser_name="eia930-balance-ti-slice")
+        self.assertEqual((failed.status, failed.record_count, failed.validation_summary["error_code"]),
+                         ("failed", 0, "load_error"))
+        self.assertFalse(SourceRecord.objects.filter(import_run=failed).exists())
+        self.assertFalse(SeriesDefinition.objects.filter(product="TI").exists())
+        self.assertFalse(TotalInterchangeObservation.objects.exists())
+        self.assertFalse(QualityIssue.objects.exists())
+        self.assertEqual(AuthorityHour.objects.count(), 168)
+        self.assertEqual(self.load(package), dict(prior, reused=True))
+        self.assertEqual(ImportRun.objects.values().get(pk=prior["run_id"]), prior_snapshot)
+        with self.assertRaisesRegex(CommandError, "import_not_reusable.*failed"):
+            self.load_interchange(package)
+
+        other = self.make_interchange_package([(ending, "56")])
+        with patch.object(eia_import, "_load_or_verify", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.load_interchange(other)
+        with self.assertRaisesRegex(CommandError, "import_not_reusable.*pending"):
+            self.load_interchange(other)
+        pending = ImportRun.objects.get(parser_name="eia930-balance-ti-slice", status="pending")
+        self.assertFalse(SourceRecord.objects.filter(import_run=pending).exists())
+
+    def test_replay_refuses_corrupt_retained_evidence(self):
+        package = self.make_interchange_package([
+            ("07/07/2025 1:00:00 AM", "55"), ("07/07/2025 2:00:00 AM", ""),
+        ])
+        summary = self.load_interchange(package)
+        candidate = TotalInterchangeObservation.objects.get()
+        record = candidate.source_record
+        issue = QualityIssue.objects.get()
+        run = record.import_run
+        for model, instance, field, alteration, error in (
+            (SourceRecord, record, "raw_payload", dict(record.raw_payload, Note="edited"), "Retained raw record"),
+            (SourceRecord, record, "original_locator", dict(record.original_locator, parent_record="3"),
+             "Retained raw record"),
+            (TotalInterchangeObservation, candidate, "value_mw", 56, "Retained numeric candidate"),
+            (QualityIssue, issue, "message", "edited numeric issue", "Expected numeric-rejection evidence"),
+            (ImportRun, run, "validation_summary", dict(summary, represented_hours=1), "Retained original summary"),
+        ):
+            with self.subTest(model=model.__name__, field=field):
+                rows = model.objects.filter(pk=instance.pk)
+                rows.update(**{field: alteration})
+                with self.assertRaisesMessage(CommandError, f"reuse_corrupt: {error}"):
+                    self.load_interchange(package)
+                self.assertEqual(rows.values_list(field, flat=True).get(), alteration)
+                rows.update(**{field: getattr(instance, field)})
+        self.assertEqual(self.load_interchange(package), dict(summary, reused=True))
+
+    def test_replay_refuses_candidates_from_another_family(self):
+        package = self.make_interchange_package([("07/07/2025 1:00:00 AM", "55")])
+        self.load(package)
+        summary = self.load_interchange(package)
+        record = SourceRecord.objects.get(import_run_id=summary["run_id"])
+        demand = DemandObservation.objects.get()
+        DemandObservation.objects.create(
+            series=demand.series, authority_hour=demand.authority_hour, source_record=record,
+            source_value_field=demand.source_value_field, value_mw=demand.value_mw,
+        )
+        with self.assertRaisesMessage(CommandError, "reuse_corrupt: Total interchange import contains candidates"):
+            self.load_interchange(package)
+        self.assertEqual(ImportRun.objects.get(pk=summary["run_id"]).validation_summary, summary)
+
+    def test_authentic_command_and_exact_replay_preserve_reported_totals(self):
+        with chdir(self.workspace):
+            summary = self.load_interchange()
+        self.assertEqual(
+            (summary["expected_hours"], summary["represented_hours"], summary["source_record_count"],
+             summary["total_interchange_candidates"], summary["absent_utc_hours"], summary["numeric_issue_counts"],
+             summary["conflicting_key_count"]),
+            (168, 168, 168, 168, [], {}, 0),
+        )
+        run = ImportRun.objects.get(pk=summary["run_id"])
+        self.assertEqual((run.parser_name, run.parser_version), ("eia930-balance-ti-slice", "1"))
+        self.assertEqual(
+            (run.configuration["product"], run.configuration["source_value_field"], run.configuration["numeric_contract"]),
+            ("TI", self.field, "whole-mw-adr0044-v1"),
+        )
+        candidates = TotalInterchangeObservation.objects.filter(source_record__import_run=run)
+        candidate = candidates.get(authority_hour__interval_start_utc=START)
+        self.assertEqual((candidate.value_mw, candidate.source_value_field), (15, self.field))
+        record = candidate.source_record
+        self.assertEqual(record.locator, f"{LOCATOR}:parent-record:216567")
+        self.assertEqual(record.original_locator["parent_record"], "216567")
+        self.assertEqual(record.raw_payload[self.field], "15")
+        self.assertEqual(record.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
+        self.assertEqual(candidates.filter(value_mw__lt=0).count(), 59)
+        self.assertEqual(candidates.filter(value_mw=0).count(), 0)
+        self.assertFalse(QualityIssue.objects.exists())
+        self.assertFalse(SelectionDecision.objects.exists())
+
+        def snapshots():
+            return tuple(list(model.objects.order_by("pk").values()) for model in (
+                SourceArtifact, SourceRetrieval, ImportRun, SourceRecord, AuthorityHour, TotalInterchangeObservation,
+            ))
+
+        before = snapshots()
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        self.assertEqual(self.load_interchange({
             "source": directory / "balance.csv.gz", "manifest": directory / "records.json",
             "retrieval": directory / "retrieval.json",
         }), dict(summary, reused=True))

@@ -73,7 +73,7 @@ Open `http://127.0.0.1:8000/` while the server runs. A prepared current developm
 
 `DJANGO_SECRET_KEY` is required and must not be blank. Set it again in a new shell. The [.env.example](.env.example) file describes variables only; neither it nor a copied `.env` is automatically loaded. There is no dotenv dependency. `DEBUG` defaults to false. To opt into local diagnostic pages, set `$env:DJANGO_DEBUG = '1'` in PowerShell or `export DJANGO_DEBUG=1` in a POSIX shell before starting the server. Only the exact value `1` enables it.
 
-`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0011_fuel_generation` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
+`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0013_total_interchange` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
 
 The local `.venv`, SQLite files/journals, `.env` files, and Python/test caches are ignored. `.env.example` remains tracked. Do not commit a prebuilt database or generated environment.
 
@@ -224,6 +224,18 @@ Supply the printed SHA-256 for the inspected report, your reviewer name, and you
 ```
 
 Application writes every proposed selection in one transaction. Keep the original report and arguments for exact replay, which verifies the selections and blank keys. For agent application to the ordinary database, explicitly authorize the inspected report digest and reviewer details. On macOS or Linux, use `.venv/bin/python` and an explicit new temporary path. [ADR-0043](docs/decisions/pr-phase2-fuel-generation-selection/0043-reviewed-fuel-generation-selection.md)
+
+### Import reported total interchange for the development week
+
+After applying migration `0013_total_interchange`, run this command from `prototype/` on Windows.
+
+```powershell
+.venv/Scripts/python.exe manage.py import_eia_total_interchange_slice
+```
+
+On macOS or Linux, use `.venv/bin/python`. The command uses the committed SWPP package and accepts `--source`, `--manifest`, and `--retrieval` path overrides. It registers signed whole-MW candidates from `Total Interchange (MW)` under a dedicated run. Adjusted and imputed totals and the sum of bilateral reports stay in the raw source record for inspection.
+
+The committed week yields 168 candidates, including 59 negative values. The first is 15 MW at `2025-07-07T00:00Z` from EIA parent record 216567. The JSON summary reports `total_interchange_candidates`, represented and absent hours, numeric issues, and conflicting keys. A matching repeat verifies saved evidence and returns `reused: true`. Candidates remain available for later review. [ADR-0045](docs/decisions/pr-phase2-total-interchange-import/0045-bounded-total-interchange-import.md)
 
 ## Initial electricity selection review
 

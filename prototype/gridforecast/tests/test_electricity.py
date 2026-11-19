@@ -669,6 +669,33 @@ class TotalInterchangeTests(ElectricityFixtures):
             source_value_field=field, value_mw=value_mw,
         )
 
+    def test_registration_accepts_reported_fields_and_links_blank_issues(self):
+        for field in (self.bulk_field, self.workbook_field):
+            with self.subTest(field=field):
+                record = self.make_record(extra={field: "-18.00"})
+                candidate = self.register(record, series=self.interchange_series, field=field)
+                self.assertEqual((candidate.value_mw, candidate.source_value_field), (-18, field))
+                self.assertEqual(self.register(record, series=self.interchange_series, field=field), candidate)
+
+                blank = self.make_record(extra={field: ""})
+                self.assertIsNone(self.register(blank, series=self.interchange_series, field=field))
+                issue = QualityIssue.objects.get(source_record=blank)
+                self.assertEqual((issue.series, issue.authority_hour, issue.code),
+                                 (self.interchange_series, self.hour, "missing"))
+                self.assertTrue(issue.message.startswith(f"{field}:"))
+        self.assertEqual(TotalInterchangeObservation.objects.count(), 2)
+
+    def test_registration_rejects_substitute_fields_before_numeric_validation(self):
+        for field in ("Total Interchange (MW) (Adjusted)", "Total Interchange (MW) (Imputed)", "Sum(Valid DIBAs) (MW)"):
+            for token in ("17", ""):
+                with self.subTest(field=field, token=token):
+                    record = self.make_record(extra={self.bulk_field: "-18", field: token})
+                    with self.assertRaises(ValidationError) as error:
+                        self.register(record, series=self.interchange_series, field=field)
+                    self.assertIn("source_value_field", error.exception.message_dict)
+        self.assertFalse(TotalInterchangeObservation.objects.exists())
+        self.assertFalse(QualityIssue.objects.exists())
+
     def test_series_requires_ti_and_mw_units(self):
         for family, product, units in (
             ("total_interchange", "NG", "MW"),

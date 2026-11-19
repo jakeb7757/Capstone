@@ -58,8 +58,11 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
     """
     from gridforecast.models import (
         AggregateGenerationObservation, AuthorityHour, FuelGenerationObservation, SeriesDefinition, SourceRecord,
+        TotalInterchangeObservation,
     )
-    from gridforecast.models.electricity import AGGREGATE_GENERATION_SOURCE_FIELDS, FUEL_GENERATION_SOURCE_FIELDS
+    from gridforecast.models.electricity import (
+        AGGREGATE_GENERATION_SOURCE_FIELDS, FUEL_GENERATION_SOURCE_FIELDS, TOTAL_INTERCHANGE_SOURCE_FIELDS,
+    )
     from gridforecast.selection import candidate_model
 
     series = SeriesDefinition.objects.get(pk=series.pk)
@@ -84,6 +87,10 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
         if source_value_field not in FUEL_GENERATION_SOURCE_FIELDS[series.product]:
             raise ValidationError({"source_value_field": "Identify a reported field for this fuel product."})
         model = FuelGenerationObservation
+    elif series.family == SeriesDefinition.Family.TOTAL_INTERCHANGE:
+        if source_value_field not in TOTAL_INTERCHANGE_SOURCE_FIELDS:
+            raise ValidationError({"source_value_field": "Identify a reported total interchange field."})
+        model = TotalInterchangeObservation
     else:
         model = candidate_model(series)
     key = dict(series=series, authority_hour=authority_hour, source_record=source_record)

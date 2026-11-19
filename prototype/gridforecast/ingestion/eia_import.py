@@ -1,4 +1,4 @@
-"""Bounded EIA imports with independent run identities (ADRs 0027/0039/0042)."""
+"""Bounded EIA imports with independent run identities (ADRs 0027/0039/0042/0045)."""
 
 from collections import Counter
 from datetime import datetime, timedelta
@@ -18,6 +18,7 @@ from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
     AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation,
     ImportRun, PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
+    TotalInterchangeObservation,
 )
 from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 
@@ -31,6 +32,10 @@ GENERATION_NUMERIC_CONTRACT = "whole-mw-adr0038-v1"
 FUEL_PARSER_NAME = "eia930-balance-fuel-slice"
 FUEL_PARSER_VERSION = "1"
 FUEL_NUMERIC_CONTRACT = "whole-mw-adr0041-v1"
+TOTAL_INTERCHANGE_PARSER_NAME = "eia930-balance-ti-slice"
+TOTAL_INTERCHANGE_PARSER_VERSION = "1"
+TOTAL_INTERCHANGE_FIELD = "Total Interchange (MW)"
+TOTAL_INTERCHANGE_NUMERIC_CONTRACT = "whole-mw-adr0044-v1"
 SERIES = (
     ("demand", "D", "Demand (MW)", DemandObservation,
      "EIA Form 930 reported demand (D), MW.", "demand_candidates"),
@@ -45,6 +50,10 @@ FUEL_SERIES = tuple(
     (SeriesDefinition.Family.FUEL_GENERATION, product, balance_field, FuelGenerationObservation,
      f"EIA Form 930 reported {balance_field}, MW.", "fuel_generation_candidates")
     for product, (balance_field, _) in FUEL_GENERATION_SOURCE_FIELDS.items()
+)
+TOTAL_INTERCHANGE_SERIES = (
+    (SeriesDefinition.Family.TOTAL_INTERCHANGE, "TI", TOTAL_INTERCHANGE_FIELD, TotalInterchangeObservation,
+     "EIA Form 930 reported total interchange (TI), MW.", "total_interchange_candidates"),
 )
 
 
@@ -200,6 +209,12 @@ def _load_or_verify(package, run, parent, extract, *, series_specs, create):
         for model in (DemandObservation, PublishedForecastObservation, AggregateGenerationObservation)
     ):
         raise EIAInputError("reuse_corrupt", "Fuel import contains candidates from another observation family.")
+    if TotalInterchangeObservation in candidate_ids and any(
+        model.objects.filter(source_record__import_run=run).exists()
+        for model in (DemandObservation, PublishedForecastObservation, AggregateGenerationObservation,
+                      FuelGenerationObservation)
+    ):
+        raise EIAInputError("reuse_corrupt", "Total interchange import contains candidates from another observation family.")
     summary = _base_summary(run, parent, extract)
     summary.update(
         source_record_count=len(source_ids), represented_hours=len(represented),
@@ -241,6 +256,17 @@ def import_fuel_generation_slice(source, manifest, retrieval, *, base_dir):
     return _import_slice(source, manifest, retrieval, base_dir=base_dir, family=SeriesDefinition.Family.FUEL_GENERATION)
 
 
+def import_total_interchange_slice(source, manifest, retrieval, *, base_dir):
+    """Import reported total interchange under its own logical identity."""
+    return _import_slice(source, manifest, retrieval, base_dir=base_dir, family=SeriesDefinition.Family.TOTAL_INTERCHANGE)
+
+
+def _verify_extract_header(package):
+    first_record = next(csv_records(BytesIO(package.csv_bytes)), None)
+    if first_record is None or first_record[1] != package.manifest["csv"]["header"]:
+        raise EIAInputError("csv_header", "Extract header disagrees with the record manifest.")
+
+
 def _import_slice(source, manifest, retrieval, *, base_dir, family=None):
     """Run outside an outer transaction so status survives load-block rollback."""
     if transaction.get_connection().in_atomic_block:
@@ -257,11 +283,18 @@ def _import_slice(source, manifest, retrieval, *, base_dir, family=None):
         missing = [field for field in source_fields.values() if field not in header]
         if missing:
             raise EIAInputError("csv_header", f"CSV requires reported fuel columns: {', '.join(missing)}.")
-        first_record = next(csv_records(BytesIO(package.csv_bytes)), None)
-        if first_record is None or first_record[1] != header:
-            raise EIAInputError("csv_header", "Extract header disagrees with the record manifest.")
+        _verify_extract_header(package)
         configuration.update(source_value_fields=source_fields, numeric_contract=FUEL_NUMERIC_CONTRACT)
         parser_name, parser_version, series_specs = FUEL_PARSER_NAME, FUEL_PARSER_VERSION, FUEL_SERIES
+    elif family == SeriesDefinition.Family.TOTAL_INTERCHANGE:
+        if TOTAL_INTERCHANGE_FIELD not in package.manifest["csv"]["header"]:
+            raise EIAInputError("csv_header", f"CSV requires the reported {TOTAL_INTERCHANGE_FIELD} column.")
+        _verify_extract_header(package)
+        configuration.update(product="TI", source_value_field=TOTAL_INTERCHANGE_FIELD,
+                             numeric_contract=TOTAL_INTERCHANGE_NUMERIC_CONTRACT)
+        parser_name = TOTAL_INTERCHANGE_PARSER_NAME
+        parser_version = TOTAL_INTERCHANGE_PARSER_VERSION
+        series_specs = TOTAL_INTERCHANGE_SERIES
     elif family == SeriesDefinition.Family.AGGREGATE_GENERATION:
         if GENERATION_FIELD not in package.manifest["csv"]["header"]:
             raise EIAInputError("csv_header", f"CSV requires the reported {GENERATION_FIELD} column.")
