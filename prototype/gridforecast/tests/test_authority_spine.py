@@ -10,7 +10,7 @@ from django.test import TestCase
 
 from gridforecast.models import (
     Authority, AuthorityHour, ImportRun, SourceArtifact, SourceRecord, SourceRetrieval,
-    DemandObservation, PublishedForecastObservation, QualityIssue, SelectionDecision,
+    AggregateGenerationObservation, DemandObservation, PublishedForecastObservation, QualityIssue, SelectionDecision,
     SeriesDefinition,
     WeatherObservation, WeatherStation, WeatherSelectionDecision,
     AnalysisRun, AuthorityWeatherHour, StationHour, WeatherContributor, WeatherProxyDefinition,
@@ -32,11 +32,11 @@ class AuthoritySpineTests(TestCase):
             code="MISO", name="Test MISO", operating_clock="UTC-05:00"
         )
 
-    def test_django_discovers_the_twenty_one_declared_models(self):
+    def test_django_discovers_the_declared_models(self):
         self.assertEqual(
             set(apps.get_app_config("gridforecast").get_models()),
             {Authority, AuthorityHour, SourceArtifact, SourceRetrieval, ImportRun, SourceRecord,
-             SeriesDefinition, DemandObservation, PublishedForecastObservation, QualityIssue,
+             SeriesDefinition, DemandObservation, PublishedForecastObservation, AggregateGenerationObservation, QualityIssue,
              SelectionDecision, WeatherStation, WeatherObservation, WeatherSelectionDecision,
              WeatherProxyDefinition, WeatherProxyMembership, WeatherProxyRun, StationHour,
              AuthorityWeatherHour, WeatherContributor, AnalysisRun},

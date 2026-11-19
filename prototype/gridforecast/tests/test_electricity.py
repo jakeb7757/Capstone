@@ -1,4 +1,4 @@
-"""Synthetic exact-MW, candidate-key and registration contracts (ADRs 0024/0025)."""
+"""Synthetic exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038)."""
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -11,8 +11,8 @@ from django.test import SimpleTestCase, TestCase
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
-    QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun,
+    PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord,
 )
 
 
@@ -322,3 +322,122 @@ class ElectricityTests(ElectricityFixtures):
         self.register(self.make_record())
         self.import_run.refresh_from_db()
         self.assertEqual(self.import_run.status, "pending")
+
+
+class AggregateGenerationTests(ElectricityFixtures):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.generation_series = SeriesDefinition(
+            authority=cls.swpp, family=SeriesDefinition.Family.AGGREGATE_GENERATION,
+            product="NG", units="MW", description="Synthetic aggregate net generation",
+        )
+        cls.generation_series.full_clean()
+        cls.generation_series.save()
+
+    def candidate(self, *, token="100", value_mw=100, field="Net Generation (MW)"):
+        return AggregateGenerationObservation(
+            series=self.generation_series, authority_hour=self.hour,
+            source_record=self.make_record(extra={field: token}),
+            source_value_field=field, value_mw=value_mw,
+        )
+
+    def test_generation_series_requires_matching_product_and_units(self):
+        for family, product, units in [
+            ("aggregate_generation", "D", "MW"),
+            ("published_forecast", "NG", "MW"),
+            ("aggregate_generation", "NG", "kW"),
+        ]:
+            with self.subTest(family=family, product=product, units=units):
+                series = SeriesDefinition(
+                    authority=self.miso, family=family, product=product, units=units,
+                    description="Synthetic series with the wrong product or units",
+                )
+                with self.assertRaises(ValidationError):
+                    series.full_clean()
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    series.save()
+
+    def test_reported_fields_and_signed_values_roundtrip_exactly(self):
+        for field, token, value in [
+            ("Net Generation (MW)", " +0012.000 ", 12),
+            ("Net generation", "-0.00", 0),
+            ("Net generation", "-17", -17),
+            ("Net Generation (MW)", str(-(2**63)), -(2**63)),
+            ("Net Generation (MW)", str(2**63 - 1), 2**63 - 1),
+        ]:
+            with self.subTest(field=field, token=token):
+                candidate = self.candidate(token=token, value_mw=value, field=field)
+                candidate.full_clean()
+                candidate.save()
+                candidate.refresh_from_db()
+                self.assertEqual(candidate.value_mw, value)
+                self.assertEqual(candidate.source_record.raw_payload[field], token)
+
+    def test_adjusted_and_imputed_fields_cannot_be_stored_as_reported_values(self):
+        for field in ("Net Generation (MW) (Adjusted)", "Imputed net generation"):
+            with self.subTest(field=field):
+                candidate = self.candidate(field=field)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("source_value_field", error.exception.message_dict)
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    candidate.save()
+
+    def test_invalid_source_tokens_are_preserved_without_candidates(self):
+        for token in ("", "12.5", "broken", str(2**63)):
+            with self.subTest(token=token):
+                candidate = self.candidate(token=token)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("value_mw", error.exception.message_dict)
+                candidate.source_record.refresh_from_db()
+                self.assertEqual(candidate.source_record.raw_payload[candidate.source_value_field], token)
+        self.assertEqual(AggregateGenerationObservation.objects.count(), 0)
+
+    def test_candidate_validates_links_and_agreement_with_raw_value(self):
+        for field, value in [
+            ("series", self.demand_series),
+            ("authority_hour", self.other_hour),
+            ("source_value_field", "Net generation"),
+            ("value_mw", 200),
+        ]:
+            with self.subTest(field=field):
+                candidate = self.candidate()
+                setattr(candidate, field, value)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn(field, error.exception.message_dict)
+
+    def test_candidate_revisions_are_unique_by_source_and_keep_the_same_hour(self):
+        first = self.candidate()
+        first.full_clean()
+        first.save()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AggregateGenerationObservation.objects.create(
+                series=first.series, authority_hour=first.authority_hour, source_record=first.source_record,
+                source_value_field=first.source_value_field, value_mw=first.value_mw,
+            )
+        revision = self.candidate(token="101", value_mw=101)
+        revision.full_clean()
+        revision.save()
+        self.assertEqual(
+            list(AggregateGenerationObservation.objects.filter(
+                series=self.generation_series, authority_hour=self.hour,
+            ).order_by("pk").values_list("value_mw", flat=True)),
+            [100, 101],
+        )
+        self.assertEqual(AuthorityHour.objects.count(), 3)
+
+    def test_stored_candidate_is_immutable_and_protects_its_lineage(self):
+        candidate = self.candidate()
+        candidate.full_clean()
+        candidate.save()
+        candidate.source_record = self.candidate().source_record
+        with self.assertRaises(ValidationError) as error:
+            candidate.full_clean()
+        self.assertIn("source_record_id", error.exception.message_dict)
+        candidate.refresh_from_db()
+        for parent in (candidate.source_record, self.hour, self.generation_series):
+            with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
+                parent.delete()

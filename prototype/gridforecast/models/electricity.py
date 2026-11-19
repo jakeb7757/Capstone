@@ -1,4 +1,4 @@
-"""Separate immutable D/DF candidates (ADRs 0005/0006/0024/0025)."""
+"""Separate immutable electricity candidates (ADRs 0005/0006/0024/0025/0038)."""
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -7,14 +7,18 @@ from .authorities import Authority, AuthorityHour
 from .provenance import SourceRecord, _reject_evidence_changes, _require_text
 
 
+AGGREGATE_GENERATION_SOURCE_FIELDS = ("Net Generation (MW)", "Net generation")
+
+
 class SeriesDefinition(models.Model):
     class Family(models.TextChoices):
         DEMAND = "demand", "Demand"
         PUBLISHED_FORECAST = "published_forecast", "Archived published forecast"
+        AGGREGATE_GENERATION = "aggregate_generation", "Aggregate net generation"
 
     authority = models.ForeignKey(Authority, on_delete=models.PROTECT)
     family = models.CharField(max_length=20, choices=Family.choices)
-    product = models.CharField(max_length=16, choices=[("D", "D"), ("DF", "DF")])
+    product = models.CharField(max_length=16, choices=[("D", "D"), ("DF", "DF"), ("NG", "NG")])
     units = models.CharField(max_length=8, choices=[("MW", "MW")])
     description = models.TextField()
 
@@ -27,6 +31,7 @@ class SeriesDefinition(models.Model):
                 condition=(
                     models.Q(family="demand", product="D", units="MW")
                     | models.Q(family="published_forecast", product="DF", units="MW")
+                    | models.Q(family="aggregate_generation", product="NG", units="MW")
                 ),
                 name="series_family_product_valid",
             ),
@@ -35,7 +40,11 @@ class SeriesDefinition(models.Model):
     def clean(self):
         super().clean()
         errors = {}
-        expected = {self.Family.DEMAND: "D", self.Family.PUBLISHED_FORECAST: "DF"}
+        expected = {
+            self.Family.DEMAND: "D",
+            self.Family.PUBLISHED_FORECAST: "DF",
+            self.Family.AGGREGATE_GENERATION: "NG",
+        }
         if self.family in expected and self.product != expected[self.family]:
             errors["product"] = "Product must match the series family."
         _require_text(self.description, "description", errors)
@@ -135,3 +144,35 @@ class PublishedForecastObservation(models.Model):
 
     def __str__(self):
         return f"Archived forecast {self.authority_hour_id}: {self.value_mw} MW"
+
+
+class AggregateGenerationObservation(models.Model):
+    """Reported aggregate net generation from one retained source record."""
+
+    series = models.ForeignKey(SeriesDefinition, on_delete=models.PROTECT)
+    authority_hour = models.ForeignKey(AuthorityHour, on_delete=models.PROTECT)
+    source_record = models.ForeignKey(SourceRecord, on_delete=models.PROTECT)
+    source_value_field = models.CharField(
+        max_length=128,
+        choices=[(field, field) for field in AGGREGATE_GENERATION_SOURCE_FIELDS],
+    )
+    value_mw = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["series", "authority_hour", "source_record"],
+                name="aggregate_generation_candidate_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source_value_field__in=AGGREGATE_GENERATION_SOURCE_FIELDS),
+                name="aggregate_generation_reported_field",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        _validate_observation(self, SeriesDefinition.Family.AGGREGATE_GENERATION)
+
+    def __str__(self):
+        return f"Aggregate net generation {self.authority_hour_id}: {self.value_mw} MW"
