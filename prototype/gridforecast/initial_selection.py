@@ -1,4 +1,4 @@
-"""Review the fixed electricity week before selecting it (ADRs 0028, 0040, and 0043).
+"""Review the fixed electricity week before selecting it (ADRs 0028, 0040, 0043, and 0046).
 
 Review files describe this local database, not portable approvals. Importers and
 ordinary reads never call this service. Writes use the existing sole ledger.
@@ -15,7 +15,11 @@ import re
 from django.db import transaction
 
 from gridforecast.ingestion.eia_csv import END, SCOPE, START, EIAInputError, interval_start
-from gridforecast.ingestion.eia_import import FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION, FUEL_SERIES
+from gridforecast.ingestion.eia_import import (
+    FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION, FUEL_SERIES,
+    TOTAL_INTERCHANGE_FIELD, TOTAL_INTERCHANGE_NUMERIC_CONTRACT,
+    TOTAL_INTERCHANGE_PARSER_NAME, TOTAL_INTERCHANGE_PARSER_VERSION,
+)
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
 from gridforecast.models import (
     Authority, AuthorityHour, ImportRun, QualityIssue, SelectionDecision,
@@ -28,11 +32,13 @@ from gridforecast.selection import record_decision
 SCHEMA = "gridforecast-initial-electricity-review-v1"
 GENERATION_SCHEMA = "gridforecast-initial-aggregate-generation-review-v1"
 FUEL_SCHEMA = "gridforecast-initial-fuel-generation-review-v1"
+TOTAL_INTERCHANGE_SCHEMA = "gridforecast-initial-total-interchange-review-v1"
 FUEL_BALANCE_FIELDS = {product: field for _, product, field, _, _, _ in FUEL_SERIES}
 REVIEW_PRODUCTS = {
     SCHEMA: {"D": SeriesDefinition.Family.DEMAND, "DF": SeriesDefinition.Family.PUBLISHED_FORECAST},
     GENERATION_SCHEMA: {"NG": SeriesDefinition.Family.AGGREGATE_GENERATION},
     FUEL_SCHEMA: dict.fromkeys(FUEL_BALANCE_FIELDS, SeriesDefinition.Family.FUEL_GENERATION),
+    TOTAL_INTERCHANGE_SCHEMA: {"TI": SeriesDefinition.Family.TOTAL_INTERCHANGE},
 }
 EXPECTED_HOURS = (END - START) // timedelta(hours=1)
 
@@ -93,6 +99,32 @@ def _is_bounded_fuel_run(run):
     )
 
 
+def _is_bounded_total_interchange_run(run):
+    configuration = run["configuration"]
+    return (
+        run["status"] == ImportRun.Status.SUCCEEDED
+        and run["parser_name"] == TOTAL_INTERCHANGE_PARSER_NAME
+        and run["parser_version"] == TOTAL_INTERCHANGE_PARSER_VERSION
+        and isinstance(configuration, dict)
+        and configuration.get("scope") == SCOPE
+        and configuration.get("product") == "TI"
+        and configuration.get("source_value_field") == TOTAL_INTERCHANGE_FIELD
+        and configuration.get("numeric_contract") == TOTAL_INTERCHANGE_NUMERIC_CONTRACT
+    )
+
+
+def _mark_ineligible_total_interchange(report):
+    eligible_runs = {run["id"] for run in report["imports"] if _is_bounded_total_interchange_run(run)}
+    eligible_records = {record["id"] for record in report["source_records"]
+                        if record["import_run_id"] in eligible_runs}
+    for entry in report["entries"]:
+        if any(candidate["import_status"] == ImportRun.Status.SUCCEEDED
+               and (candidate["source_record_id"] not in eligible_records
+                    or candidate["source_value_field"] != TOTAL_INTERCHANGE_FIELD)
+               for candidate in entry["candidates"]):
+            entry["blockers"].append("ineligible_total_interchange_source")
+
+
 def _is_reported_fuel_blank(entry, records, eligible_runs):
     if len(entry["quality_issues"]) != 1:
         return False
@@ -151,6 +183,8 @@ def _finish_report(report):
     entries = report["entries"]
     for entry in entries:
         entry["blockers"] = _blockers(entry)
+    if report["schema_version"] == TOTAL_INTERCHANGE_SCHEMA:
+        _mark_ineligible_total_interchange(report)
     fuel_counts = _classify_fuel_entries(report) if report["schema_version"] == FUEL_SCHEMA else None
     report["summary"] = {
         "expected_hours": EXPECTED_HOURS, "expected_keys": len(entries),

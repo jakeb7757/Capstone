@@ -1,4 +1,4 @@
-"""Quality evidence and reviewed revision history (ADRs 0024, 0040, and 0043)."""
+"""Quality evidence and reviewed revision history (ADRs 0024, 0040, 0043, and 0046)."""
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -6,7 +6,7 @@ from django.db import models
 from .authorities import AuthorityHour
 from .electricity import (
     AggregateGenerationObservation, DemandObservation, FuelGenerationObservation, PublishedForecastObservation,
-    SeriesDefinition, _validate_key,
+    SeriesDefinition, TotalInterchangeObservation, _validate_key,
 )
 from .provenance import (
     SourceRecord, _reject_evidence_changes, _require_aware, _require_text,
@@ -18,6 +18,7 @@ CANDIDATE_FIELDS = {
     SeriesDefinition.Family.PUBLISHED_FORECAST: ("forecast_candidate", PublishedForecastObservation),
     SeriesDefinition.Family.AGGREGATE_GENERATION: ("aggregate_generation_candidate", AggregateGenerationObservation),
     SeriesDefinition.Family.FUEL_GENERATION: ("fuel_generation_candidate", FuelGenerationObservation),
+    SeriesDefinition.Family.TOTAL_INTERCHANGE: ("total_interchange_candidate", TotalInterchangeObservation),
 }
 
 
@@ -97,6 +98,9 @@ class SelectionDecision(models.Model):
     fuel_generation_candidate = models.ForeignKey(
         FuelGenerationObservation, on_delete=models.PROTECT, null=True, blank=True,
     )
+    total_interchange_candidate = models.ForeignKey(
+        TotalInterchangeObservation, on_delete=models.PROTECT, null=True, blank=True,
+    )
     reviewed_evidence = models.JSONField()
     reason = models.TextField()
     reviewer = models.CharField(max_length=120)
@@ -116,20 +120,24 @@ class SelectionDecision(models.Model):
                 condition=(
                     models.Q(outcome="selected", demand_candidate__isnull=False,
                              forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True,
-                             fuel_generation_candidate__isnull=True)
+                             fuel_generation_candidate__isnull=True, total_interchange_candidate__isnull=True)
                     | models.Q(outcome="selected", demand_candidate__isnull=True,
                                forecast_candidate__isnull=False, aggregate_generation_candidate__isnull=True,
-                               fuel_generation_candidate__isnull=True)
+                               fuel_generation_candidate__isnull=True, total_interchange_candidate__isnull=True)
                     | models.Q(outcome="selected", demand_candidate__isnull=True,
                                forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=False,
-                               fuel_generation_candidate__isnull=True)
+                               fuel_generation_candidate__isnull=True, total_interchange_candidate__isnull=True)
                     | models.Q(outcome="selected", demand_candidate__isnull=True,
                                forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True,
-                               fuel_generation_candidate__isnull=False)
+                               fuel_generation_candidate__isnull=False, total_interchange_candidate__isnull=True)
+                    | models.Q(outcome="selected", demand_candidate__isnull=True,
+                               forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True,
+                               fuel_generation_candidate__isnull=True, total_interchange_candidate__isnull=False)
                     | models.Q(
                         outcome__in=["excluded", "unresolved"],
                         demand_candidate__isnull=True, forecast_candidate__isnull=True,
                         aggregate_generation_candidate__isnull=True, fuel_generation_candidate__isnull=True,
+                        total_interchange_candidate__isnull=True,
                     )
                 ),
                 name="selection_pointer_shape",
@@ -166,7 +174,7 @@ class SelectionDecision(models.Model):
             self,
             ("series_id", "authority_hour_id", "sequence", "outcome", "demand_candidate_id",
              "forecast_candidate_id", "aggregate_generation_candidate_id", "fuel_generation_candidate_id",
-             "reviewed_evidence", "reason", "reviewer", "decided_at"),
+             "total_interchange_candidate_id", "reviewed_evidence", "reason", "reviewer", "decided_at"),
             errors,
         )
         if errors:

@@ -23,13 +23,18 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from gridforecast import initial_selection
-from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, SCOPE, START
-from gridforecast.ingestion.eia_import import FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION, import_slice
+from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, SCOPE, START, package_rows, read_package
+from gridforecast.ingestion.eia_import import (
+    FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION,
+    TOTAL_INTERCHANGE_FIELD, TOTAL_INTERCHANGE_NUMERIC_CONTRACT,
+    TOTAL_INTERCHANGE_PARSER_NAME, TOTAL_INTERCHANGE_PARSER_VERSION, import_slice,
+)
 from gridforecast.ingestion.electricity import register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
     AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
     PublishedForecastObservation, QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
+    TotalInterchangeObservation,
 )
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
 
@@ -82,6 +87,17 @@ class ReviewFiles:
             "review_eia_fuel_generation_selection", "--apply", str(self.path),
             "--reviewed-sha256", reviewed_sha256 or digest(self.path),
             "--reviewer", "Synthetic fuel reviewer", "--reason", "Synthetic fuel review",
+        )
+
+    def export_total_interchange(self, report_path=None):
+        return command_summary("review_eia_total_interchange_selection", "--export", str(report_path or self.path))
+
+    def apply_total_interchange(self, report_path=None, *, reviewed_sha256=None, reviewer="TI fixture reviewer",
+                                reason="TI fixture review"):
+        path = report_path or self.path
+        return command_summary(
+            "review_eia_total_interchange_selection", "--apply", str(path),
+            "--reviewed-sha256", reviewed_sha256 or digest(path), "--reviewer", reviewer, "--reason", reason,
         )
 
 
@@ -694,6 +710,167 @@ class FuelInitialSelectionTests(ReviewFiles, TestCase):
         self.assertEqual(list(SelectionDecision.objects.all()), [event])
 
 
+class TotalInterchangeInitialSelectionTests(ReviewFiles, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        authority = Authority.objects.create(code="SWPP", name="Synthetic SWPP", operating_clock="America/Chicago")
+        cls.series = SeriesDefinition.objects.create(
+            authority=authority, product="TI", family="total_interchange", units="MW",
+            description="Synthetic total interchange review fixture",
+        )
+        cls.hours = AuthorityHour.objects.bulk_create([
+            AuthorityHour(authority=authority, interval_start_utc=START + timedelta(hours=index))
+            for index in range(168)
+        ])
+        configuration = {"scope": SCOPE, "product": "TI", "source_value_field": TOTAL_INTERCHANGE_FIELD,
+                         "numeric_contract": TOTAL_INTERCHANGE_NUMERIC_CONTRACT}
+        now = timezone.now()
+        cls.import_run = ImportRun.objects.create(
+            artifact=SourceArtifact.objects.create(sha256="c" * 64, byte_size=123),
+            parser_name=TOTAL_INTERCHANGE_PARSER_NAME, parser_version=TOTAL_INTERCHANGE_PARSER_VERSION,
+            configuration=configuration, configuration_sha256=configuration_identity(configuration)[1],
+            status="succeeded", started_at=now, finished_at=now, record_count=168,
+        )
+        records = SourceRecord.objects.bulk_create([
+            SourceRecord(import_run=cls.import_run, locator=f"synthetic-ti:{index}",
+                         original_locator={"row": str(index)}, raw_payload={TOTAL_INTERCHANGE_FIELD: str(index - 1)})
+            for index in range(168)
+        ])
+        cls.candidates = TotalInterchangeObservation.objects.bulk_create([
+            TotalInterchangeObservation(series=cls.series, authority_hour=hour, source_record=record,
+                                        source_value_field=TOTAL_INTERCHANGE_FIELD, value_mw=index - 1)
+            for index, (hour, record) in enumerate(zip(cls.hours, records, strict=True))
+        ])
+
+    def alternative(self, index, value, *, field=TOTAL_INTERCHANGE_FIELD):
+        record = SourceRecord.objects.create(
+            import_run=self.import_run, locator=f"synthetic-ti:alternative:{index}",
+            original_locator={"row": f"alternative-{index}"}, raw_payload={field: value},
+        )
+        return register_candidate(series=self.series, authority_hour=self.hours[index],
+                                  source_record=record, source_value_field=field)
+
+    def test_export_is_read_only_complete_and_schema_bound(self):
+        with CaptureQueriesContext(connection) as queries:
+            result = self.export_total_interchange()
+        self.assertFalse(any(query["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "REPLACE"))
+                             for query in queries))
+        report = self.report()
+        self.assertEqual(result["sha256"], digest(self.path))
+        self.assertEqual(report["schema_version"], initial_selection.TOTAL_INTERCHANGE_SCHEMA)
+        self.assertEqual(report["summary"], result["summary"])
+        self.assertEqual((report["summary"]["expected_keys"], report["summary"]["total_interchange_candidates"],
+                          report["summary"]["blocked_keys"]), (168, 168, 0))
+        self.assertEqual([(entry["product"], entry["interval_start_utc"]) for entry in report["entries"]],
+                         [("TI", hour.interval_start_utc.isoformat().replace("+00:00", "Z")) for hour in self.hours])
+        self.assertEqual([entry["candidates"][0]["value_mw"] for entry in report["entries"][:2]], [-1, 0])
+        with self.assertRaisesMessage(CommandError, "no overwrite"):
+            self.export_total_interchange()
+        for legacy in ("review_eia_selection", "review_eia_generation_selection", "review_eia_fuel_generation_selection"):
+            with self.subTest(legacy=legacy), self.assertRaisesMessage(CommandError, "Unknown review schema"):
+                command_summary(legacy, "--apply", str(self.path), "--reviewed-sha256", result["sha256"],
+                                "--reviewer", "Wrong workflow", "--reason", "Wrong workflow")
+        report["schema_version"] = initial_selection.GENERATION_SCHEMA
+        self.write(report)
+        with self.assertRaisesMessage(CommandError, "Unknown review schema"):
+            self.apply_total_interchange()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_missing_hours_blanks_and_additional_candidates_block_the_batch(self):
+        self.candidates[0].delete()
+        self.hours[0].delete()
+        self.candidates[1].delete()
+        self.alternative(1, "")
+        self.alternative(2, "+1.00")
+        self.alternative(3, "-9")
+        summary = self.export_total_interchange()["summary"]
+        self.assertEqual((summary["missing_hour_keys"], summary["missing_candidate_keys"],
+                          summary["multiple_candidate_keys"], summary["conflicting_value_keys"],
+                          summary["quality_issue_keys"], summary["blocked_keys"]), (1, 2, 2, 1, 2, 4))
+        missing_hour, blank, equal, conflict = self.report()["entries"][:4]
+        self.assertEqual(missing_hour["blockers"], ["missing_hour", "missing_candidate"])
+        self.assertEqual(blank["quality_issues"][0]["code"], "missing")
+        self.assertEqual(equal["blockers"], ["multiple_candidates"])
+        self.assertEqual(conflict["blockers"], ["multiple_candidates", "quality_issues"])
+        with self.assertRaisesMessage(CommandError, "Initial batch blocked at 4 keys"):
+            self.apply_total_interchange()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_unsucceeded_or_wrong_bounded_run_blocks_even_when_candidates_exist(self):
+        runs = ImportRun.objects.filter(pk=self.import_run.pk)
+        variants = (
+            ({"status": "pending", "finished_at": None}, "import_not_succeeded"),
+            ({"status": "failed"}, "import_not_succeeded"),
+            ({"parser_name": "wrong-parser"}, "ineligible_total_interchange_source"),
+            ({"parser_version": "2"}, "ineligible_total_interchange_source"),
+        ) + tuple(
+            ({"configuration": dict(self.import_run.configuration, **{key: value})}, "ineligible_total_interchange_source")
+            for key, value in (("scope", {}), ("product", "NG"), ("source_value_field", "Total interchange"),
+                               ("numeric_contract", "whole-mw-other-v1"))
+        )
+        for index, (changes, blocker) in enumerate(variants):
+            with self.subTest(changes=changes):
+                runs.update(**{
+                    "status": "succeeded", "finished_at": self.import_run.finished_at,
+                    "parser_name": TOTAL_INTERCHANGE_PARSER_NAME, "parser_version": TOTAL_INTERCHANGE_PARSER_VERSION,
+                    "configuration": self.import_run.configuration, **changes,
+                })
+                path = self.workspace / f"ineligible-{index}.json"
+                summary = self.export_total_interchange(path)["summary"]
+                self.assertEqual((summary["represented_keys"], summary["blocked_keys"]), (168, 168))
+                with self.assertRaisesMessage(CommandError, f"/TI:{blocker}"):
+                    self.apply_total_interchange(path)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_workbook_field_blocks_the_bounded_report(self):
+        self.candidates[0].delete()
+        self.alternative(0, "-1", field="Total interchange")
+        self.assertEqual(self.export_total_interchange()["summary"]["blocked_keys"], 1)
+        entry = self.report()["entries"][0]
+        self.assertEqual(entry["candidates"][0]["source_value_field"], "Total interchange")
+        self.assertEqual(entry["blockers"], ["ineligible_total_interchange_source"])
+        with self.assertRaisesMessage(CommandError, "ineligible_total_interchange_source"):
+            self.apply_total_interchange()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_changed_digest_or_later_evidence_refuses_application(self):
+        exported = self.export_total_interchange()
+        self.path.write_bytes(self.path.read_bytes() + b"\n")
+        with self.assertRaisesMessage(CommandError, "does not match"):
+            self.apply_total_interchange(reviewed_sha256=exported["sha256"])
+        QualityIssue.objects.create(series=self.series, authority_hour=self.hours[0], code="anomaly",
+                                    message="Synthetic later issue", created_at=timezone.now())
+        with self.assertRaisesMessage(CommandError, "stale"):
+            self.apply_total_interchange()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_mid_batch_failure_rolls_back_and_unrelated_or_mixed_history_blocks(self):
+        self.export_total_interchange()
+        count = 0
+
+        def fail_after_first(**kwargs):
+            nonlocal count
+            count += 1
+            if count == 2:
+                raise IntegrityError("Synthetic total interchange write failure")
+            return record_decision(**kwargs)
+
+        with patch.object(initial_selection, "record_decision", side_effect=fail_after_first):
+            with self.assertRaisesMessage(CommandError, "no partial selection batch"):
+                self.apply_total_interchange()
+        self.assertEqual((count, SelectionDecision.objects.count()), (2, 0))
+        event = record_decision(
+            series=self.series, authority_hour=self.hours[0], candidate=self.candidates[0], outcome="selected",
+            reviewed_evidence=evidence_snapshot(series=self.series, authority_hour=self.hours[0]),
+            reviewer="TI fixture reviewer", reason=f"TI fixture review\nReview SHA-256: {digest(self.path)}",
+        )
+        with self.assertRaisesMessage(CommandError, "Mixed applied/unapplied batch"):
+            self.apply_total_interchange()
+        with self.assertRaisesMessage(CommandError, "Unrelated or intervening decision"):
+            self.apply_total_interchange(reviewer="Different fixture reviewer")
+        self.assertEqual(list(SelectionDecision.objects.all()), [event])
+
+
 class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
     def test_authentic_week_selected_pairs_replay_import_reuse_and_later_staleness(self):
         directory = settings.BASE_DIR / DEFAULT_DIRECTORY
@@ -807,3 +984,38 @@ class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
         self.assertEqual(list(decisions.values()), before)
         self.assertEqual(list(QualityIssue.objects.order_by("pk").values()), original_issues)
         self.assertEqual(list(FuelGenerationObservation.objects.order_by("pk").values()), original_candidates)
+
+    def test_authentic_total_interchange_selection_preserves_signed_values_and_replay_history(self):
+        imported = command_summary("import_eia_total_interchange_slice")
+        self.assertFalse(SelectionDecision.objects.exists())
+        exported = self.export_total_interchange()
+        summary = exported["summary"]
+        self.assertEqual((summary["expected_keys"], summary["total_interchange_candidates"],
+                          summary["blocked_keys"]), (168, 168, 0))
+        self.assertEqual(self.apply_total_interchange(), {
+            "sha256": exported["sha256"], "created_decisions": 168, "verified_decisions": 168, "reused": False,
+        })
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        package = read_package(*(directory / name for name in ("balance.csv.gz", "records.json", "retrieval.json")))
+        expected = [(hour, int(payload[TOTAL_INTERCHANGE_FIELD]), locator)
+                    for hour, payload, locator, _ in package_rows(package)]
+        decisions = SelectionDecision.objects.order_by("authority_hour__interval_start_utc")
+        self.assertEqual(list(decisions.values_list(
+            "authority_hour__interval_start_utc", "total_interchange_candidate__value_mw",
+            "total_interchange_candidate__source_record__locator",
+        )), expected)
+        self.assertEqual(decisions.filter(total_interchange_candidate__value_mw__lt=0).count(), 59)
+        series = SeriesDefinition.objects.get(product="TI")
+        hour = AuthorityHour.objects.get(interval_start_utc=START)
+        candidate, status = current_selection(series=series, authority_hour=hour)
+        self.assertEqual((status, candidate.value_mw), ("selected", 15))
+        self.assertEqual(candidate.source_record.locator, "eia930-balance-csv-v1:parent-record:216567")
+        self.assertEqual(candidate.source_record.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
+        before = list(decisions.values())
+        self.assertEqual(command_summary("import_eia_total_interchange_slice"), dict(imported, reused=True))
+        self.assertEqual(self.apply_total_interchange(), {
+            "sha256": exported["sha256"], "created_decisions": 0, "verified_decisions": 168, "reused": True,
+        })
+        with self.assertRaisesMessage(CommandError, "Unrelated or intervening decision"):
+            self.apply_total_interchange(reason="Different fixture reason")
+        self.assertEqual(list(decisions.values()), before)

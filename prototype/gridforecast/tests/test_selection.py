@@ -28,6 +28,10 @@ class SelectionTests(ElectricityFixtures):
             )
             for product in ("FUEL_NG", "FUEL_WND")
         }
+        cls.total_interchange_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="total_interchange", product="TI", units="MW",
+            description="Synthetic total interchange",
+        )
 
     def generation(self, value="100", *, hour=None):
         return self.register(
@@ -39,6 +43,12 @@ class SelectionTests(ElectricityFixtures):
         field = FUEL_GENERATION_SOURCE_FIELDS[product][0]
         return self.register(
             self.make_record(extra={field: value}), series=self.fuel_series[product], hour=hour, field=field,
+        )
+
+    def total_interchange(self, value="-20", *, hour=None):
+        field = "Total Interchange (MW)"
+        return self.register(
+            self.make_record(extra={field: value}), series=self.total_interchange_series, hour=hour, field=field,
         )
 
     def decide(self, candidate=None, *, series=None, hour=None, outcome="selected", **overrides):
@@ -346,6 +356,62 @@ class SelectionTests(ElectricityFixtures):
                 with self.assertRaises(ValidationError):
                     self.decide(wind, series=wind_series)
                 self.assertEqual(self.selected(series=wind_series), (None, "import_not_succeeded"))
+
+    def test_total_interchange_pointer_shape_family_hour_and_protection(self):
+        series = self.total_interchange_series
+        candidate = self.total_interchange()
+        zero = self.total_interchange("0", hour=self.next_hour)
+        demand = self.register()
+        for wrong, definition in ((demand, series), (zero, series), (candidate, self.demand_series)):
+            with self.subTest(wrong=wrong, definition=definition), self.assertRaises(ValidationError):
+                self.decide(wrong, series=definition)
+        self.assertFalse(SelectionDecision.objects.exists())
+        event = self.decide(candidate, series=series)
+        zero_event = self.decide(zero, series=series, hour=self.next_hour)
+        demand_event = self.decide(demand)
+        self.assertEqual((event.total_interchange_candidate_id, candidate.value_mw), (candidate.pk, -20))
+        self.assertEqual((zero_event.total_interchange_candidate_id, zero.value_mw), (zero.pk, 0))
+        for decision, fields in (
+            (event, {"total_interchange_candidate_id": None}),
+            (event, {"outcome": "excluded"}),
+            (event, {"outcome": "unresolved"}),
+            (demand_event, {"total_interchange_candidate": candidate}),
+        ):
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                SelectionDecision.objects.filter(pk=decision.pk).update(**fields)
+        with self.assertRaises(ProtectedError):
+            candidate.delete()
+        event.total_interchange_candidate = self.total_interchange("-20")
+        with self.assertRaises(ValidationError) as error:
+            event.full_clean()
+        self.assertIn("total_interchange_candidate_id", error.exception.message_dict)
+
+    def test_total_interchange_selection_requires_current_evidence_and_succeeded_import(self):
+        series = self.total_interchange_series
+        candidate = self.total_interchange()
+        first = self.decide(candidate, series=series)
+        for status in ("pending", "failed"):
+            self.import_run.status = status
+            self.import_run.finished_at = None if status == "pending" else self.import_run.started_at
+            self.import_run.save()
+            with self.subTest(status=status):
+                with self.assertRaises(ValidationError):
+                    self.decide(candidate, series=series)
+                self.assertEqual(self.selected(series=series), (None, "import_not_succeeded"))
+        self.import_run.status = "succeeded"
+        self.import_run.save()
+        self.total_interchange("-20.0")
+        self.assertFalse(QualityIssue.objects.exists())
+        self.assertEqual(self.selected(series=series), (None, "stale_evidence"))
+        with self.assertRaises(ValidationError):
+            self.decide(candidate, series=series, reviewed_evidence=first.reviewed_evidence)
+        self.decide(candidate, series=series)
+        self.issue(series=series)
+        self.assertEqual(self.selected(series=series), (None, "stale_evidence"))
+        for outcome in ("excluded", "unresolved"):
+            event = self.decide(series=series, outcome=outcome)
+            self.assertIsNone(event.total_interchange_candidate_id)
+            self.assertEqual(self.selected(series=series), (None, outcome))
 
     def test_selected_pairing_preserves_gaps_and_distinct_fallback_hours(self):
         # Both UTC hours convert to Central 01:00, with different offsets.

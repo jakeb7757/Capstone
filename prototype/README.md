@@ -237,6 +237,24 @@ On macOS or Linux, use `.venv/bin/python`. The command uses the committed SWPP p
 
 The committed week yields 168 candidates, including 59 negative values. The first is 15 MW at `2025-07-07T00:00Z` from EIA parent record 216567. The JSON summary reports `total_interchange_candidates`, represented and absent hours, numeric issues, and conflicting keys. A matching repeat verifies saved evidence and returns `reused: true`. Candidates remain available for later review. [ADR-0045](docs/decisions/pr-phase2-total-interchange-import/0045-bounded-total-interchange-import.md)
 
+### Review reported total interchange for the development week
+
+Apply migration `0014_total_interchange_selection`, run the total-interchange import, then export its evidence to a new file from `prototype/`.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_total_interchange_selection --export "$env:TEMP/gridforecast-ti-review.json"
+```
+
+Inspect all 168 `TI` keys, including signed values, original source records and locators, import identities, quality issues, and prior decisions. The committed week has 168 numeric candidates and 59 negative values. A clean initial report has zero `blocked_keys`. A missing hour, blank field, additional candidate, quality issue, or candidate outside the succeeded bounded BALANCE import blocks the batch.
+
+After reviewing the report, supply its printed SHA-256, your reviewer name, and your review reason.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_total_interchange_selection --apply "$env:TEMP/gridforecast-ti-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+Application writes all 168 decisions in one transaction. Keep the original report and arguments for exact replay, which verifies the saved decisions and preserves their IDs and timestamps. Agent application to the ordinary database requires explicit authorization of the inspected report digest and reviewer details. On macOS or Linux, use `.venv/bin/python` and an explicit new temporary path. [ADR-0046](docs/decisions/pr-phase2-total-interchange-selection/0046-reviewed-total-interchange-selection.md)
+
 ## Initial electricity selection review
 
 [Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:
