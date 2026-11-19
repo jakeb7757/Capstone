@@ -4,7 +4,7 @@ from .authorities import Authority, AuthorityHour
 from .provenance import ImportRun, SourceArtifact, SourceRecord, SourceRetrieval
 from .electricity import (
     AggregateGenerationObservation, DemandObservation, FuelGenerationObservation,
-    PublishedForecastObservation, SeriesDefinition,
+    PublishedForecastObservation, SeriesDefinition, TotalInterchangeObservation,
 )
 from .revisions import QualityIssue, SelectionDecision
 from .weather import WeatherObservation, WeatherStation
@@ -18,7 +18,7 @@ from .analysis import AnalysisRun
 __all__ = [
     "Authority", "AuthorityHour", "SourceArtifact", "SourceRetrieval", "ImportRun",
     "SourceRecord", "SeriesDefinition", "DemandObservation", "PublishedForecastObservation",
-    "AggregateGenerationObservation", "FuelGenerationObservation",
+    "AggregateGenerationObservation", "FuelGenerationObservation", "TotalInterchangeObservation",
     "QualityIssue", "SelectionDecision", "WeatherStation", "WeatherObservation", "WeatherSelectionDecision",
     "WeatherProxyDefinition", "WeatherProxyMembership", "WeatherProxyRun", "StationHour",
     "AuthorityWeatherHour", "WeatherContributor", "AnalysisRun",

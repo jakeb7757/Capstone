@@ -1,4 +1,4 @@
-"""Exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038/0041)."""
+"""Exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038/0041/0044)."""
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -15,6 +15,7 @@ from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
     AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
     PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord,
+    TotalInterchangeObservation,
 )
 from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 
@@ -645,3 +646,153 @@ class FuelGenerationTests(ElectricityFixtures):
         for parent in (candidate.source_record, candidate.authority_hour, candidate.series):
             with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
                 parent.delete()
+
+
+class TotalInterchangeTests(ElectricityFixtures):
+    bulk_field = "Total Interchange (MW)"
+    workbook_field = "Total interchange"
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.interchange_series = SeriesDefinition(
+            authority=cls.swpp, family=SeriesDefinition.Family.TOTAL_INTERCHANGE,
+            product="TI", units="MW", description="Test reported total interchange",
+        )
+        cls.interchange_series.full_clean()
+        cls.interchange_series.save()
+
+    def candidate(self, token="-18", value_mw=-18, *, field=bulk_field):
+        return TotalInterchangeObservation(
+            series=self.interchange_series, authority_hour=self.hour,
+            source_record=self.make_record(extra={field: token}),
+            source_value_field=field, value_mw=value_mw,
+        )
+
+    def test_series_requires_ti_and_mw_units(self):
+        for family, product, units in (
+            ("total_interchange", "NG", "MW"),
+            ("aggregate_generation", "TI", "MW"),
+            ("total_interchange", "TI", "kW"),
+            ("total_interchange", "TI", "MW"),  # Already defined for SWPP.
+        ):
+            with self.subTest(family=family, product=product, units=units):
+                series = SeriesDefinition(
+                    authority=self.swpp, family=family, product=product, units=units, description="Test series",
+                )
+                with self.assertRaises(ValidationError):
+                    series.full_clean()
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    series.save()
+
+    def test_reported_fields_preserve_both_signs_zero_and_exact_bounds(self):
+        for field, token, value in (
+            (self.bulk_field, "-18", -18),
+            (self.workbook_field, "+12.000", 12),
+            (self.workbook_field, "-0.00", 0),
+            (self.bulk_field, str(-(2**63)), -(2**63)),
+            (self.bulk_field, str(2**63 - 1), 2**63 - 1),
+        ):
+            with self.subTest(field=field, token=token):
+                candidate = self.candidate(token, value, field=field)
+                candidate.full_clean()
+                candidate.save()
+                candidate.refresh_from_db()
+                self.assertEqual(candidate.value_mw, value)
+                self.assertEqual(candidate.source_record.raw_payload[field], token)
+
+    def test_adjusted_imputed_and_neighbor_values_cannot_be_reported_totals(self):
+        for field in ("Total Interchange (MW) (Adjusted)", "Imputed total interchange", "Sum(Valid DIBAs) (MW)", "MISO"):
+            with self.subTest(field=field):
+                candidate = self.candidate(field=field)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("source_value_field", error.exception.message_dict)
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    candidate.save()
+
+    def test_invalid_source_text_stays_in_the_raw_record(self):
+        for token in ("", "-12.5", "broken", str(2**63), str(-(2**63) - 1)):
+            with self.subTest(token=token):
+                candidate = self.candidate(token)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("value_mw", error.exception.message_dict)
+                candidate.source_record.refresh_from_db()
+                self.assertEqual(candidate.source_record.raw_payload[self.bulk_field], token)
+        self.assertFalse(TotalInterchangeObservation.objects.exists())
+
+    def test_candidate_requires_matching_family_authority_field_and_value(self):
+        for field, invalid_value in (
+            ("series", self.demand_series),
+            ("authority_hour", self.other_hour),
+            ("source_value_field", self.workbook_field),  # Missing from the raw record.
+            ("value_mw", 18),
+        ):
+            with self.subTest(field=field):
+                candidate = self.candidate()
+                setattr(candidate, field, invalid_value)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn(field, error.exception.message_dict)
+
+    def test_equal_and_conflicting_revisions_retain_distinct_source_records(self):
+        for value in (-18, -18, 18):
+            candidate = self.candidate(str(value), value)
+            candidate.full_clean()
+            candidate.save()
+        revisions = TotalInterchangeObservation.objects.filter(series=self.interchange_series, authority_hour=self.hour)
+        self.assertEqual(list(revisions.order_by("pk").values_list("value_mw", flat=True)), [-18, -18, 18])
+        self.assertEqual(revisions.values("source_record_id").distinct().count(), 3)
+        self.assertEqual(AuthorityHour.objects.count(), 3)
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TotalInterchangeObservation.objects.create(
+                series=candidate.series, authority_hour=candidate.authority_hour,
+                source_record=candidate.source_record, source_value_field=candidate.source_value_field,
+                value_mw=candidate.value_mw,
+            )
+
+    def test_stored_candidate_is_immutable_and_protects_its_evidence(self):
+        candidate = self.candidate()
+        candidate.full_clean()
+        candidate.save()
+        candidate.source_record = self.make_record(extra={self.bulk_field: "-18"})
+        with self.assertRaises(ValidationError) as error:
+            candidate.full_clean()
+        self.assertIn("source_record_id", error.exception.message_dict)
+        candidate.refresh_from_db()
+        for parent in (candidate.source_record, candidate.authority_hour, candidate.series):
+            with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
+                parent.delete()
+
+    def test_authentic_reported_total_retains_its_parent_record_and_utc_hour(self):
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        package = read_package(directory / "balance.csv.gz", directory / "records.json", directory / "retrieval.json")
+        start, payload, locator, original_locator = next(package_rows(package))
+        extract = package.manifest["extract"]
+        artifact = SourceArtifact.objects.create(sha256=extract["sha256"], byte_size=extract["byte_size"])
+        run = ImportRun.objects.create(
+            artifact=artifact, parser_name="interchange-model-test", parser_version="1",
+            configuration_sha256=configuration_identity({})[1],
+            status=ImportRun.Status.SUCCEEDED, started_at=start, finished_at=start, record_count=1,
+        )
+        record = SourceRecord(import_run=run, locator=locator, raw_payload=payload, original_locator=original_locator)
+        record.full_clean()
+        record.save()
+        hour = AuthorityHour.objects.create(authority=self.swpp, interval_start_utc=start)
+        candidate = TotalInterchangeObservation(
+            series=self.interchange_series, authority_hour=hour, source_record=record,
+            source_value_field=self.bulk_field, value_mw=15,
+        )
+        candidate.full_clean()
+        candidate.save()
+        candidate.refresh_from_db()
+
+        self.assertEqual(candidate.value_mw, 15)
+        self.assertEqual(candidate.authority_hour.interval_start_utc, datetime(2025, 7, 7, tzinfo=UTC))
+        original = candidate.source_record
+        self.assertEqual(original.raw_payload[self.bulk_field], "15")
+        self.assertEqual(original.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
+        self.assertEqual(original.original_locator["parent_record"], "216567")
+        self.assertEqual(original.original_locator["parent_sha256"], package.manifest["parent"]["sha256"])

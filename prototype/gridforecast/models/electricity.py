@@ -1,4 +1,4 @@
-"""Separate immutable electricity candidates (ADRs 0005/0006/0024/0025/0038/0041)."""
+"""Separate immutable electricity candidates (ADRs 0005/0006/0024/0025/0038/0041/0044)."""
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -8,6 +8,7 @@ from .provenance import SourceRecord, _reject_evidence_changes, _require_text
 
 
 AGGREGATE_GENERATION_SOURCE_FIELDS = ("Net Generation (MW)", "Net generation")
+TOTAL_INTERCHANGE_SOURCE_FIELDS = ("Total Interchange (MW)", "Total interchange")
 FUEL_GENERATION_SOURCE_FIELDS = {
     f"FUEL_{code}": (f"Net Generation (MW) from {name}", f"NG: {code}")
     for code, name in (
@@ -41,12 +42,13 @@ class SeriesDefinition(models.Model):
         PUBLISHED_FORECAST = "published_forecast", "Archived published forecast"
         AGGREGATE_GENERATION = "aggregate_generation", "Aggregate net generation"
         FUEL_GENERATION = "fuel_generation", "Net generation by fuel"
+        TOTAL_INTERCHANGE = "total_interchange", "Total interchange"
 
     authority = models.ForeignKey(Authority, on_delete=models.PROTECT)
     family = models.CharField(max_length=20, choices=Family.choices)
     product = models.CharField(
         max_length=16,
-        choices=[(product, product) for product in ("D", "DF", "NG", *FUEL_GENERATION_PRODUCTS)],
+        choices=[(product, product) for product in ("D", "DF", "NG", *FUEL_GENERATION_PRODUCTS, "TI")],
     )
     units = models.CharField(max_length=8, choices=[("MW", "MW")])
     description = models.TextField()
@@ -62,6 +64,7 @@ class SeriesDefinition(models.Model):
                     | models.Q(family="published_forecast", product="DF", units="MW")
                     | models.Q(family="aggregate_generation", product="NG", units="MW")
                     | models.Q(family="fuel_generation", product__in=FUEL_GENERATION_PRODUCTS, units="MW")
+                    | models.Q(family="total_interchange", product="TI", units="MW")
                 ),
                 name="series_family_product_valid",
             ),
@@ -75,6 +78,7 @@ class SeriesDefinition(models.Model):
             self.Family.PUBLISHED_FORECAST: ("DF",),
             self.Family.AGGREGATE_GENERATION: ("NG",),
             self.Family.FUEL_GENERATION: FUEL_GENERATION_PRODUCTS,
+            self.Family.TOTAL_INTERCHANGE: ("TI",),
         }
         if self.family in expected and self.product not in expected[self.family]:
             errors["product"] = "Product must match the series family."
@@ -248,3 +252,35 @@ class FuelGenerationObservation(models.Model):
 
     def __str__(self):
         return f"Fuel generation {self.series_id}, hour {self.authority_hour_id}: {self.value_mw} MW"
+
+
+class TotalInterchangeObservation(models.Model):
+    """Signed reported total from the reporting authority's perspective."""
+
+    series = models.ForeignKey(SeriesDefinition, on_delete=models.PROTECT)
+    authority_hour = models.ForeignKey(AuthorityHour, on_delete=models.PROTECT)
+    source_record = models.ForeignKey(SourceRecord, on_delete=models.PROTECT)
+    source_value_field = models.CharField(
+        max_length=128,
+        choices=[(field, field) for field in TOTAL_INTERCHANGE_SOURCE_FIELDS],
+    )
+    value_mw = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["series", "authority_hour", "source_record"],
+                name="total_interchange_candidate_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source_value_field__in=TOTAL_INTERCHANGE_SOURCE_FIELDS),
+                name="total_interchange_reported_field",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        _validate_observation(self, SeriesDefinition.Family.TOTAL_INTERCHANGE)
+
+    def __str__(self):
+        return f"Total interchange {self.authority_hour_id}: {self.value_mw} MW"
