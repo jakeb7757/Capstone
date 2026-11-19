@@ -413,6 +413,74 @@ class SelectionTests(ElectricityFixtures):
             self.assertIsNone(event.total_interchange_candidate_id)
             self.assertEqual(self.selected(series=series), (None, outcome))
 
+    def bilateral(self, counterparty, value, *, hour=None):
+        series, _ = SeriesDefinition.objects.get_or_create(
+            authority=self.swpp, family="bilateral_interchange", product="BI", units="MW",
+            counterparty_code=counterparty, defaults={"description": "Synthetic bilateral review"},
+        )
+        hour = hour or self.hour
+        ending = hour.interval_start_utc + timedelta(hours=1)
+        record = self.make_record(extra={
+            "BA": "SWPP", "UTC time": ending.replace(tzinfo=None).isoformat(), counterparty: value,
+        })
+        return self.register(record, series=series, hour=hour, field=counterparty)
+
+    def test_bilateral_pointer_is_protected_and_requires_the_same_counterparty_and_hour(self):
+        candidate = self.bilateral("MISO", "-157")
+        neighbor = self.bilateral("WAUW", "0")
+        later = self.bilateral("MISO", "0", hour=self.next_hour)
+        demand = self.register()
+        for wrong in (neighbor, later, demand):
+            with self.subTest(wrong=wrong), self.assertRaises(ValidationError):
+                self.decide(wrong, series=candidate.series)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+        event = self.decide(candidate, series=candidate.series)
+        neighbor_event = self.decide(neighbor, series=neighbor.series)
+        demand_event = self.decide(demand)
+        self.assertEqual(event.bilateral_interchange_candidate_id, candidate.pk)
+        self.assertEqual(neighbor_event.bilateral_interchange_candidate.value_mw, 0)
+        for decision, fields in (
+            (event, {"bilateral_interchange_candidate_id": None}),
+            (event, {"outcome": "excluded"}),
+            (event, {"outcome": "unresolved"}),
+            (demand_event, {"bilateral_interchange_candidate": candidate}),
+        ):
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                SelectionDecision.objects.filter(pk=decision.pk).update(**fields)
+        with self.assertRaises(ProtectedError):
+            candidate.delete()
+        event.bilateral_interchange_candidate = self.bilateral("MISO", "-157")
+        with self.assertRaises(ValidationError) as error:
+            event.full_clean()
+        self.assertIn("bilateral_interchange_candidate_id", error.exception.message_dict)
+
+    def test_bilateral_evidence_is_scoped_to_each_counterparty_and_requires_a_succeeded_import(self):
+        miso = self.bilateral("MISO", "-157")
+        wauw = self.bilateral("WAUW", "0")
+        self.decide(miso, series=miso.series)
+        self.decide(wauw, series=wauw.series)
+        for status in ("pending", "failed"):
+            self.import_run.status = status
+            self.import_run.finished_at = None if status == "pending" else self.import_run.started_at
+            self.import_run.save()
+            with self.subTest(status=status):
+                with self.assertRaises(ValidationError):
+                    self.decide(miso, series=miso.series)
+                self.assertEqual(self.selected(series=miso.series), (None, "import_not_succeeded"))
+        self.import_run.status = "succeeded"
+        self.import_run.save()
+
+        self.bilateral("WAUW", "0.00")
+        self.assertFalse(QualityIssue.objects.exists())
+        self.assertEqual(self.selected(series=wauw.series), (None, "stale_evidence"))
+        self.assertEqual(self.selected(series=miso.series), (miso, "selected"))
+        self.issue(series=miso.series)
+        self.assertEqual(self.selected(series=miso.series), (None, "stale_evidence"))
+        event = self.decide(series=miso.series, outcome="unresolved")
+        self.assertIsNone(event.bilateral_interchange_candidate_id)
+        self.assertEqual(self.selected(series=miso.series), (None, "unresolved"))
+
     def test_selected_pairing_preserves_gaps_and_distinct_fallback_hours(self):
         # Both UTC hours convert to Central 01:00, with different offsets.
         local = [h.interval_start_utc.astimezone(self.swpp.operating_timezone) for h in (self.hour, self.next_hour)]

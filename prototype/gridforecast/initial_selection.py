@@ -1,4 +1,4 @@
-"""Review the fixed electricity week before selecting it (ADRs 0028, 0040, 0043, and 0046).
+"""Review the fixed electricity week before selection (ADRs 0028, 0040, 0043, 0046, and 0049).
 
 Review files describe this local database, not portable approvals. Importers and
 ordinary reads never call this service. Writes use the existing sole ledger.
@@ -14,8 +14,12 @@ import re
 
 from django.db import transaction
 
-from gridforecast.ingestion.eia_csv import END, SCOPE, START, EIAInputError, interval_start
+from gridforecast.ingestion.eia_csv import (
+    COUNTERPARTY_COLUMN, CSV_CONTRACT, END, INTERCHANGE_CONTRACT, INTERCHANGE_COUNTERPARTIES,
+    SCOPE, START, TIME_CONTRACT, EIAInputError, interval_start,
+)
 from gridforecast.ingestion.eia_import import (
+    BILATERAL_INTERCHANGE_PARSER_NAME, BILATERAL_INTERCHANGE_PARSER_VERSION,
     FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION, FUEL_SERIES,
     TOTAL_INTERCHANGE_FIELD, TOTAL_INTERCHANGE_NUMERIC_CONTRACT,
     TOTAL_INTERCHANGE_PARSER_NAME, TOTAL_INTERCHANGE_PARSER_VERSION,
@@ -25,6 +29,7 @@ from gridforecast.models import (
     Authority, AuthorityHour, ImportRun, QualityIssue, SelectionDecision,
     SeriesDefinition, SourceArtifact, SourceRecord,
 )
+from gridforecast.models.electricity import BILATERAL_INTERCHANGE_FIELD
 from gridforecast.models.revisions import CANDIDATE_FIELDS
 from gridforecast.selection import record_decision
 
@@ -33,12 +38,14 @@ SCHEMA = "gridforecast-initial-electricity-review-v1"
 GENERATION_SCHEMA = "gridforecast-initial-aggregate-generation-review-v1"
 FUEL_SCHEMA = "gridforecast-initial-fuel-generation-review-v1"
 TOTAL_INTERCHANGE_SCHEMA = "gridforecast-initial-total-interchange-review-v1"
+BILATERAL_INTERCHANGE_SCHEMA = "gridforecast-initial-bilateral-interchange-review-v1"
 FUEL_BALANCE_FIELDS = {product: field for _, product, field, _, _, _ in FUEL_SERIES}
 REVIEW_PRODUCTS = {
     SCHEMA: {"D": SeriesDefinition.Family.DEMAND, "DF": SeriesDefinition.Family.PUBLISHED_FORECAST},
     GENERATION_SCHEMA: {"NG": SeriesDefinition.Family.AGGREGATE_GENERATION},
     FUEL_SCHEMA: dict.fromkeys(FUEL_BALANCE_FIELDS, SeriesDefinition.Family.FUEL_GENERATION),
     TOTAL_INTERCHANGE_SCHEMA: {"TI": SeriesDefinition.Family.TOTAL_INTERCHANGE},
+    BILATERAL_INTERCHANGE_SCHEMA: {"BI": SeriesDefinition.Family.BILATERAL_INTERCHANGE},
 }
 EXPECTED_HOURS = (END - START) // timedelta(hours=1)
 
@@ -125,6 +132,85 @@ def _mark_ineligible_total_interchange(report):
             entry["blockers"].append("ineligible_total_interchange_source")
 
 
+def _is_bounded_bilateral_run(run):
+    configuration = run["configuration"]
+    return (
+        run["status"] == ImportRun.Status.SUCCEEDED
+        and run["parser_name"] == BILATERAL_INTERCHANGE_PARSER_NAME
+        and run["parser_version"] == BILATERAL_INTERCHANGE_PARSER_VERSION
+        and isinstance(configuration, dict)
+        and configuration.get("scope") == INTERCHANGE_CONTRACT.scope
+        and configuration.get("csv_contract") == CSV_CONTRACT
+        and configuration.get("locator_contract") == INTERCHANGE_CONTRACT.locator
+        and configuration.get("time_contract") == TIME_CONTRACT
+        and configuration.get("numeric_contract") == INTERCHANGE_CONTRACT.numeric_contract
+        and configuration.get("product") == "BI"
+        and configuration.get("source_value_field") == BILATERAL_INTERCHANGE_FIELD
+    )
+
+
+def _matches_bilateral_source(entry, candidate, record, parent_sha256):
+    payload = record["raw_payload"]
+    locator = record["original_locator"]
+    if (
+        candidate["source_value_field"] != BILATERAL_INTERCHANGE_FIELD
+        or not isinstance(payload, dict)
+        or payload.get("Balancing Authority") != entry["reporting_authority"]
+        or payload.get(COUNTERPARTY_COLUMN) != entry["counterparty_code"]
+        or not isinstance(locator, dict)
+        or locator.get("namespace") != INTERCHANGE_CONTRACT.locator
+        or locator.get("parent_sha256") != parent_sha256
+    ):
+        return False
+    ordinal = locator.get("parent_record")
+    if not isinstance(ordinal, str) or re.fullmatch(r"[1-9][0-9]*", ordinal) is None or ordinal == "1":
+        return False
+    if record["locator"] != f"{INTERCHANGE_CONTRACT.locator}:parent-record:{ordinal}":
+        return False
+    try:
+        return (
+            _instant(interval_start(payload.get("UTC Time at End of Hour"))) == entry["interval_start_utc"]
+            and parse_whole_mw(payload.get(BILATERAL_INTERCHANGE_FIELD)) == candidate["value_mw"]
+        )
+    except (EIAInputError, MWValueError):
+        return False
+
+
+def _classify_bilateral_entries(report):
+    records = {record["id"]: record for record in report["source_records"]}
+    parent_by_run = {}
+    for run in report["imports"]:
+        if _is_bounded_bilateral_run(run):
+            parent = run["configuration"].get("parent_sha256")
+            if isinstance(parent, str) and re.fullmatch(r"[0-9a-f]{64}", parent):
+                parent_by_run[run["id"]] = parent
+    counts = {
+        counterparty: {"expected_keys": 0, "represented_keys": 0, "bilateral_interchange_candidates": 0,
+                       "missing_series_keys": 0, "blocked_keys": 0}
+        for counterparty in INTERCHANGE_COUNTERPARTIES
+    }
+    for entry in report["entries"]:
+        candidates = entry["candidates"]
+        missing_series = entry["series_id"] is None
+        if missing_series:
+            entry["blockers"].append("missing_series")
+        for candidate in candidates:
+            if candidate["import_status"] != ImportRun.Status.SUCCEEDED:
+                continue
+            record = records[candidate["source_record_id"]]
+            parent = parent_by_run.get(record["import_run_id"])
+            if parent is None or not _matches_bilateral_source(entry, candidate, record, parent):
+                entry["blockers"].append("ineligible_bilateral_interchange_source")
+                break
+        values = counts[entry["counterparty_code"]]
+        values["expected_keys"] += 1
+        values["represented_keys"] += bool(candidates)
+        values["bilateral_interchange_candidates"] += len(candidates)
+        values["missing_series_keys"] += missing_series
+        values["blocked_keys"] += bool(entry["blockers"])
+    return counts
+
+
 def _is_reported_fuel_blank(entry, records, eligible_runs):
     if len(entry["quality_issues"]) != 1:
         return False
@@ -185,6 +271,9 @@ def _finish_report(report):
         entry["blockers"] = _blockers(entry)
     if report["schema_version"] == TOTAL_INTERCHANGE_SCHEMA:
         _mark_ineligible_total_interchange(report)
+    bilateral_counts = None
+    if report["schema_version"] == BILATERAL_INTERCHANGE_SCHEMA:
+        bilateral_counts = _classify_bilateral_entries(report)
     fuel_counts = _classify_fuel_entries(report) if report["schema_version"] == FUEL_SCHEMA else None
     report["summary"] = {
         "expected_hours": EXPECTED_HOURS, "expected_keys": len(entries),
@@ -198,7 +287,14 @@ def _finish_report(report):
         "prior_decision_keys": sum(bool(e["decision_count"]) for e in entries),
         "blocked_keys": sum(bool(e["blockers"]) for e in entries),
     }
-    if fuel_counts is not None:
+    if bilateral_counts is not None:
+        report["summary"].update(
+            bilateral_interchange_candidates=sum(count["bilateral_interchange_candidates"]
+                                                for count in bilateral_counts.values()),
+            missing_series_keys=sum(count["missing_series_keys"] for count in bilateral_counts.values()),
+            by_counterparty=bilateral_counts,
+        )
+    elif fuel_counts is not None:
         report["summary"].update(
             fuel_generation_candidates=sum(count["numeric_candidates"] for count in fuel_counts.values()),
             proposed_selections=sum(count["proposed_selections"] for count in fuel_counts.values()),
@@ -216,35 +312,49 @@ def _snapshot(schema):
     """Gather all retained alternatives and shared lineage without DB writes."""
     products = REVIEW_PRODUCTS[schema]
     pointer_ids = tuple(f"{CANDIDATE_FIELDS[family][0]}_id" for family in dict.fromkeys(products.values()))
-    authority = Authority.objects.filter(code="SWPP").first()
+    bilateral = schema == BILATERAL_INTERCHANGE_SCHEMA
+    scope = INTERCHANGE_CONTRACT.scope if bilateral else SCOPE
+    counterparties = INTERCHANGE_COUNTERPARTIES if bilateral else ("",)
+    authority = Authority.objects.filter(code=scope["authority"]).first()
     if authority is None:
         raise InitialSelectionError("SWPP is absent; import the bounded EIA package first.")
     authority.full_clean()
+    definitions = {
+        (definition.product, definition.counterparty_code): definition
+        for definition in SeriesDefinition.objects.filter(
+            authority=authority, product__in=products, units="MW", counterparty_code__in=counterparties,
+        )
+        if definition.family == products[definition.product]
+    }
     series = {}
-    for product, family in products.items():
-        definition = SeriesDefinition.objects.filter(
-            authority=authority, product=product, family=family, units="MW",
-        ).first()
-        if definition is None:
-            raise InitialSelectionError(f"SWPP {product} series is absent; import the bounded EIA package first.")
-        definition.full_clean()
-        series[product] = definition
+    for product in products:
+        for counterparty in counterparties:
+            key = (product, counterparty)
+            definition = definitions.get(key)
+            if definition is None:
+                if not bilateral:
+                    raise InitialSelectionError(f"SWPP {product} series is absent; import the bounded EIA package first.")
+            else:
+                definition.full_clean()
+            series[key] = definition
     hours = {hour.interval_start_utc: hour for hour in AuthorityHour.objects.filter(
         authority=authority, interval_start_utc__gte=START, interval_start_utc__lt=END,
     )}
     expected = [START + timedelta(hours=index) for index in range(EXPECTED_HOURS)]
     if set(hours) - set(expected):
         raise InitialSelectionError("Unexpected non-hour spine records in the fixed review window.")
-    series_ids = [value.pk for value in series.values()]
+    series_ids = [definition.pk for definition in series.values() if definition is not None]
     candidates = defaultdict(list)
     record_ids = set()
-    for product, family in products.items():
+    for family in dict.fromkeys(products.values()):
         _, model = CANDIDATE_FIELDS[family]
+        family_series_ids = [definition.pk for definition in series.values()
+                             if definition is not None and definition.family == family]
         for candidate in model.objects.filter(
-            series=series[product], authority_hour__in=hours.values(),
+            series_id__in=family_series_ids, authority_hour__in=hours.values(),
         ).select_related("source_record__import_run").order_by("pk"):
             record_ids.add(candidate.source_record_id)
-            candidates[(product, candidate.authority_hour_id)].append({
+            candidates[(candidate.series_id, candidate.authority_hour_id)].append({
                 "id": candidate.pk, "value_mw": candidate.value_mw,
                 "source_value_field": candidate.source_value_field,
                 "source_record_id": candidate.source_record_id,
@@ -275,28 +385,37 @@ def _snapshot(schema):
     entries = []
     for instant in expected:
         hour = hours.get(instant)
-        for product in products:
-            definition = series[product]
-            key = (definition.pk, hour.pk if hour else None)
-            retained = candidates[(product, key[1])]
+        for (product, counterparty), definition in series.items():
+            key = (definition.pk if definition else None, hour.pk if hour else None)
+            retained = candidates[key]
             quality = issues[key]
             history = decisions[key]
-            entries.append({
+            entry = {
                 "interval_start_utc": _instant(instant), "product": product,
-                "series_id": definition.pk, "authority_hour_id": key[1],
+                "series_id": key[0], "authority_hour_id": key[1],
                 "evidence": {"candidate_ids": [v["id"] for v in retained],
                              "quality_issue_ids": [v["id"] for v in quality]},
                 "candidates": retained, "quality_issues": quality,
                 "decision_count": len(history),
                 "latest_decision": _decision(history[0] if history else None, pointer_ids),
-            })
+            }
+            if bilateral:
+                entry.update(reporting_authority=authority.code, counterparty_code=counterparty)
+            entries.append(entry)
+    series_rows = []
+    for definition in series.values():
+        if definition is None:
+            continue
+        row = {"id": definition.pk, "family": definition.family, "product": definition.product,
+               "units": definition.units, "description": definition.description}
+        if bilateral:
+            row["counterparty_code"] = definition.counterparty_code
+        series_rows.append(row)
     return _finish_report({
-        "schema_version": schema, "scope": dict(SCOPE),
+        "schema_version": schema, "scope": dict(scope),
         "authority": {"id": authority.pk, "code": authority.code, "name": authority.name,
                       "operating_clock": authority.operating_clock},
-        "series": [{"id": s.pk, "family": s.family, "product": s.product,
-                    "units": s.units, "description": s.description}
-                   for s in series.values()],
+        "series": series_rows,
         "entries": entries,
         "source_records": [{"id": r.pk, "import_run_id": r.import_run_id,
                             "locator": r.locator, "original_locator": r.original_locator,
@@ -358,6 +477,13 @@ def _read_review(path, digest, schema):
     return report
 
 
+def _entry_label(entry):
+    label = f"{entry['interval_start_utc']}/{entry['product']}"
+    if "counterparty_code" in entry:
+        label += f"/{entry['counterparty_code']}"
+    return label
+
+
 def _check_live(report, reviewer, reason):
     """Compare the complete typed tree; only exact original history may replay."""
     schema = report["schema_version"]
@@ -375,8 +501,7 @@ def _check_live(report, reviewer, reason):
             "export and inspect current evidence. No decisions applied.")
     blocked = [e for e in initial["entries"] if e["blockers"]]
     if blocked:
-        keys = ", ".join(f"{e['interval_start_utc']}/{e['product']}:{'/'.join(e['blockers'])}"
-                         for e in blocked[:8])
+        keys = ", ".join(f"{_entry_label(e)}:{'/'.join(e['blockers'])}" for e in blocked[:8])
         raise InitialSelectionError(f"Initial batch blocked at {len(blocked)} keys: {keys}. See full review report.")
     selected_entries, states = [], []
     for entry, reviewed in zip(live["entries"], initial["entries"], strict=True):
@@ -400,7 +525,7 @@ def _check_live(report, reviewer, reason):
                 or _json(decision["reviewed_evidence"]) != _json(entry["evidence"])
                 or decision["reviewer"] != reviewer or decision["reason"] != reason):
             raise InitialSelectionError(
-                f"Unrelated or intervening decision at {entry['interval_start_utc']}/{entry['product']}; no repair performed.")
+                f"Unrelated or intervening decision at {_entry_label(entry)}; no repair performed.")
         states.append("reused")
     if not states:
         raise InitialSelectionError("Initial batch has no proposed selections.")

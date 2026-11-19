@@ -23,8 +23,12 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from gridforecast import initial_selection
-from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, SCOPE, START, package_rows, read_package
+from gridforecast.ingestion.eia_csv import (
+    COUNTERPARTY_COLUMN, CSV_CONTRACT, DEFAULT_DIRECTORY, INTERCHANGE_CONTRACT, INTERCHANGE_COUNTERPARTIES,
+    INTERCHANGE_DIRECTORY, SCOPE, START, TIME_CONTRACT, package_rows, read_package,
+)
 from gridforecast.ingestion.eia_import import (
+    BILATERAL_INTERCHANGE_PARSER_NAME, BILATERAL_INTERCHANGE_PARSER_VERSION,
     FUEL_NUMERIC_CONTRACT, FUEL_PARSER_NAME, FUEL_PARSER_VERSION,
     TOTAL_INTERCHANGE_FIELD, TOTAL_INTERCHANGE_NUMERIC_CONTRACT,
     TOTAL_INTERCHANGE_PARSER_NAME, TOTAL_INTERCHANGE_PARSER_VERSION, import_slice,
@@ -32,10 +36,11 @@ from gridforecast.ingestion.eia_import import (
 from gridforecast.ingestion.electricity import register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
-    PublishedForecastObservation, QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
-    TotalInterchangeObservation,
+    AggregateGenerationObservation, Authority, AuthorityHour, BilateralInterchangeObservation, DemandObservation,
+    FuelGenerationObservation, ImportRun, PublishedForecastObservation, QualityIssue, SelectionDecision,
+    SeriesDefinition, SourceArtifact, SourceRecord, TotalInterchangeObservation,
 )
+from gridforecast.models.electricity import BILATERAL_INTERCHANGE_FIELD
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
 
 
@@ -98,6 +103,17 @@ class ReviewFiles:
         return command_summary(
             "review_eia_total_interchange_selection", "--apply", str(path),
             "--reviewed-sha256", reviewed_sha256 or digest(path), "--reviewer", reviewer, "--reason", reason,
+        )
+
+    def export_bilateral_interchange(self, report_path=None):
+        return command_summary("review_eia_bilateral_interchange_selection", "--export", str(report_path or self.path))
+
+    def apply_bilateral_interchange(self, report_path=None, *, reviewed_sha256=None, reviewer="BI fixture reviewer"):
+        path = report_path or self.path
+        return command_summary(
+            "review_eia_bilateral_interchange_selection", "--apply", str(path),
+            "--reviewed-sha256", reviewed_sha256 or digest(path), "--reviewer", reviewer,
+            "--reason", "BI fixture review",
         )
 
 
@@ -871,6 +887,190 @@ class TotalInterchangeInitialSelectionTests(ReviewFiles, TestCase):
         self.assertEqual(list(SelectionDecision.objects.all()), [event])
 
 
+class BilateralInterchangeInitialSelectionTests(ReviewFiles, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        authority = Authority.objects.create(code="SWPP", name="Synthetic SWPP", operating_clock="America/Chicago")
+        cls.series = SeriesDefinition.objects.bulk_create([
+            SeriesDefinition(authority=authority, product="BI", family="bilateral_interchange", units="MW",
+                             counterparty_code=code, description="Synthetic bilateral review fixture")
+            for code in INTERCHANGE_COUNTERPARTIES
+        ])
+        cls.hours = AuthorityHour.objects.bulk_create([
+            AuthorityHour(authority=authority, interval_start_utc=START + timedelta(hours=index))
+            for index in range(168)
+        ])
+        configuration = {
+            "scope": INTERCHANGE_CONTRACT.scope, "product": "BI", "source_value_field": BILATERAL_INTERCHANGE_FIELD,
+            "csv_contract": CSV_CONTRACT, "locator_contract": INTERCHANGE_CONTRACT.locator,
+            "time_contract": TIME_CONTRACT, "numeric_contract": INTERCHANGE_CONTRACT.numeric_contract,
+            "parent_sha256": "a" * 64,
+        }
+        now = timezone.now()
+        cls.import_run = ImportRun.objects.create(
+            artifact=SourceArtifact.objects.create(sha256="c" * 64, byte_size=123),
+            parser_name=BILATERAL_INTERCHANGE_PARSER_NAME, parser_version=BILATERAL_INTERCHANGE_PARSER_VERSION,
+            configuration=configuration, configuration_sha256=configuration_identity(configuration)[1],
+            status="succeeded", started_at=now, finished_at=now, record_count=1848,
+        )
+        keys = [(hour, series) for hour in cls.hours for series in cls.series]
+        records = []
+        for index, (hour, series) in enumerate(keys):
+            ending = hour.interval_start_utc + timedelta(hours=1)
+            meridiem = "AM" if ending.hour < 12 else "PM"
+            ordinal = str(index + 2)
+            records.append(SourceRecord(
+                import_run=cls.import_run, locator=f"{INTERCHANGE_CONTRACT.locator}:parent-record:{ordinal}",
+                original_locator={"namespace": INTERCHANGE_CONTRACT.locator, "parent_sha256": "a" * 64,
+                                  "parent_record": ordinal, "parent_line_start": ordinal, "parent_line_end": ordinal},
+                raw_payload={"Balancing Authority": "SWPP", COUNTERPARTY_COLUMN: series.counterparty_code,
+                             "UTC Time at End of Hour": f"{ending:%m/%d/%Y} {ending.hour % 12 or 12}:00:00 {meridiem}",
+                             BILATERAL_INTERCHANGE_FIELD: str(index - 1)},
+            ))
+        cls.records = SourceRecord.objects.bulk_create(records)
+        cls.candidates = BilateralInterchangeObservation.objects.bulk_create([
+            BilateralInterchangeObservation(series=series, authority_hour=hour, source_record=record,
+                                            source_value_field=BILATERAL_INTERCHANGE_FIELD, value_mw=index - 1)
+            for index, ((hour, series), record) in enumerate(zip(keys, cls.records, strict=True))
+        ])
+
+    def test_export_is_read_only_deterministic_and_uses_distinct_counterparty_keys(self):
+        with CaptureQueriesContext(connection) as queries:
+            result = self.export_bilateral_interchange()
+        self.assertFalse(any(query["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "REPLACE"))
+                             for query in queries))
+        report = self.report()
+        self.assertEqual(report["schema_version"], initial_selection.BILATERAL_INTERCHANGE_SCHEMA)
+        self.assertEqual(result["sha256"], digest(self.path))
+        self.assertEqual(result["summary"], report["summary"])
+        summary = result["summary"]
+        self.assertEqual((summary["expected_hours"], summary["expected_keys"], summary["represented_keys"],
+                          summary["bilateral_interchange_candidates"], summary["blocked_keys"]), (168, 1848, 1848, 1848, 0))
+        self.assertEqual(report["scope"], INTERCHANGE_CONTRACT.scope)
+        self.assertEqual(
+            [(entry["reporting_authority"], entry["interval_start_utc"], entry["counterparty_code"])
+             for entry in report["entries"]],
+            [("SWPP", hour.interval_start_utc.isoformat().replace("+00:00", "Z"), code)
+             for hour in self.hours for code in INTERCHANGE_COUNTERPARTIES],
+        )
+        self.assertEqual([entry["candidates"][0]["value_mw"] for entry in report["entries"][:2]], [-1, 0])
+        for code in INTERCHANGE_COUNTERPARTIES:
+            self.assertEqual(summary["by_counterparty"][code], {
+                "expected_keys": 168, "represented_keys": 168, "bilateral_interchange_candidates": 168,
+                "missing_series_keys": 0, "blocked_keys": 0,
+            })
+        second_path = self.workspace / "second.json"
+        again = self.export_bilateral_interchange(second_path)
+        self.assertEqual(again["sha256"], result["sha256"])
+        self.assertEqual(second_path.read_bytes(), self.path.read_bytes())
+        with self.assertRaisesMessage(CommandError, "no overwrite"):
+            self.export_bilateral_interchange()
+        with self.assertRaisesMessage(CommandError, "Unknown review schema"):
+            self.apply_total_interchange()
+        report["schema_version"] = initial_selection.TOTAL_INTERCHANGE_SCHEMA
+        self.write(report)
+        with self.assertRaisesMessage(CommandError, "Unknown review schema"):
+            self.apply_bilateral_interchange()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_missing_series_hours_and_reported_blank_remain_visible_and_block(self):
+        missing = self.series[-1]
+        BilateralInterchangeObservation.objects.filter(series=missing).delete()
+        missing.delete()
+        blank = self.records[0]
+        blank.raw_payload[BILATERAL_INTERCHANGE_FIELD] = ""
+        SourceRecord.objects.filter(pk=blank.pk).update(raw_payload=blank.raw_payload)
+        self.candidates[0].delete()
+        register_candidate(series=self.series[0], authority_hour=self.hours[0], source_record=blank,
+                           source_value_field=BILATERAL_INTERCHANGE_FIELD)
+        BilateralInterchangeObservation.objects.filter(authority_hour=self.hours[-1]).delete()
+        self.hours[-1].delete()
+
+        summary = self.export_bilateral_interchange()["summary"]
+        self.assertEqual((summary["missing_series_keys"], summary["missing_hour_keys"], summary["blocked_keys"]),
+                         (168, 11, 179))
+        self.assertEqual(summary["by_counterparty"]["WAUW"]["represented_keys"], 0)
+        first = self.report()["entries"][:11]
+        self.assertEqual(first[0]["quality_issues"][0]["code"], "missing")
+        self.assertEqual(first[0]["blockers"], ["missing_candidate", "quality_issues"])
+        self.assertIsNone(first[-1]["series_id"])
+        self.assertEqual(first[-1]["blockers"], ["missing_candidate", "missing_series"])
+        with self.assertRaisesMessage(CommandError, "/BI/AECI:missing_candidate/quality_issues"):
+            self.apply_bilateral_interchange()
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_wrong_import_contract_or_ineligible_source_row_blocks_application(self):
+        runs = ImportRun.objects.filter(pk=self.import_run.pk)
+        runs.update(configuration=dict(self.import_run.configuration, locator_contract="wrong-locator"))
+        self.assertEqual(self.export_bilateral_interchange()["summary"]["blocked_keys"], 1848)
+        with self.assertRaisesMessage(CommandError, "ineligible_bilateral_interchange_source"):
+            self.apply_bilateral_interchange()
+        runs.update(configuration=self.import_run.configuration)
+        record = self.records[0]
+        rows = SourceRecord.objects.filter(pk=record.pk)
+        wrong_fields = (
+            (COUNTERPARTY_COLUMN, "MISO"), (BILATERAL_INTERCHANGE_FIELD, "9"),
+            ("Balancing Authority", "MISO"), ("UTC Time at End of Hour", "07/07/2025 2:00:00 AM"),
+        )
+        for index, (key, value) in enumerate(wrong_fields):
+            with self.subTest(key=key):
+                rows.update(raw_payload=dict(record.raw_payload, **{key: value}))
+                path = self.workspace / f"wrong-field-{index}.json"
+                self.assertEqual(self.export_bilateral_interchange(path)["summary"]["blocked_keys"], 1)
+                with self.assertRaisesMessage(CommandError, "/BI/AECI:ineligible_bilateral_interchange_source"):
+                    self.apply_bilateral_interchange(path)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_changed_digest_and_added_equal_valued_candidate_require_fresh_review(self):
+        exported = self.export_bilateral_interchange()
+        original = self.path.read_bytes()
+        self.path.write_bytes(original + b"\n")
+        with self.assertRaisesMessage(CommandError, "does not match"):
+            self.apply_bilateral_interchange(reviewed_sha256=exported["sha256"])
+        self.path.write_bytes(original)
+        first = self.records[0]
+        record = SourceRecord.objects.create(
+            import_run=self.import_run, locator=f"{INTERCHANGE_CONTRACT.locator}:parent-record:9999",
+            original_locator=dict(first.original_locator, parent_record="9999"), raw_payload=first.raw_payload,
+        )
+        register_candidate(series=self.series[0], authority_hour=self.hours[0], source_record=record,
+                           source_value_field=BILATERAL_INTERCHANGE_FIELD)
+        with self.assertRaisesMessage(CommandError, "stale"):
+            self.apply_bilateral_interchange()
+        updated = self.workspace / "updated.json"
+        self.export_bilateral_interchange(updated)
+        with self.assertRaisesMessage(CommandError, "/BI/AECI:multiple_candidates"):
+            self.apply_bilateral_interchange(updated)
+        self.assertFalse(SelectionDecision.objects.exists())
+
+    def test_mid_batch_failure_rolls_back_and_mixed_or_intervening_history_stops_apply(self):
+        self.export_bilateral_interchange()
+        records = []
+
+        def fail_after_first(**kwargs):
+            if records:
+                raise IntegrityError("Synthetic bilateral write failure")
+            record = record_decision(**kwargs)
+            records.append(record)
+            return record
+
+        with patch.object(initial_selection, "record_decision", side_effect=fail_after_first):
+            with self.assertRaisesMessage(CommandError, "no partial selection batch"):
+                self.apply_bilateral_interchange()
+        self.assertEqual(len(records), 1)
+        self.assertFalse(SelectionDecision.objects.exists())
+        event = record_decision(
+            series=self.series[0], authority_hour=self.hours[0], candidate=self.candidates[0], outcome="selected",
+            reviewed_evidence=evidence_snapshot(series=self.series[0], authority_hour=self.hours[0]),
+            reviewer="BI fixture reviewer", reason=f"BI fixture review\nReview SHA-256: {digest(self.path)}",
+        )
+        with self.assertRaisesMessage(CommandError, "Mixed applied/unapplied batch"):
+            self.apply_bilateral_interchange()
+        with self.assertRaisesMessage(CommandError, "Unrelated or intervening decision"):
+            self.apply_bilateral_interchange(reviewer="Different reviewer")
+        self.assertEqual(list(SelectionDecision.objects.all()), [event])
+
+
 class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
     def test_authentic_week_selected_pairs_replay_import_reuse_and_later_staleness(self):
         directory = settings.BASE_DIR / DEFAULT_DIRECTORY
@@ -1018,4 +1218,41 @@ class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
         })
         with self.assertRaisesMessage(CommandError, "Unrelated or intervening decision"):
             self.apply_total_interchange(reason="Different fixture reason")
+        self.assertEqual(list(decisions.values()), before)
+
+    def test_authentic_bilateral_selection_preserves_all_counterparties_signed_values_and_replay(self):
+        imported = command_summary("import_eia_bilateral_interchange_slice")
+        self.assertFalse(SelectionDecision.objects.exists())
+        report = self.export_bilateral_interchange()
+        summary = report["summary"]
+        self.assertEqual((summary["expected_keys"], summary["represented_hours"], summary["blocked_keys"]),
+                         (1848, 168, 0))
+        self.assertEqual(self.apply_bilateral_interchange(), {
+            "sha256": report["sha256"], "created_decisions": 1848, "verified_decisions": 1848, "reused": False,
+        })
+        directory = settings.BASE_DIR / INTERCHANGE_DIRECTORY
+        package = read_package(
+            *(directory / name for name in ("interchange.csv.gz", "records.json", "retrieval.json")),
+            contract=INTERCHANGE_CONTRACT,
+        )
+        expected = sorted((hour, payload[COUNTERPARTY_COLUMN], int(payload[BILATERAL_INTERCHANGE_FIELD]), locator)
+                          for hour, payload, locator, _ in package_rows(package))
+        decisions = SelectionDecision.objects.order_by("authority_hour__interval_start_utc", "series__counterparty_code")
+        self.assertEqual(list(decisions.values_list(
+            "authority_hour__interval_start_utc", "series__counterparty_code", "bilateral_interchange_candidate__value_mw",
+            "bilateral_interchange_candidate__source_record__locator",
+        )), expected)
+        self.assertEqual(decisions.filter(bilateral_interchange_candidate__value_mw__lt=0).count(), 583)
+        self.assertEqual(decisions.filter(bilateral_interchange_candidate__value_mw=0).count(), 200)
+        series = SeriesDefinition.objects.get(authority__code="SWPP", product="BI", counterparty_code="MISO")
+        hour = AuthorityHour.objects.get(interval_start_utc=START)
+        candidate, status = current_selection(series=series, authority_hour=hour)
+        self.assertEqual((status, candidate.value_mw), ("selected", -157))
+        self.assertEqual(candidate.source_record.original_locator["parent_record"], "1085892")
+        self.assertEqual(candidate.source_record.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
+        before = list(decisions.values())
+        self.assertEqual(command_summary("import_eia_bilateral_interchange_slice"), dict(imported, reused=True))
+        self.assertEqual(self.apply_bilateral_interchange(), {
+            "sha256": report["sha256"], "created_decisions": 0, "verified_decisions": 1848, "reused": True,
+        })
         self.assertEqual(list(decisions.values()), before)

@@ -73,7 +73,7 @@ Open `http://127.0.0.1:8000/` while the server runs. A prepared current developm
 
 `DJANGO_SECRET_KEY` is required and must not be blank. Set it again in a new shell. The [.env.example](.env.example) file describes variables only; neither it nor a copied `.env` is automatically loaded. There is no dotenv dependency. `DEBUG` defaults to false. To opt into local diagnostic pages, set `$env:DJANGO_DEBUG = '1'` in PowerShell or `export DJANGO_DEBUG=1` in a POSIX shell before starting the server. Only the exact value `1` enables it.
 
-`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0015_bilateral_interchange` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
+`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0016_bilateral_interchange_selection` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
 
 The local `.venv`, SQLite files/journals, `.env` files, and Python/test caches are ignored. `.env.example` remains tracked. Do not commit a prebuilt database or generated environment.
 
@@ -263,7 +263,7 @@ After applying migration `0015_bilateral_interchange`, run the following command
 .venv/Scripts/python.exe manage.py import_eia_bilateral_interchange_slice
 ```
 
-The command uses the [frozen INTERCHANGE package](data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md) offline and accepts `--source`, `--manifest`, and `--retrieval` path overrides. The authentic extract yields 1,848 signed candidates across 11 counterparties and 168 shared SWPP hours. The summary includes per-counterparty coverage and absent UTC hours, numeric issues, and the distinct conflicting-key count. Replay verifies the retained source records, candidates, and diagnostics, then returns `reused: true`. Selection is a later step.
+The command uses the [frozen INTERCHANGE package](data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md) offline and accepts `--source`, `--manifest`, and `--retrieval` path overrides. The authentic extract yields 1,848 signed candidates across 11 counterparties and 168 shared SWPP hours. The summary includes per-counterparty coverage and absent UTC hours, numeric issues, and the distinct conflicting-key count. Replay verifies the retained source records, candidates, and diagnostics, then returns `reused: true`.
 
 To rebuild the extract from the saved official parent and its original retrieval metadata, run the builder with the archived parent digest. An upstream revision with a different digest stops the rebuild.
 
@@ -272,6 +272,24 @@ To rebuild the extract from the saved official parent and its original retrieval
 ```
 
 [ADR-0048](docs/decisions/pr-phase2-bilateral-interchange-import/0048-bounded-bilateral-interchange-import.md)
+
+### Review reported bilateral interchange for the development week
+
+After applying `0016_bilateral_interchange_selection` and importing the bilateral candidates, export the report to a new file from `prototype/`.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_bilateral_interchange_selection --export "$env:TEMP/gridforecast-bi-review.json"
+```
+
+Inspect the per-counterparty counts, source values and locators, quality issues, and decision history. The committed week has 1,848 candidates, including 583 negatives and 200 reported zeros. A clean initial report has zero `blocked_keys`. A missing series or candidate, blank value, additional candidate, quality issue, or ineligible import blocks the batch.
+
+After reviewing the report, supply its printed SHA-256, your reviewer name, and your review reason.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_bilateral_interchange_selection --apply "$env:TEMP/gridforecast-bi-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+Application verifies the report against live evidence and writes all 1,848 decisions in one transaction. Keep the original report and arguments for exact replay, which preserves the decision IDs and timestamps. Agent application to the ordinary database requires explicit authorization of the inspected report digest and reviewer details. On macOS or Linux, use `.venv/bin/python` and an explicit new temporary path. [ADR-0049](docs/decisions/pr-phase2-bilateral-interchange-selection/0049-reviewed-bilateral-interchange-selection.md)
 
 ## Initial electricity selection review
 
