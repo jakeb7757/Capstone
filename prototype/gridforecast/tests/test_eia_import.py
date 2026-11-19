@@ -1,4 +1,4 @@
-"""Synthetic source/lifecycle contracts plus one authentic bundle (ADRs 0026/0027)."""
+"""Synthetic and authentic EIA import contracts (ADRs 0026/0027/0039)."""
 
 from contextlib import chdir
 import csv
@@ -23,7 +23,7 @@ from gridforecast.ingestion.eia_csv import (
     interval_start, json_bytes, package_rows, read_package, sha256,
 )
 from gridforecast.models import (
-    Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
     QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
 )
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
@@ -49,7 +49,7 @@ class PackageFixtures:
         self.workspace = Path(temporary.name)
         self.package_count = 0
 
-    def make_package(self, rows=None, *, newline="\r\n", bom=False, raw=None):
+    def make_package(self, rows=None, *, newline="\r\n", bom=False, raw=None, header=None):
         # Every record/receipt here is synthetic, not a downloaded EIA observation.
         self.package_count += 1
         directory = self.workspace / str(self.package_count)
@@ -57,7 +57,7 @@ class PackageFixtures:
         parent = directory / "synthetic-parent.csv"
         parent.write_bytes(raw if raw is not None else csv_bytes(
             rows if rows is not None else [["SWPP", "07/07/2025 1:00:00 AM", "100", "110", "synthetic"]],
-            newline=newline, bom=bom,
+            newline=newline, bom=bom, header=header,
         ))
         metadata = directory / "synthetic-acquisition.json"
         metadata.write_bytes(json_bytes({
@@ -532,3 +532,162 @@ class EIAImportTests(PackageFixtures, TransactionTestCase):
             call_command("import_eia_slice", "--source", str(self.workspace / "absent.gz"), stdout=io.StringIO())
         self.assertIn("input_unreadable", str(error.exception))
         self.assertEqual(ImportRun.objects.count(), 0)
+
+
+class GenerationImportTests(PackageFixtures, TransactionTestCase):
+    def make_generation_package(self, observations):
+        rows = [
+            ["SWPP", ending, "100", "110", "synthetic", token, "999"]
+            for ending, token in observations
+        ]
+        return self.make_package(
+            rows, header=HEADER + ["Net Generation (MW)", "Net Generation (MW) (Adjusted)"],
+        )
+
+    def load_generation(self, package):
+        return eia_import.import_generation_slice(
+            package["source"], package["manifest"], package["retrieval"], base_dir=self.workspace,
+        )
+
+    def test_bounded_generation_retains_numeric_issues_conflicts_and_absent_hours(self):
+        values = ["", "12.25", "-3", "0", "NaN", str(2**63)]
+        observations = [(f"07/07/2025 {hour}:00:00 AM", value) for hour, value in enumerate(values, start=1)]
+        observations.append(("07/07/2025 3:00:00 AM", "1"))
+        package = self.make_generation_package(observations)
+        first = self.load_generation(package)
+        self.assertEqual((first["expected_hours"], first["represented_hours"], first["source_record_count"]), (168, 6, 7))
+        self.assertEqual(len(first["absent_utc_hours"]), 162)
+        self.assertEqual((first["aggregate_generation_candidates"], first["conflicting_key_count"]), (3, 1))
+        self.assertEqual(first["numeric_issue_counts"], {"missing": 1, "unsupported_precision": 1, "invalid_numeric": 2})
+        self.assertEqual(
+            list(AggregateGenerationObservation.objects.order_by("pk").values_list("value_mw", flat=True)),
+            [-3, 0, 1],
+        )
+        self.assertEqual(
+            list(QualityIssue.objects.order_by("pk").values_list("code", flat=True)),
+            ["missing", "unsupported_precision", "invalid_numeric", "invalid_numeric", "conflict"],
+        )
+        self.assertEqual(
+            [payload["Net Generation (MW)"] for payload in SourceRecord.objects.order_by("pk").values_list("raw_payload", flat=True)],
+            [token for _, token in observations],
+        )
+        self.assertEqual(self.load_generation(package), dict(first, reused=True))
+        self.assertEqual((QualityIssue.objects.count(), SourceRecord.objects.count(), SelectionDecision.objects.count()), (5, 7, 0))
+
+    def test_command_requires_reported_header_before_writes(self):
+        header = HEADER + ["Net Generation (MW) (Adjusted)"]
+        package = self.make_package([["SWPP", "07/07/2025 1:00:00 AM", "100", "110", "synthetic", "999"]], header=header)
+        with self.assertRaisesRegex(CommandError, "csv_header"):
+            call_command(
+                "import_eia_generation_slice", source=str(package["source"]), manifest=str(package["manifest"]),
+                retrieval=str(package["retrieval"]), stdout=io.StringIO(),
+            )
+        self.assertFalse(SourceArtifact.objects.exists())
+        self.assertFalse(ImportRun.objects.exists())
+        self.assertFalse(AuthorityHour.objects.exists())
+
+    def test_generation_load_failure_rolls_back_and_preserves_demand_forecast_run(self):
+        package = self.make_generation_package([("07/07/2025 1:00:00 AM", "55")])
+        demand_forecast = self.load(package)
+        register = eia_import.register_candidate
+
+        def fail_after_registration(**kwargs):
+            register(**kwargs)
+            raise RuntimeError("Synthetic load failure")
+
+        with patch.object(eia_import, "register_candidate", side_effect=fail_after_registration):
+            with self.assertRaises(EIAInputError) as error:
+                self.load_generation(package)
+        self.assertEqual(error.exception.code, "load_error")
+        failed = ImportRun.objects.get(parser_name="eia930-balance-ng-slice")
+        self.assertEqual((failed.status, failed.record_count), ("failed", 0))
+        self.assertFalse(SourceRecord.objects.filter(import_run=failed).exists())
+        self.assertFalse(SeriesDefinition.objects.filter(product="NG").exists())
+        self.assertFalse(AggregateGenerationObservation.objects.exists())
+        self.assertEqual(AuthorityHour.objects.count(), 168)
+        self.assertEqual(self.load(package), dict(demand_forecast, reused=True))
+        with self.assertRaises(EIAInputError) as error:
+            self.load_generation(package)
+        self.assertEqual(error.exception.code, "import_not_reusable")
+        self.assertEqual(ImportRun.objects.count(), 2)
+
+    def test_interrupted_generation_load_stays_pending(self):
+        package = self.make_generation_package([("07/07/2025 1:00:00 AM", "55")])
+        with patch.object(eia_import, "_load_or_verify", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.load_generation(package)
+        self.assertEqual(ImportRun.objects.get().status, "pending")
+        with self.assertRaises(EIAInputError) as error:
+            self.load_generation(package)
+        self.assertEqual(error.exception.code, "import_not_reusable")
+        self.assertFalse(SourceRecord.objects.exists())
+
+    def test_generation_reuse_stops_on_corrupt_candidate_or_rejection(self):
+        package = self.make_generation_package([
+            ("07/07/2025 1:00:00 AM", "55"), ("07/07/2025 2:00:00 AM", ""),
+        ])
+        self.load_generation(package)
+        AggregateGenerationObservation.objects.update(value_mw=56)
+        with self.assertRaises(EIAInputError) as error:
+            self.load_generation(package)
+        self.assertEqual(error.exception.code, "reuse_corrupt")
+        self.assertEqual(AggregateGenerationObservation.objects.get().value_mw, 56)
+        AggregateGenerationObservation.objects.update(value_mw=55)
+        QualityIssue.objects.update(message="Synthetic contradictory issue evidence")
+        with self.assertRaises(EIAInputError) as error:
+            self.load_generation(package)
+        self.assertEqual(error.exception.code, "reuse_corrupt")
+        self.assertEqual(QualityIssue.objects.get().message, "Synthetic contradictory issue evidence")
+        self.assertEqual(ImportRun.objects.get().status, "succeeded")
+
+    def test_authentic_generation_and_demand_forecast_runs_share_artifacts_and_hours(self):
+        def command_summary(command, **options):
+            output = io.StringIO()
+            call_command(command, stdout=output, **options)
+            return json.loads(output.getvalue())
+
+        demand_forecast = command_summary("import_eia_slice")
+        run_snapshot = ImportRun.objects.values().get(pk=demand_forecast["run_id"])
+        hour_ids = list(AuthorityHour.objects.order_by("pk").values_list("pk", flat=True))
+        with chdir(self.workspace):
+            generation = command_summary("import_eia_generation_slice")
+        self.assertNotEqual(generation["run_id"], demand_forecast["run_id"])
+        self.assertEqual(generation["extract_artifact_id"], demand_forecast["extract_artifact_id"])
+        self.assertEqual(generation["parent_artifact_id"], demand_forecast["parent_artifact_id"])
+        self.assertEqual(
+            (generation["expected_hours"], generation["represented_hours"], generation["source_record_count"],
+             generation["aggregate_generation_candidates"], generation["absent_utc_hours"], generation["numeric_issue_counts"]),
+            (168, 168, 168, 168, [], {}),
+        )
+        run = ImportRun.objects.get(pk=generation["run_id"])
+        snapshot = ImportRun.objects.values().get(pk=run.pk)
+        self.assertEqual((run.parser_name, run.parser_version), ("eia930-balance-ng-slice", "1"))
+        self.assertEqual(
+            (run.configuration["product"], run.configuration["source_value_field"], run.configuration["numeric_contract"]),
+            ("NG", "Net Generation (MW)", "whole-mw-adr0038-v1"),
+        )
+        anchors = SourceRecord.objects.filter(locator=f"{LOCATOR}:parent-record:216567")
+        generation_record = anchors.get(import_run=run)
+        demand_record = anchors.get(import_run_id=demand_forecast["run_id"])
+        candidate = AggregateGenerationObservation.objects.get(source_record=generation_record)
+        demand = DemandObservation.objects.get(source_record=demand_record)
+        self.assertEqual(generation_record.original_locator, demand_record.original_locator)
+        self.assertEqual(generation_record.raw_payload, demand_record.raw_payload)
+        self.assertEqual(candidate.authority_hour_id, demand.authority_hour_id)
+        self.assertEqual((candidate.value_mw, candidate.authority_hour.interval_start_utc), (43941, START))
+        self.assertEqual(generation_record.raw_payload["Net Generation (MW)"], "43941")
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        self.assertEqual(command_summary(
+            "import_eia_generation_slice", source=str(directory / "balance.csv.gz"),
+            manifest=str(directory / "records.json"), retrieval=str(directory / "retrieval.json"),
+        ), dict(generation, reused=True))
+        self.assertEqual(command_summary("import_eia_slice"), dict(demand_forecast, reused=True))
+        self.assertEqual(ImportRun.objects.values().get(pk=run.pk), snapshot)
+        self.assertEqual(ImportRun.objects.values().get(pk=demand_forecast["run_id"]), run_snapshot)
+        self.assertEqual(list(AuthorityHour.objects.order_by("pk").values_list("pk", flat=True)), hour_ids)
+        self.assertEqual(
+            (SourceArtifact.objects.count(), SourceRetrieval.objects.count(), ImportRun.objects.count(),
+             SourceRecord.objects.count(), AggregateGenerationObservation.objects.count(),
+             DemandObservation.objects.count(), PublishedForecastObservation.objects.count(), SelectionDecision.objects.count()),
+            (2, 1, 2, 336, 168, 168, 168, 0),
+        )

@@ -441,3 +441,15 @@ class AggregateGenerationTests(ElectricityFixtures):
         for parent in (candidate.source_record, self.hour, self.generation_series):
             with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
                 parent.delete()
+
+    def test_registration_reuses_valid_reported_fields_and_rejects_substitutes(self):
+        record = self.make_record(extra={"Net generation": "-17", "Imputed net generation": ""})
+        arguments = dict(series=self.generation_series, authority_hour=self.hour, source_record=record)
+        candidate = register_candidate(**arguments, source_value_field="Net generation")
+        self.assertEqual(candidate.value_mw, -17)
+        self.assertEqual(register_candidate(**arguments, source_value_field="Net generation"), candidate)
+        with self.assertRaises(ValidationError) as error:
+            register_candidate(**arguments, source_value_field="Imputed net generation")
+        self.assertIn("source_value_field", error.exception.message_dict)
+        self.assertEqual(AggregateGenerationObservation.objects.count(), 1)
+        self.assertFalse(QualityIssue.objects.exists())

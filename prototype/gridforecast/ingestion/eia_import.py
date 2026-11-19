@@ -1,4 +1,4 @@
-"""Explicit bounded executor/reuse lifecycle using existing models (ADR-0027)."""
+"""Bounded EIA imports with independent run identities (ADRs 0027/0039)."""
 
 from collections import Counter
 from datetime import datetime, timedelta
@@ -15,17 +15,26 @@ from gridforecast.ingestion.eia_csv import (
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
     QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
 )
 
 
 PARSER_NAME = "eia930-balance-slice"
 PARSER_VERSION = "1"
+GENERATION_PARSER_NAME = "eia930-balance-ng-slice"
+GENERATION_PARSER_VERSION = "1"
+GENERATION_FIELD = "Net Generation (MW)"
+GENERATION_NUMERIC_CONTRACT = "whole-mw-adr0038-v1"
 SERIES = (
-    ("demand", "D", "Demand (MW)", DemandObservation, "EIA Form 930 reported demand (D), MW."),
+    ("demand", "D", "Demand (MW)", DemandObservation,
+     "EIA Form 930 reported demand (D), MW.", "demand_candidates"),
     ("published_forecast", "DF", "Demand Forecast (MW)", PublishedForecastObservation,
-     "EIA Form 930 archived published demand forecast (DF), MW; issue time unknown."),
+     "EIA Form 930 archived published demand forecast (DF), MW; issue time unknown.", "forecast_candidates"),
+)
+GENERATION_SERIES = (
+    ("aggregate_generation", "NG", GENERATION_FIELD, AggregateGenerationObservation,
+     "EIA Form 930 reported aggregate net generation (NG), MW.", "aggregate_generation_candidates"),
 )
 
 
@@ -72,7 +81,7 @@ def _provenance(package, base_dir):
     return parent, extract
 
 
-def _definitions(create):
+def _definitions(series_specs, create):
     authority = Authority.objects.filter(code="SWPP").first()
     if authority is None:
         if not create:
@@ -80,7 +89,7 @@ def _definitions(create):
         authority = _save(Authority(code="SWPP", name="Southwest Power Pool", operating_clock="America/Chicago"))
     authority.full_clean()
     definitions = {}
-    for family, product, _, _, description in SERIES:
+    for family, product, _, _, description, _ in series_specs:
         series = SeriesDefinition.objects.filter(authority=authority, family=family, product=product).first()
         if series is None:
             if not create:
@@ -119,11 +128,11 @@ def _base_summary(run, parent, extract):
     }
 
 
-def _load_or_verify(package, run, parent, extract, *, create):
-    authority, definitions = _definitions(create)
+def _load_or_verify(package, run, parent, extract, *, series_specs, create):
+    authority, definitions = _definitions(series_specs, create)
     hours = _hours(authority, create)
     represented, source_ids = set(), set()
-    candidate_ids = {product: set() for _, product, _, _, _ in SERIES}
+    candidate_ids = {product: set() for product in definitions}
     invalid = Counter()
     conflicts = set()
     for instant, payload, locator, original_locator in package_rows(package):
@@ -139,7 +148,7 @@ def _load_or_verify(package, run, parent, extract, *, create):
         source_ids.add(record.pk)
         represented.add(instant)
         hour = hours[instant]
-        for _, product, field, model, _ in SERIES:
+        for _, product, field, model, _, _ in series_specs:
             series = definitions[product]
             if create:
                 register_candidate(series=series, authority_hour=hour, source_record=record, source_value_field=field)
@@ -163,23 +172,28 @@ def _load_or_verify(package, run, parent, extract, *, create):
                     conflicts.add((series.pk, hour.pk))
     if set(SourceRecord.objects.filter(import_run=run).values_list("pk", flat=True)) != source_ids:
         raise EIAInputError("reuse_corrupt", "Logical import has extra or missing source records.")
-    for _, product, _, model, _ in SERIES:
+    for _, product, _, model, _, _ in series_specs:
         if set(model.objects.filter(source_record__import_run=run).values_list("pk", flat=True)) != candidate_ids[product]:
             raise EIAInputError("reuse_corrupt", "Logical import has extra or missing typed candidates.")
+    if "NG" in definitions and (
+        DemandObservation.objects.filter(source_record__import_run=run).exists()
+        or PublishedForecastObservation.objects.filter(source_record__import_run=run).exists()
+    ):
+        raise EIAInputError("reuse_corrupt", "Generation import contains demand or forecast candidates.")
     summary = _base_summary(run, parent, extract)
     summary.update(
         source_record_count=len(source_ids), represented_hours=len(represented),
         absent_utc_hours=[instant.isoformat().replace("+00:00", "Z") for instant in sorted(set(hours) - represented)],
-        demand_candidates=len(candidate_ids["D"]), forecast_candidates=len(candidate_ids["DF"]),
         numeric_issue_counts=dict(sorted(invalid.items())),
     )
+    summary.update({count_key: len(candidate_ids[product]) for _, product, _, _, _, count_key in series_specs})
     if create:
         summary["conflicting_key_count"] = len(conflicts)
         return summary
     stored = run.validation_summary
     # Conflict count describes the original load, not later legitimate evidence.
     conflict_count = stored.get("conflicting_key_count") if isinstance(stored, dict) else None
-    if type(conflict_count) is not int or not 0 <= conflict_count <= 336:
+    if type(conflict_count) is not int or not 0 <= conflict_count <= len(hours) * len(definitions):
         raise EIAInputError("reuse_corrupt", "Retained original summary is invalid.")
     summary["conflicting_key_count"] = conflict_count
     if run.record_count != len(source_ids) or json_bytes(stored) != json_bytes(summary):
@@ -188,6 +202,16 @@ def _load_or_verify(package, run, parent, extract, *, create):
 
 
 def import_slice(source, manifest, retrieval, *, base_dir):
+    """Import the original demand and archived forecast slice."""
+    return _import_slice(source, manifest, retrieval, base_dir=base_dir, generation=False)
+
+
+def import_generation_slice(source, manifest, retrieval, *, base_dir):
+    """Import reported aggregate generation under its own logical identity."""
+    return _import_slice(source, manifest, retrieval, base_dir=base_dir, generation=True)
+
+
+def _import_slice(source, manifest, retrieval, *, base_dir, generation):
     """Run outside an outer transaction so status survives load-block rollback."""
     if transaction.get_connection().in_atomic_block:
         raise EIAInputError("outer_transaction", "Run the import executor outside an enclosing transaction.")
@@ -197,10 +221,18 @@ def import_slice(source, manifest, retrieval, *, base_dir):
         "parent_sha256": package.manifest["parent"]["sha256"], "csv_contract": CSV_CONTRACT,
         "locator_contract": LOCATOR, "time_contract": TIME_CONTRACT, "numeric_contract": NUMERIC_CONTRACT,
     }
+    if generation:
+        if GENERATION_FIELD not in package.manifest["csv"]["header"]:
+            raise EIAInputError("csv_header", f"CSV requires the reported {GENERATION_FIELD} column.")
+        configuration.update(product="NG", source_value_field=GENERATION_FIELD,
+                             numeric_contract=GENERATION_NUMERIC_CONTRACT)
+        parser_name, parser_version, series_specs = GENERATION_PARSER_NAME, GENERATION_PARSER_VERSION, GENERATION_SERIES
+    else:
+        parser_name, parser_version, series_specs = PARSER_NAME, PARSER_VERSION, SERIES
     _, digest = configuration_identity(configuration)
     with transaction.atomic():
         parent, extract = _provenance(package, base_dir)
-        identity = dict(artifact=extract, parser_name=PARSER_NAME, parser_version=PARSER_VERSION,
+        identity = dict(artifact=extract, parser_name=parser_name, parser_version=parser_version,
                         configuration_sha256=digest)
         run = ImportRun.objects.filter(**identity).first()
         if run is not None:
@@ -209,12 +241,12 @@ def import_slice(source, manifest, retrieval, *, base_dir):
             run.full_clean()
             if run.status != ImportRun.Status.SUCCEEDED:
                 raise EIAInputError("import_not_reusable", f"Logical run {run.pk} is {run.status}; inspect it; no automatic retry.")
-            return _load_or_verify(package, run, parent, extract, create=False)
+            return _load_or_verify(package, run, parent, extract, series_specs=series_specs, create=False)
         run = _save(ImportRun(**identity, configuration=configuration, status=ImportRun.Status.PENDING,
                               started_at=timezone.now()))
     try:
         with transaction.atomic():
-            summary = _load_or_verify(package, run, parent, extract, create=True)
+            summary = _load_or_verify(package, run, parent, extract, series_specs=series_specs, create=True)
             run.status = ImportRun.Status.SUCCEEDED
             run.finished_at = timezone.now()
             run.record_count = summary["source_record_count"]

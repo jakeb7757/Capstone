@@ -118,7 +118,7 @@ Windows uses `.venv/Scripts/python.exe` with the same arguments. The **48 tests*
 
 | Model | Role |
 |---|---|
-| SeriesDefinition | Authority + family + product; initially D/DF in MW only |
+| SeriesDefinition | Authority + family + product for D, DF, and NG in MW |
 | DemandObservation / PublishedForecastObservation | Separate source-linked candidate revisions for a series/UTC hour |
 | QualityIssue | Retained missing/invalid/precision/conflict/anomaly evidence, including records without a numeric candidate |
 | SelectionDecision | Numbered, append-only explicit reviews with the complete reviewed candidate/issue ID sets |
@@ -166,6 +166,18 @@ Run the **EIA import's six-module 124-test suite** from prototype/ after secret 
 ```
 
 The agent ran all 124 tests on Windows in **13.341s**, OK: 32 new source/lifecycle tests plus prior 92. The suite includes one authentic-bundle acceptance test; other fixtures are explicitly synthetic. The isolated database was migrated from empty and destroyed by Django. Ordinary real import/reimport and an independent parent byte-span/hash audit also passed. No new schema migration or dependency was added. The student supplied scoped answers, explained the deliberate fixture failure and reported a restored **124-test pass in 11.152s**, separately from agent verification. Full generated diff review is confirmed; staged follow-up inspection is confirmed. No weather, persisted analytical metric, HTTP/browser, regression, annual/cross-authority or macOS/Linux importer execution is claimed.
+
+### Import aggregate net generation for the development week
+
+After applying migrations through `0009_aggregate_generation`, use the same EIA development package to load reported `NG`. From `prototype/` on Windows:
+
+```powershell
+.venv/Scripts/python.exe manage.py import_eia_generation_slice
+```
+
+On macOS/Linux, use `.venv/bin/python`. The command accepts the same `--source`, `--manifest`, and `--retrieval` options as `import_eia_slice`. It can run before or after that command. Both share the package artifacts and 168 expected authority-hours. Each records its own logical run and source rows.
+
+The command reads the reported `Net Generation (MW)` field and records the counts of represented hours, candidates, missing or invalid values, and conflicting keys. It creates candidates for later review. The committed slice yields 168 candidates, including 43,941 MW at `2025-07-07T00:00Z` from EIA parent record 216567. A matching repeat verifies the retained records and reports `reused: true`. Failed or inconsistent runs stop for inspection. [ADR-0039](docs/decisions/pr-phase2-aggregate-generation-import/0039-bounded-aggregate-generation-import.md) describes the run identity and lifecycle.
 
 ## Initial electricity selection review
 

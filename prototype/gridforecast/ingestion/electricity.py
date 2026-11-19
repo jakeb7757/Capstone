@@ -1,4 +1,4 @@
-"""Bounded candidate registration, not a source-file importer (ADRs 0024/0025)."""
+"""Electricity candidate registration and exact MW validation (ADRs 0024/0025/0038/0039)."""
 
 import re
 
@@ -56,7 +56,8 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
     Always reload stored parents; cached or caller-mutated evidence is not an input.
     Writes are serialized locally. Locking/uniqueness errors propagate, with rollback.
     """
-    from gridforecast.models import AuthorityHour, SeriesDefinition, SourceRecord
+    from gridforecast.models import AggregateGenerationObservation, AuthorityHour, SeriesDefinition, SourceRecord
+    from gridforecast.models.electricity import AGGREGATE_GENERATION_SOURCE_FIELDS
     from gridforecast.selection import candidate_model
 
     series = SeriesDefinition.objects.get(pk=series.pk)
@@ -73,7 +74,12 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
         or source_value_field not in source_record.raw_payload
     ):
         raise ValidationError({"source_value_field": "Identify an existing named raw field (maximum 128 characters)."})
-    model = candidate_model(series)
+    if series.family == SeriesDefinition.Family.AGGREGATE_GENERATION:
+        if source_value_field not in AGGREGATE_GENERATION_SOURCE_FIELDS:
+            raise ValidationError({"source_value_field": "Identify a reported aggregate generation field."})
+        model = AggregateGenerationObservation
+    else:
+        model = candidate_model(series)
     key = dict(series=series, authority_hour=authority_hour, source_record=source_record)
     existing = model.objects.filter(**key).first()
     try:
