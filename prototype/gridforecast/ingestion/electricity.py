@@ -7,6 +7,9 @@ from django.db import transaction
 from django.utils import timezone
 
 
+CONFLICT_MESSAGE = "Different retained MW values require explicit revision review."
+
+
 class MWValueError(ValueError):
     def __init__(self, code, message):
         self.code = code
@@ -57,11 +60,12 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
     Writes are serialized locally. Locking/uniqueness errors propagate, with rollback.
     """
     from gridforecast.models import (
-        AggregateGenerationObservation, AuthorityHour, FuelGenerationObservation, SeriesDefinition, SourceRecord,
-        TotalInterchangeObservation,
+        AggregateGenerationObservation, AuthorityHour, BilateralInterchangeObservation, FuelGenerationObservation,
+        SeriesDefinition, SourceRecord, TotalInterchangeObservation,
     )
     from gridforecast.models.electricity import (
         AGGREGATE_GENERATION_SOURCE_FIELDS, FUEL_GENERATION_SOURCE_FIELDS, TOTAL_INTERCHANGE_SOURCE_FIELDS,
+        _validate_bilateral_source,
     )
     from gridforecast.selection import candidate_model
 
@@ -91,6 +95,12 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
         if source_value_field not in TOTAL_INTERCHANGE_SOURCE_FIELDS:
             raise ValidationError({"source_value_field": "Identify a reported total interchange field."})
         model = TotalInterchangeObservation
+    elif series.family == SeriesDefinition.Family.BILATERAL_INTERCHANGE:
+        errors = {}
+        _validate_bilateral_source(series, authority_hour, source_record.raw_payload, source_value_field, errors)
+        if errors:
+            raise ValidationError(errors)
+        model = BilateralInterchangeObservation
     else:
         model = candidate_model(series)
     key = dict(series=series, authority_hour=authority_hour, source_record=source_record)
@@ -114,7 +124,5 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
     candidate.full_clean()
     candidate.save()
     if conflicting:
-        _record_issue(
-            **key, code="conflict", message="Different retained MW values require explicit revision review.",
-        )
+        _record_issue(**key, code="conflict", message=CONFLICT_MESSAGE)
     return candidate
