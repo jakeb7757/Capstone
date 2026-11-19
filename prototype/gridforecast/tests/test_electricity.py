@@ -1,19 +1,22 @@
-"""Synthetic exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038)."""
+"""Exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038/0041)."""
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import SimpleTestCase, TestCase
 
+from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, package_rows, read_package
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, FuelGenerationObservation, ImportRun,
     PublishedForecastObservation, QualityIssue, SeriesDefinition, SourceArtifact, SourceRecord,
 )
+from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 
 
 class WholeMWTests(SimpleTestCase):
@@ -453,3 +456,171 @@ class AggregateGenerationTests(ElectricityFixtures):
         self.assertIn("source_value_field", error.exception.message_dict)
         self.assertEqual(AggregateGenerationObservation.objects.count(), 1)
         self.assertFalse(QualityIssue.objects.exists())
+
+
+class FuelGenerationTests(ElectricityFixtures):
+    gas_field = "Net Generation (MW) from Natural Gas"
+    wind_field = "Net Generation (MW) from Wind without Integrated Battery Storage"
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.gas_series = cls.make_series("FUEL_NG")
+        cls.wind_series = cls.make_series("FUEL_WND")
+        cls.battery_series = cls.make_series("FUEL_BAT")
+
+    @classmethod
+    def make_series(cls, product):
+        series = SeriesDefinition(
+            authority=cls.swpp, family=SeriesDefinition.Family.FUEL_GENERATION,
+            product=product, units="MW", description=f"Test series {product}",
+        )
+        series.full_clean()
+        series.save()
+        return series
+
+    def candidate(self, *, field=None, token="100", value_mw=100, series=None, authority_hour=None, source_record=None):
+        field = self.gas_field if field is None else field
+        if source_record is None:
+            source_record = self.make_record(extra={field: token})
+        return FuelGenerationObservation(
+            series=series or self.gas_series, authority_hour=authority_hour or self.hour,
+            source_record=source_record, source_value_field=field, value_mw=value_mw,
+        )
+
+    def test_series_requires_a_known_fuel_product_and_mw_units(self):
+        for family, product, units in [
+            ("fuel_generation", "NG", "MW"),
+            ("fuel_generation", "FUEL_NEW", "MW"),
+            ("fuel_generation", "FUEL_WND", "kW"),
+            ("aggregate_generation", "FUEL_NG", "MW"),
+            ("fuel_generation", "FUEL_NG", "MW"),  # Already exists for SWPP.
+        ]:
+            with self.subTest(family=family, product=product, units=units):
+                series = SeriesDefinition(
+                    authority=self.swpp, family=family, product=product, units=units,
+                    description="Test series",
+                )
+                with self.assertRaises(ValidationError):
+                    series.full_clean()
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    series.save()
+
+    def test_authentic_fuel_candidates_share_the_hour_and_original_source_row(self):
+        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
+        package = read_package(directory / "balance.csv.gz", directory / "records.json", directory / "retrieval.json")
+        start, payload, locator, original_locator = next(package_rows(package))
+        self.assertEqual(start, datetime(2025, 7, 7, tzinfo=UTC))
+        self.assertEqual(original_locator["parent_record"], "216567")
+        published_fields = {
+            field for field in payload
+            if field.startswith("Net Generation (MW) from ") and not field.endswith(("(Imputed)", "(Adjusted)"))
+        }
+        self.assertEqual(len(FUEL_GENERATION_SOURCE_FIELDS), 16)
+        self.assertEqual({bulk for bulk, _ in FUEL_GENERATION_SOURCE_FIELDS.values()}, published_fields)
+
+        extract = package.manifest["extract"]
+        artifact = SourceArtifact.objects.create(sha256=extract["sha256"], byte_size=extract["byte_size"])
+        run = ImportRun.objects.create(
+            artifact=artifact, parser_name="fuel-model-test", parser_version="1",
+            configuration_sha256=configuration_identity({})[1],
+            status=ImportRun.Status.SUCCEEDED, started_at=start, finished_at=start, record_count=1,
+        )
+        record = SourceRecord(import_run=run, locator=locator, raw_payload=payload, original_locator=original_locator)
+        record.full_clean()
+        record.save()
+        hour = AuthorityHour.objects.create(authority=self.swpp, interval_start_utc=start)
+        for series, field, value in (
+            (self.gas_series, self.gas_field, 17636),
+            (self.wind_series, self.wind_field, 5766),
+        ):
+            with self.subTest(product=series.product):
+                candidate = self.candidate(
+                    series=series, authority_hour=hour, source_record=record, field=field, value_mw=value,
+                )
+                candidate.full_clean()
+                candidate.save()
+                candidate.refresh_from_db()
+                self.assertEqual(candidate.value_mw, value)
+                self.assertEqual(candidate.source_record.raw_payload[field], str(value))
+                self.assertEqual(candidate.source_record.original_locator["parent_record"], "216567")
+        self.assertEqual(FuelGenerationObservation.objects.filter(
+            authority_hour=hour, source_record=record,
+        ).count(), 2)
+
+    def test_reported_workbook_values_preserve_sign_and_zero(self):
+        for token, value in [("-17", -17), ("-0.00", 0), ("+0012.000", 12),
+                             (str(-(2**63)), -(2**63)), (str(2**63 - 1), 2**63 - 1)]:
+            with self.subTest(token=token):
+                candidate = self.candidate(series=self.battery_series, field="NG: BAT", token=token, value_mw=value)
+                candidate.full_clean()
+                candidate.save()
+                candidate.refresh_from_db()
+                self.assertEqual(candidate.value_mw, value)
+                self.assertEqual(candidate.source_record.raw_payload["NG: BAT"], token)
+
+    def test_adjusted_imputed_and_aggregate_fields_cannot_be_fuel_values(self):
+        for field in (f"{self.gas_field} (Adjusted)", "Imputed NG Gen", "Net Generation (MW)"):
+            with self.subTest(field=field):
+                candidate = self.candidate(field=field)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("source_value_field", error.exception.message_dict)
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    candidate.save()
+
+    def test_candidate_matches_its_series_hour_source_field_and_raw_value(self):
+        for invalid_field, overrides in [
+            ("series", {"series": self.demand_series}),
+            ("authority_hour", {"authority_hour": self.other_hour}),
+            ("source_value_field", {"field": self.wind_field}),
+            ("source_value_field", {"field": "NG: WND"}),
+            ("source_value_field", {"source_record": self.make_record()}),
+            ("value_mw", {"value_mw": 200}),
+        ]:
+            with self.subTest(invalid_field=invalid_field, overrides=overrides):
+                candidate = self.candidate(**overrides)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn(invalid_field, error.exception.message_dict)
+
+    def test_invalid_source_text_remains_available_without_a_numeric_candidate(self):
+        for token in ("", "-12.5", "broken", str(2**63)):
+            with self.subTest(token=token):
+                candidate = self.candidate(token=token)
+                with self.assertRaises(ValidationError) as error:
+                    candidate.full_clean()
+                self.assertIn("value_mw", error.exception.message_dict)
+                candidate.source_record.refresh_from_db()
+                self.assertEqual(candidate.source_record.raw_payload[self.gas_field], token)
+        self.assertFalse(FuelGenerationObservation.objects.exists())
+
+    def test_equal_and_conflicting_revisions_keep_distinct_sources(self):
+        original = self.candidate()
+        original.full_clean()
+        original.save()
+        duplicate = self.candidate(source_record=original.source_record)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            duplicate.save()
+
+        for value in (100, 101):
+            revision = self.candidate(token=str(value), value_mw=value)
+            revision.full_clean()
+            revision.save()
+        revisions = FuelGenerationObservation.objects.filter(series=self.gas_series, authority_hour=self.hour)
+        self.assertEqual(list(revisions.order_by("pk").values_list("value_mw", flat=True)), [100, 100, 101])
+        self.assertEqual(revisions.values("source_record_id").distinct().count(), 3)
+        self.assertEqual(AuthorityHour.objects.count(), 3)
+
+    def test_candidate_evidence_is_immutable_and_protected(self):
+        candidate = self.candidate()
+        candidate.full_clean()
+        candidate.save()
+        candidate.source_record = self.make_record(extra={self.gas_field: "100"})
+        with self.assertRaises(ValidationError) as error:
+            candidate.full_clean()
+        self.assertIn("source_record_id", error.exception.message_dict)
+        candidate.refresh_from_db()
+        for parent in (candidate.source_record, candidate.authority_hour, candidate.series):
+            with self.subTest(parent=type(parent).__name__), self.assertRaises(ProtectedError):
+                parent.delete()

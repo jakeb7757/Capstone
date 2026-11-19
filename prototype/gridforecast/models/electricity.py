@@ -1,4 +1,4 @@
-"""Separate immutable electricity candidates (ADRs 0005/0006/0024/0025/0038)."""
+"""Separate immutable electricity candidates (ADRs 0005/0006/0024/0025/0038/0041)."""
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -8,6 +8,31 @@ from .provenance import SourceRecord, _reject_evidence_changes, _require_text
 
 
 AGGREGATE_GENERATION_SOURCE_FIELDS = ("Net Generation (MW)", "Net generation")
+FUEL_GENERATION_SOURCE_FIELDS = {
+    f"FUEL_{code}": (f"Net Generation (MW) from {name}", f"NG: {code}")
+    for code, name in (
+        ("COL", "Coal"),
+        ("NG", "Natural Gas"),
+        ("NUC", "Nuclear"),
+        ("OIL", "All Petroleum Products"),
+        ("WAT", "Hydropower Excluding Pumped Storage"),
+        ("PS", "Pumped Storage"),
+        ("SUN", "Solar without Integrated Battery Storage"),
+        ("SNB", "Solar with Integrated Battery Storage"),
+        ("WND", "Wind without Integrated Battery Storage"),
+        ("WNB", "Wind with Integrated Battery Storage"),
+        ("BAT", "Battery Storage"),
+        ("OES", "Other Energy Storage"),
+        ("UES", "Unknown Energy Storage"),
+        ("GEO", "Geothermal"),
+        ("OTH", "Other Fuel Sources"),
+        ("UNK", "Unknown Fuel Sources"),
+    )
+}
+FUEL_GENERATION_PRODUCTS = tuple(FUEL_GENERATION_SOURCE_FIELDS)
+FUEL_GENERATION_REPORTED_FIELDS = tuple(
+    field for fields in FUEL_GENERATION_SOURCE_FIELDS.values() for field in fields
+)
 
 
 class SeriesDefinition(models.Model):
@@ -15,10 +40,14 @@ class SeriesDefinition(models.Model):
         DEMAND = "demand", "Demand"
         PUBLISHED_FORECAST = "published_forecast", "Archived published forecast"
         AGGREGATE_GENERATION = "aggregate_generation", "Aggregate net generation"
+        FUEL_GENERATION = "fuel_generation", "Net generation by fuel"
 
     authority = models.ForeignKey(Authority, on_delete=models.PROTECT)
     family = models.CharField(max_length=20, choices=Family.choices)
-    product = models.CharField(max_length=16, choices=[("D", "D"), ("DF", "DF"), ("NG", "NG")])
+    product = models.CharField(
+        max_length=16,
+        choices=[(product, product) for product in ("D", "DF", "NG", *FUEL_GENERATION_PRODUCTS)],
+    )
     units = models.CharField(max_length=8, choices=[("MW", "MW")])
     description = models.TextField()
 
@@ -32,6 +61,7 @@ class SeriesDefinition(models.Model):
                     models.Q(family="demand", product="D", units="MW")
                     | models.Q(family="published_forecast", product="DF", units="MW")
                     | models.Q(family="aggregate_generation", product="NG", units="MW")
+                    | models.Q(family="fuel_generation", product__in=FUEL_GENERATION_PRODUCTS, units="MW")
                 ),
                 name="series_family_product_valid",
             ),
@@ -41,11 +71,12 @@ class SeriesDefinition(models.Model):
         super().clean()
         errors = {}
         expected = {
-            self.Family.DEMAND: "D",
-            self.Family.PUBLISHED_FORECAST: "DF",
-            self.Family.AGGREGATE_GENERATION: "NG",
+            self.Family.DEMAND: ("D",),
+            self.Family.PUBLISHED_FORECAST: ("DF",),
+            self.Family.AGGREGATE_GENERATION: ("NG",),
+            self.Family.FUEL_GENERATION: FUEL_GENERATION_PRODUCTS,
         }
-        if self.family in expected and self.product != expected[self.family]:
+        if self.family in expected and self.product not in expected[self.family]:
             errors["product"] = "Product must match the series family."
         _require_text(self.description, "description", errors)
         _reject_evidence_changes(
@@ -67,14 +98,20 @@ def _validate_key(series_id, authority_hour_id, errors):
     return series, hour
 
 
-def _validate_observation(instance, family):
+def _validate_observation(instance, family, *, source_fields_by_product=None):
     # Local import keeps model discovery independent of the registration service.
     from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
 
     errors = {}
     series, _ = _validate_key(instance.series_id, instance.authority_hour_id, errors)
-    if series is not None and series.family != family:
-        errors["series"] = "Candidate model must match the series family."
+    if series is not None:
+        if series.family != family:
+            errors["series"] = "Candidate model must match the series family."
+        elif (
+            source_fields_by_product is not None
+            and instance.source_value_field not in source_fields_by_product.get(series.product, ())
+        ):
+            errors["source_value_field"] = "Use a reported source field for the series product."
     _require_text(instance.source_value_field, "source_value_field", errors, identifier=True)
     record = SourceRecord.objects.filter(pk=instance.source_record_id).first()
     if record is not None:
@@ -176,3 +213,38 @@ class AggregateGenerationObservation(models.Model):
 
     def __str__(self):
         return f"Aggregate net generation {self.authority_hour_id}: {self.value_mw} MW"
+
+
+class FuelGenerationObservation(models.Model):
+    """Reported net generation for one fuel in one retained source record."""
+
+    series = models.ForeignKey(SeriesDefinition, on_delete=models.PROTECT)
+    authority_hour = models.ForeignKey(AuthorityHour, on_delete=models.PROTECT)
+    source_record = models.ForeignKey(SourceRecord, on_delete=models.PROTECT)
+    source_value_field = models.CharField(
+        max_length=128,
+        choices=[(field, field) for field in FUEL_GENERATION_REPORTED_FIELDS],
+    )
+    value_mw = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["series", "authority_hour", "source_record"],
+                name="fuel_generation_candidate_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source_value_field__in=FUEL_GENERATION_REPORTED_FIELDS),
+                name="fuel_generation_reported_field",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        _validate_observation(
+            self, SeriesDefinition.Family.FUEL_GENERATION,
+            source_fields_by_product=FUEL_GENERATION_SOURCE_FIELDS,
+        )
+
+    def __str__(self):
+        return f"Fuel generation {self.series_id}, hour {self.authority_hour_id}: {self.value_mw} MW"
