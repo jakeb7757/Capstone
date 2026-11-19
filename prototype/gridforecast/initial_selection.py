@@ -1,4 +1,4 @@
-"""Review the fixed electricity week before selecting it (approved ADR-0028).
+"""Review the fixed electricity week before selecting it (ADRs 0028 and 0040).
 
 Review files describe this local database, not portable approvals. Importers and
 ordinary reads never call this service. Writes use the existing sole ledger.
@@ -16,16 +16,20 @@ from django.db import transaction
 
 from gridforecast.ingestion.eia_csv import END, SCOPE, START
 from gridforecast.models import (
-    Authority, AuthorityHour, DemandObservation, ImportRun,
-    PublishedForecastObservation, QualityIssue, SelectionDecision,
+    Authority, AuthorityHour, ImportRun, QualityIssue, SelectionDecision,
     SeriesDefinition, SourceArtifact, SourceRecord,
 )
+from gridforecast.models.revisions import CANDIDATE_FIELDS
 from gridforecast.selection import record_decision
 
 
 SCHEMA = "gridforecast-initial-electricity-review-v1"
-PRODUCTS = (("D", "demand", DemandObservation),
-            ("DF", "published_forecast", PublishedForecastObservation))
+GENERATION_SCHEMA = "gridforecast-initial-aggregate-generation-review-v1"
+REVIEW_PRODUCTS = {
+    SCHEMA: {"D": SeriesDefinition.Family.DEMAND, "DF": SeriesDefinition.Family.PUBLISHED_FORECAST},
+    GENERATION_SCHEMA: {"NG": SeriesDefinition.Family.AGGREGATE_GENERATION},
+}
+EXPECTED_HOURS = (END - START) // timedelta(hours=1)
 
 
 class InitialSelectionError(ValueError):
@@ -42,13 +46,12 @@ def _instant(value):
     return value.isoformat().replace("+00:00", "Z")
 
 
-def _decision(value):
+def _decision(value, pointer_ids):
     if value is None:
         return None
     return {
         "id": value.pk, "sequence": value.sequence, "outcome": value.outcome,
-        "demand_candidate_id": value.demand_candidate_id,
-        "forecast_candidate_id": value.forecast_candidate_id,
+        **{field: getattr(value, field) for field in pointer_ids},
         "reviewed_evidence": value.reviewed_evidence,
         "reviewer": value.reviewer, "reason": value.reason,
         "decided_at": _instant(value.decided_at),
@@ -77,7 +80,7 @@ def _finish_report(report):
     for entry in entries:
         entry["blockers"] = _blockers(entry)
     report["summary"] = {
-        "expected_hours": 168, "expected_keys": 336,
+        "expected_hours": EXPECTED_HOURS, "expected_keys": len(entries),
         "represented_hours": len({e["interval_start_utc"] for e in entries if e["candidates"]}),
         "represented_keys": sum(bool(e["candidates"]) for e in entries),
         "missing_hour_keys": sum(e["authority_hour_id"] is None for e in entries),
@@ -87,20 +90,23 @@ def _finish_report(report):
         "quality_issue_keys": sum(bool(e["quality_issues"]) for e in entries),
         "prior_decision_keys": sum(bool(e["decision_count"]) for e in entries),
         "blocked_keys": sum(bool(e["blockers"]) for e in entries),
-        "demand_candidates": sum(len(e["candidates"]) for e in entries if e["product"] == "D"),
-        "forecast_candidates": sum(len(e["candidates"]) for e in entries if e["product"] == "DF"),
     }
+    for product, family in REVIEW_PRODUCTS[report["schema_version"]].items():
+        field, _ = CANDIDATE_FIELDS[family]
+        report["summary"][f"{field}s"] = sum(len(e["candidates"]) for e in entries if e["product"] == product)
     return report
 
 
-def _snapshot():
+def _snapshot(schema):
     """Gather all retained alternatives and shared lineage without DB writes."""
+    products = REVIEW_PRODUCTS[schema]
+    pointer_ids = [f"{CANDIDATE_FIELDS[family][0]}_id" for family in products.values()]
     authority = Authority.objects.filter(code="SWPP").first()
     if authority is None:
         raise InitialSelectionError("SWPP is absent; import the bounded EIA package first.")
     authority.full_clean()
     series = {}
-    for product, family, _ in PRODUCTS:
+    for product, family in products.items():
         definition = SeriesDefinition.objects.filter(
             authority=authority, product=product, family=family, units="MW",
         ).first()
@@ -111,13 +117,14 @@ def _snapshot():
     hours = {hour.interval_start_utc: hour for hour in AuthorityHour.objects.filter(
         authority=authority, interval_start_utc__gte=START, interval_start_utc__lt=END,
     )}
-    expected = [START + timedelta(hours=index) for index in range(168)]
+    expected = [START + timedelta(hours=index) for index in range(EXPECTED_HOURS)]
     if set(hours) - set(expected):
         raise InitialSelectionError("Unexpected non-hour spine records in the fixed review window.")
     series_ids = [value.pk for value in series.values()]
     candidates = defaultdict(list)
     record_ids = set()
-    for product, _, model in PRODUCTS:
+    for product, family in products.items():
+        _, model = CANDIDATE_FIELDS[family]
         for candidate in model.objects.filter(
             series=series[product], authority_hour__in=hours.values(),
         ).select_related("source_record__import_run").order_by("pk"):
@@ -153,7 +160,7 @@ def _snapshot():
     entries = []
     for instant in expected:
         hour = hours.get(instant)
-        for product, _, _ in PRODUCTS:
+        for product in products:
             definition = series[product]
             key = (definition.pk, hour.pk if hour else None)
             retained = candidates[(product, key[1])]
@@ -166,10 +173,10 @@ def _snapshot():
                              "quality_issue_ids": [v["id"] for v in quality]},
                 "candidates": retained, "quality_issues": quality,
                 "decision_count": len(history),
-                "latest_decision": _decision(history[0] if history else None),
+                "latest_decision": _decision(history[0] if history else None, pointer_ids),
             })
     return _finish_report({
-        "schema_version": SCHEMA, "scope": dict(SCOPE),
+        "schema_version": schema, "scope": dict(SCOPE),
         "authority": {"id": authority.pk, "code": authority.code, "name": authority.name,
                       "operating_clock": authority.operating_clock},
         "series": [{"id": s.pk, "family": s.family, "product": s.product,
@@ -188,10 +195,10 @@ def _snapshot():
     })
 
 
-def export_review(path):
+def export_review(path, *, schema=SCHEMA):
     """Write a new review file; taking this snapshot approves nothing."""
     with transaction.atomic():
-        report = _snapshot()
+        report = _snapshot(schema)
     data = (json.dumps(report, sort_keys=True, indent=2, ensure_ascii=True,
                        allow_nan=False) + "\n").encode("ascii")
     destination = Path(path)
@@ -217,7 +224,7 @@ def _invalid_constant(value):
     raise InitialSelectionError(f"Invalid JSON constant: {value}")
 
 
-def _read_review(path, digest):
+def _read_review(path, digest, schema):
     if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         raise InitialSelectionError("Supply the reviewed file's 64-character lowercase SHA-256.")
     try:
@@ -231,14 +238,17 @@ def _read_review(path, digest):
                             parse_constant=_invalid_constant)
     except (UnicodeError, ValueError, RecursionError) as error:
         raise InitialSelectionError(f"Invalid review JSON: {error}") from error
-    if not isinstance(report, dict) or report.get("schema_version") != SCHEMA:
+    if not isinstance(report, dict) or report.get("schema_version") != schema:
         raise InitialSelectionError("Unknown review schema; export a supported report.")
     return report
 
 
 def _check_live(report, reviewer, reason):
     """Compare the complete typed tree; only exact original history may replay."""
-    live = _snapshot()
+    schema = report["schema_version"]
+    products = REVIEW_PRODUCTS[schema]
+    pointer_ids = {product: f"{CANDIDATE_FIELDS[family][0]}_id" for product, family in products.items()}
+    live = _snapshot(schema)
     initial = deepcopy(live)
     for entry in initial["entries"]:
         entry["decision_count"] = 0
@@ -259,11 +269,12 @@ def _check_live(report, reviewer, reason):
         if entry["decision_count"] == 0:
             states.append("new")
             continue
-        field = "demand_candidate_id" if entry["product"] == "D" else "forecast_candidate_id"
-        other = "forecast_candidate_id" if entry["product"] == "D" else "demand_candidate_id"
+        field = pointer_ids[entry["product"]]
+        expected_pointers = {key: None for key in pointer_ids.values()}
+        expected_pointers[field] = entry["candidates"][0]["id"]
         if (entry["decision_count"] != 1 or decision["sequence"] != 1
                 or decision["outcome"] != "selected"
-                or decision[field] != entry["candidates"][0]["id"] or decision[other] is not None
+                or any(decision[key] != value for key, value in expected_pointers.items())
                 or _json(decision["reviewed_evidence"]) != _json(entry["evidence"])
                 or decision["reviewer"] != reviewer or decision["reason"] != reason):
             raise InitialSelectionError(
@@ -274,13 +285,13 @@ def _check_live(report, reviewer, reason):
     return live, states[0]
 
 
-def apply_review(path, *, reviewed_sha256, reviewer, reason):
+def apply_review(path, *, reviewed_sha256, reviewer, reason, schema=SCHEMA):
     """Apply only explicitly reviewed bytes, or verify an exact original replay."""
     if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 120:
         raise InitialSelectionError("Supply a nonblank reviewer of at most 120 characters.")
     if not isinstance(reason, str) or not reason.strip():
         raise InitialSelectionError("Supply a nonblank review reason.")
-    report = _read_review(path, reviewed_sha256)
+    report = _read_review(path, reviewed_sha256, schema)
     stored_reason = f"{reason}\nReview SHA-256: {reviewed_sha256}"
     with transaction.atomic():
         live, state = _check_live(report, reviewer, stored_reason)
@@ -290,9 +301,10 @@ def apply_review(path, *, reviewed_sha256, reviewer, reason):
             hours = {h.pk: h for h in AuthorityHour.objects.filter(
                 pk__in=[e["authority_hour_id"] for e in live["entries"]])}
             for entry in live["entries"]:
-                model = DemandObservation if entry["product"] == "D" else PublishedForecastObservation
+                series = definitions[entry["series_id"]]
+                _, model = CANDIDATE_FIELDS[series.family]
                 record_decision(
-                    series=definitions[entry["series_id"]],
+                    series=series,
                     authority_hour=hours[entry["authority_hour_id"]], outcome="selected",
                     reviewed_evidence=entry["evidence"], reason=stored_reason, reviewer=reviewer,
                     candidate=model.objects.get(pk=entry["candidates"][0]["id"]),
@@ -301,5 +313,6 @@ def apply_review(path, *, reviewed_sha256, reviewer, reason):
             _, final_state = _check_live(report, reviewer, stored_reason)
             if final_state != "reused":
                 raise InitialSelectionError("Batch verification failed; all new decisions rolled back.")
+    count = len(live["entries"])
     return {"sha256": reviewed_sha256, "reused": state == "reused",
-            "created_decisions": 336 if state == "new" else 0, "verified_decisions": 336}
+            "created_decisions": count if state == "new" else 0, "verified_decisions": count}

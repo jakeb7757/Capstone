@@ -179,6 +179,22 @@ On macOS/Linux, use `.venv/bin/python`. The command accepts the same `--source`,
 
 The command reads the reported `Net Generation (MW)` field and records the counts of represented hours, candidates, missing or invalid values, and conflicting keys. It creates candidates for later review. The committed slice yields 168 candidates, including 43,941 MW at `2025-07-07T00:00Z` from EIA parent record 216567. A matching repeat verifies the retained records and reports `reused: true`. Failed or inconsistent runs stop for inspection. [ADR-0039](docs/decisions/pr-phase2-aggregate-generation-import/0039-bounded-aggregate-generation-import.md) describes the run identity and lifecycle.
 
+### Review aggregate net generation for the development week
+
+After applying migration `0010_aggregate_generation_selection` and running the generation import, export the 168-key NG review to a new temporary file:
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_generation_selection --export "$env:TEMP/gridforecast-ng-review.json"
+```
+
+Inspect the report's candidate values, locators, import provenance, quality issues, and `blocked_keys`. Each hour needs one candidate from a succeeded import and a clear review history for initial application. Export leaves SQLite unchanged. To apply the review, supply the SHA-256 printed for the inspected file and your own reviewer details:
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_generation_selection --apply "$env:TEMP/gridforecast-ng-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+The command either appends all 168 decisions or rolls back the batch. Keep the original report for exact replay with the same arguments. A matching replay verifies the existing decisions without appending new ones. New evidence or intervening review requires fresh inspection. Agent application to the ordinary database requires explicit authorization of the actual report digest and reviewer details. [ADR-0040](docs/decisions/pr-phase2-aggregate-generation-selection/0040-reviewed-aggregate-generation-selection.md)
+
 ## Initial electricity selection review
 
 [Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:

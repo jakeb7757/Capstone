@@ -1,15 +1,23 @@
-"""Minimal quality evidence and reviewed revision history (ADR-0024)."""
+"""Quality evidence and reviewed revision history (ADRs 0024 and 0040)."""
 
 from django.core.exceptions import ValidationError
 from django.db import models
 
 from .authorities import AuthorityHour
 from .electricity import (
-    DemandObservation, PublishedForecastObservation, SeriesDefinition, _validate_key,
+    AggregateGenerationObservation, DemandObservation, PublishedForecastObservation,
+    SeriesDefinition, _validate_key,
 )
 from .provenance import (
     SourceRecord, _reject_evidence_changes, _require_aware, _require_text,
 )
+
+
+CANDIDATE_FIELDS = {
+    SeriesDefinition.Family.DEMAND: ("demand_candidate", DemandObservation),
+    SeriesDefinition.Family.PUBLISHED_FORECAST: ("forecast_candidate", PublishedForecastObservation),
+    SeriesDefinition.Family.AGGREGATE_GENERATION: ("aggregate_generation_candidate", AggregateGenerationObservation),
+}
 
 
 class QualityIssue(models.Model):
@@ -82,6 +90,9 @@ class SelectionDecision(models.Model):
     forecast_candidate = models.ForeignKey(
         PublishedForecastObservation, on_delete=models.PROTECT, null=True, blank=True,
     )
+    aggregate_generation_candidate = models.ForeignKey(
+        AggregateGenerationObservation, on_delete=models.PROTECT, null=True, blank=True,
+    )
     reviewed_evidence = models.JSONField()
     reason = models.TextField()
     reviewer = models.CharField(max_length=120)
@@ -99,11 +110,16 @@ class SelectionDecision(models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(outcome="selected", demand_candidate__isnull=False, forecast_candidate__isnull=True)
-                    | models.Q(outcome="selected", demand_candidate__isnull=True, forecast_candidate__isnull=False)
+                    models.Q(outcome="selected", demand_candidate__isnull=False,
+                             forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=True)
+                    | models.Q(outcome="selected", demand_candidate__isnull=True,
+                               forecast_candidate__isnull=False, aggregate_generation_candidate__isnull=True)
+                    | models.Q(outcome="selected", demand_candidate__isnull=True,
+                               forecast_candidate__isnull=True, aggregate_generation_candidate__isnull=False)
                     | models.Q(
                         outcome__in=["excluded", "unresolved"],
                         demand_candidate__isnull=True, forecast_candidate__isnull=True,
+                        aggregate_generation_candidate__isnull=True,
                     )
                 ),
                 name="selection_pointer_shape",
@@ -120,11 +136,11 @@ class SelectionDecision(models.Model):
         snapshot_valid = _valid_evidence_snapshot(self.reviewed_evidence)
         if not snapshot_valid:
             errors["reviewed_evidence"] = "Use complete sorted unique positive candidate/quality-issue ID lists."
-        for field, model, family in (
-            ("demand_candidate", DemandObservation, SeriesDefinition.Family.DEMAND),
-            ("forecast_candidate", PublishedForecastObservation, SeriesDefinition.Family.PUBLISHED_FORECAST),
-        ):
-            candidate = model.objects.filter(pk=getattr(self, f"{field}_id")).first()
+        for family, (field, model) in CANDIDATE_FIELDS.items():
+            candidate_id = getattr(self, f"{field}_id")
+            if candidate_id is None:
+                continue
+            candidate = model.objects.filter(pk=candidate_id).first()
             if candidate is not None:
                 if (
                     series is None or series.family != family
@@ -139,7 +155,8 @@ class SelectionDecision(models.Model):
         _reject_evidence_changes(
             self,
             ("series_id", "authority_hour_id", "sequence", "outcome", "demand_candidate_id",
-             "forecast_candidate_id", "reviewed_evidence", "reason", "reviewer", "decided_at"),
+             "forecast_candidate_id", "aggregate_generation_candidate_id", "reviewed_evidence",
+             "reason", "reviewer", "decided_at"),
             errors,
         )
         if errors:

@@ -7,12 +7,26 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 
-from gridforecast.models import DemandObservation, QualityIssue, SelectionDecision
+from gridforecast.models import DemandObservation, QualityIssue, SelectionDecision, SeriesDefinition
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
 from gridforecast.tests.test_electricity import ElectricityFixtures
 
 
 class SelectionTests(ElectricityFixtures):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.generation_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="aggregate_generation", product="NG", units="MW",
+            description="Synthetic aggregate generation",
+        )
+
+    def generation(self, value="100", *, hour=None):
+        return self.register(
+            self.make_record(extra={"Net Generation (MW)": value}),
+            series=self.generation_series, hour=hour, field="Net Generation (MW)",
+        )
+
     def decide(self, candidate=None, *, series=None, hour=None, outcome="selected", **overrides):
         series = series or self.demand_series
         hour = hour or self.hour
@@ -218,6 +232,63 @@ class SelectionTests(ElectricityFixtures):
         series.family = "published_forecast"
         selected, _ = current_selection(series=series, authority_hour=self.hour)
         self.assertEqual(selected.pk, candidate.pk)
+
+    def test_generation_pointer_is_protected_and_has_exact_database_shape(self):
+        candidate = self.generation()
+        demand = self.register()
+        forecast = self.register(series=self.forecast_series)
+        decision = self.decide(candidate, series=self.generation_series)
+        self.assertEqual(decision.aggregate_generation_candidate_id, candidate.pk)
+        self.assertEqual(self.selected(series=self.generation_series), (candidate, "selected"))
+        for fields in ({"aggregate_generation_candidate": None}, {"demand_candidate": demand},
+                       {"forecast_candidate": forecast}, {"outcome": "excluded"}, {"outcome": "unresolved"}):
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                SelectionDecision.objects.filter(pk=decision.pk).update(**fields)
+        with self.assertRaises(ProtectedError):
+            candidate.delete()
+        decision.aggregate_generation_candidate = self.generation()
+        with self.assertRaises(ValidationError) as error:
+            decision.full_clean()
+        self.assertIn("aggregate_generation_candidate_id", error.exception.message_dict)
+
+    def test_generation_rejects_foreign_family_hour_and_ineligible_imports(self):
+        candidate = self.generation()
+        for candidate_to_review, series in (
+            (candidate, self.demand_series), (self.register(), self.generation_series),
+            (self.generation(hour=self.next_hour), self.generation_series),
+        ):
+            with self.subTest(candidate=candidate_to_review, series=series), self.assertRaises(ValidationError):
+                self.decide(candidate_to_review, series=series)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+        self.decide(candidate, series=self.generation_series)
+        for status in ("pending", "failed"):
+            self.import_run.status = status
+            self.import_run.finished_at = None if status == "pending" else self.import_run.started_at
+            self.import_run.save()
+            with self.subTest(status=status):
+                with self.assertRaises(ValidationError):
+                    self.decide(candidate, series=self.generation_series)
+                self.assertEqual(self.selected(series=self.generation_series), (None, "import_not_succeeded"))
+        self.assertEqual(SelectionDecision.objects.count(), 1)
+
+    def test_generation_requires_fresh_complete_review_and_uses_only_the_latest_event(self):
+        series = self.generation_series
+        first = self.generation()
+        original = self.decide(first, series=series)
+        self.generation("+100.0")
+        self.assertEqual(QualityIssue.objects.count(), 0)
+        self.assertEqual(self.selected(series=series), (None, "stale_evidence"))
+        with self.assertRaises(ValidationError):
+            self.decide(first, series=series, reviewed_evidence=original.reviewed_evidence)
+        self.decide(first, series=series)
+        self.issue(series=series)
+        self.assertEqual(self.selected(series=series), (None, "stale_evidence"))
+        for sequence, outcome in ((3, "excluded"), (4, "unresolved")):
+            latest = self.decide(series=series, outcome=outcome)
+            self.assertEqual((latest.sequence, latest.aggregate_generation_candidate_id), (sequence, None))
+            self.assertEqual(self.selected(series=series), (None, outcome))
+        original.refresh_from_db()
+        self.assertEqual(original.aggregate_generation_candidate_id, first.pk)
 
     def test_selected_pairing_preserves_gaps_and_distinct_fallback_hours(self):
         # Both UTC hours convert to Central 01:00, with different offsets.

@@ -1,4 +1,4 @@
-"""Explicit review boundary, all-or-nothing writes and replay (ADR-0028).
+"""Explicit review boundary, all-or-nothing writes and replay (ADRs 0028 and 0040).
 
 Synthetic reviewers below exercise the workflow; they are not human approvals.
 The authentic acceptance test uses the committed source in an isolated database.
@@ -27,7 +27,7 @@ from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, START
 from gridforecast.ingestion.eia_import import import_slice
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
-    Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
+    AggregateGenerationObservation, Authority, AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
     QualityIssue, SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord,
 )
 from gridforecast.selection import current_selection, evidence_snapshot, record_decision
@@ -35,6 +35,12 @@ from gridforecast.selection import current_selection, evidence_snapshot, record_
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def command_summary(command, *arguments):
+    output = io.StringIO()
+    call_command(command, *arguments, stdout=output)
+    return json.loads(output.getvalue())
 
 
 class ReviewFiles:
@@ -59,6 +65,13 @@ class ReviewFiles:
 
     def write(self, report):
         self.path.write_text(json.dumps(report), encoding="utf-8")
+
+    def apply_generation(self, report_path):
+        return command_summary(
+            "review_eia_generation_selection", "--apply", str(report_path),
+            "--reviewed-sha256", digest(report_path),
+            "--reviewer", "Synthetic generation reviewer", "--reason", "Synthetic generation review",
+        )
 
 
 class InitialSelectionTests(ReviewFiles, TestCase):
@@ -384,6 +397,97 @@ class InitialSelectionTests(ReviewFiles, TestCase):
                              "--reviewer", "Synthetic", "--reason", "Synthetic", stdout=io.StringIO())
         self.assertEqual(SelectionDecision.objects.count(), 0)
 
+    def generation_fixture(self):
+        series = SeriesDefinition.objects.create(
+            authority=self.authority, product="NG", family="aggregate_generation", units="MW",
+            description="Synthetic aggregate generation",
+        )
+        field = "Net Generation (MW)"
+        records = SourceRecord.objects.bulk_create([
+            SourceRecord(import_run=self.import_run, locator=f"synthetic-generation:{i}",
+                         original_locator={"row": str(i)}, raw_payload={field: str(140 + i)})
+            for i in range(168)
+        ])
+        AggregateGenerationObservation.objects.bulk_create([
+            AggregateGenerationObservation(series=series, authority_hour=hour, source_record=record,
+                                           source_value_field=field, value_mw=140 + i)
+            for i, (hour, record) in enumerate(zip(self.hours, records, strict=True))
+        ])
+        return series
+
+    def test_generation_reports_are_read_only_complete_and_cannot_cross_workflows(self):
+        self.generation_fixture()
+        self.export()
+        path = self.workspace / "generation.json"
+        with CaptureQueriesContext(connection) as queries:
+            result = command_summary("review_eia_generation_selection", "--export", str(path))
+        self.assertFalse(any(q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "REPLACE"))
+                             for q in queries))
+        self.assertEqual(result["sha256"], digest(path))
+        report = json.loads(path.read_bytes())
+        self.assertEqual(report["schema_version"], initial_selection.GENERATION_SCHEMA)
+        self.assertEqual(report["summary"], result["summary"])
+        self.assertEqual((result["summary"]["expected_keys"], result["summary"]["blocked_keys"],
+                          result["summary"]["aggregate_generation_candidates"]), (168, 0, 168))
+        self.assertEqual([(entry["product"], entry["interval_start_utc"]) for entry in report["entries"]],
+                         [("NG", hour.interval_start_utc.isoformat().replace("+00:00", "Z")) for hour in self.hours])
+        with self.assertRaisesMessage(CommandError, "no overwrite"):
+            command_summary("review_eia_generation_selection", "--export", str(path))
+        self.assertEqual(result["sha256"], digest(path))
+        with self.assertRaisesMessage(CommandError, "Unknown review schema"):
+            self.apply_generation(self.path)
+        with self.assertRaisesMessage(CommandError, "Unknown review schema"):
+            command_summary("review_eia_selection", "--apply", str(path), "--reviewed-sha256", digest(path),
+                            "--reviewer", "Synthetic workflow test", "--reason", "Synthetic reviewed fixture")
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_generation_blocks_changed_digest_stale_evidence_and_quality_issues(self):
+        series = self.generation_fixture()
+        result = command_summary("review_eia_generation_selection", "--export", str(self.path))
+        self.path.write_bytes(self.path.read_bytes() + b"\n")
+        with self.assertRaisesMessage(CommandError, "does not match"):
+            command_summary("review_eia_generation_selection", "--apply", str(self.path),
+                            "--reviewed-sha256", result["sha256"],
+                            "--reviewer", "Synthetic generation reviewer", "--reason", "Synthetic generation review")
+        QualityIssue.objects.create(series=series, authority_hour=self.hours[0], code="anomaly",
+                                    message="Synthetic later NG issue", created_at=timezone.now())
+        with self.assertRaisesMessage(CommandError, "stale"):
+            self.apply_generation(self.path)
+        blocked_report = self.workspace / "blocked.json"
+        summary = command_summary("review_eia_generation_selection", "--export", str(blocked_report))["summary"]
+        self.assertEqual((summary["blocked_keys"], summary["quality_issue_keys"]), (1, 1))
+        with self.assertRaisesMessage(CommandError, "/NG:quality_issues"):
+            self.apply_generation(blocked_report)
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+
+    def test_generation_batch_rolls_back_on_failure_and_refuses_mixed_history(self):
+        series = self.generation_fixture()
+        command_summary("review_eia_generation_selection", "--export", str(self.path))
+        hour = self.hours[0]
+        candidate = AggregateGenerationObservation.objects.get(series=series, authority_hour=hour)
+        calls = 0
+
+        def fail_after_first(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise IntegrityError("Synthetic generation write failure")
+            return record_decision(*args, **kwargs)
+
+        with patch.object(initial_selection, "record_decision", side_effect=fail_after_first):
+            with self.assertRaisesMessage(CommandError, "no partial selection batch"):
+                self.apply_generation(self.path)
+        self.assertEqual((calls, SelectionDecision.objects.count()), (2, 0))
+        event = record_decision(
+            series=series, authority_hour=hour, candidate=candidate, outcome="selected",
+            reviewed_evidence=evidence_snapshot(series=series, authority_hour=hour),
+            reviewer="Synthetic generation reviewer",
+            reason=f"Synthetic generation review\nReview SHA-256: {digest(self.path)}",
+        )
+        with self.assertRaisesMessage(CommandError, "Mixed applied/unapplied batch"):
+            self.apply_generation(self.path)
+        self.assertEqual(list(SelectionDecision.objects.all()), [event])
+
 
 class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
     def test_authentic_week_selected_pairs_replay_import_reuse_and_later_staleness(self):
@@ -427,3 +531,37 @@ class AuthenticInitialSelectionTests(ReviewFiles, TransactionTestCase):
             self.export()
         self.assertFalse(self.path.exists())
         self.assertEqual(Authority.objects.count(), 0)
+
+    def test_authentic_generation_selection_and_replay_preserve_all_168_decisions(self):
+        imported = command_summary("import_eia_generation_slice")
+        self.assertEqual(SelectionDecision.objects.count(), 0)
+        with chdir(self.workspace):
+            result = command_summary("review_eia_generation_selection", "--export", str(self.path))
+        self.assertEqual((result["summary"]["expected_keys"], result["summary"]["blocked_keys"]), (168, 0))
+        report = self.report()
+        anchor = report["entries"][0]
+        raw = next(row for row in report["source_records"] if row["id"] == anchor["candidates"][0]["source_record_id"])
+        self.assertEqual(raw["locator"], "eia930-balance-csv-v1:parent-record:216567")
+        self.assertEqual(raw["raw_payload"]["Net Generation (MW)"], "43941")
+        self.assertEqual(self.apply_generation(self.path), {
+            "sha256": result["sha256"], "reused": False, "created_decisions": 168, "verified_decisions": 168,
+        })
+        series = SeriesDefinition.objects.get(product="NG")
+        for hour in AuthorityHour.objects.order_by("interval_start_utc"):
+            candidate, reason = current_selection(series=series, authority_hour=hour)
+            self.assertEqual(reason, "selected")
+            self.assertEqual(candidate.authority_hour_id, hour.pk)
+        hour = AuthorityHour.objects.get(interval_start_utc=START)
+        selected, _ = current_selection(series=series, authority_hour=hour)
+        self.assertEqual((selected.value_mw, selected.source_record_id), (43941, raw["id"]))
+        before = list(SelectionDecision.objects.order_by("pk").values())
+        self.assertEqual(command_summary("import_eia_generation_slice"), dict(imported, reused=True))
+        self.assertEqual(self.apply_generation(self.path), {
+            "sha256": result["sha256"], "reused": True, "created_decisions": 0, "verified_decisions": 168,
+        })
+        self.assertEqual(list(SelectionDecision.objects.order_by("pk").values()), before)
+        latest_report = self.workspace / "after.json"
+        result = command_summary("review_eia_generation_selection", "--export", str(latest_report))
+        self.assertEqual(result["summary"]["prior_decision_keys"], 168)
+        latest = json.loads(latest_report.read_bytes())["entries"][0]["latest_decision"]
+        self.assertEqual(latest["aggregate_generation_candidate_id"], selected.pk)

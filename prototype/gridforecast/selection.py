@@ -1,22 +1,20 @@
-"""Explicit local revision review and history-derived selection (ADR-0024)."""
+"""Explicit local revision review and history-derived selection (ADRs 0024 and 0040)."""
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from gridforecast.models import (
-    AuthorityHour, DemandObservation, ImportRun, PublishedForecastObservation,
-    QualityIssue, SelectionDecision, SeriesDefinition,
+    AuthorityHour, ImportRun, QualityIssue, SelectionDecision, SeriesDefinition,
 )
-from gridforecast.models.revisions import _valid_evidence_snapshot
+from gridforecast.models.revisions import CANDIDATE_FIELDS, _valid_evidence_snapshot
 
 
 def candidate_model(series):
-    if series.family == SeriesDefinition.Family.DEMAND:
-        return DemandObservation
-    if series.family == SeriesDefinition.Family.PUBLISHED_FORECAST:
-        return PublishedForecastObservation
-    raise ValidationError("Unsupported series family.")
+    try:
+        return CANDIDATE_FIELDS[series.family][1]
+    except KeyError as error:
+        raise ValidationError("Unsupported series family.") from error
 
 
 def evidence_snapshot(*, series, authority_hour):
@@ -51,7 +49,7 @@ def record_decision(*, series, authority_hour, outcome, reviewed_evidence, reaso
         candidate.full_clean()
         if candidate.source_record.import_run.status != ImportRun.Status.SUCCEEDED:
             raise ValidationError({"candidate": "Only succeeded logical imports may be selected."})
-        field = "demand_candidate" if model is DemandObservation else "forecast_candidate"
+        field, _ = CANDIDATE_FIELDS[series.family]
         pointers[field] = candidate
     previous = SelectionDecision.objects.filter(series=series, authority_hour=authority_hour).order_by("-sequence").first()
     decision = SelectionDecision(
@@ -82,10 +80,8 @@ def current_selection(*, series, authority_hour):
         return None, decision.outcome
     if decision.reviewed_evidence != evidence_snapshot(series=series, authority_hour=authority_hour):
         return None, "stale_evidence"
-    candidate = (
-        decision.demand_candidate if series.family == SeriesDefinition.Family.DEMAND
-        else decision.forecast_candidate
-    )
+    field, _ = CANDIDATE_FIELDS[series.family]
+    candidate = getattr(decision, field)
     if candidate is None or candidate.series_id != series.pk or candidate.authority_hour_id != authority_hour.pk:
         return None, "invalid_candidate"
     if candidate.source_record.import_run.status != ImportRun.Status.SUCCEEDED:
