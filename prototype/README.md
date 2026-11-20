@@ -299,7 +299,7 @@ Application verifies the report against live evidence and writes all 1,848 decis
 .venv/Scripts/python.exe manage.py verify_eia_study
 ```
 
-The command verifies hashes, original record locators, and scope. It reports source rows and the 26,280 expected UTC authority-hours for 2025, plus 2,232 December 2024 warm-up hours. The SQLite import below counts reported numeric demand and forecast values separately.
+The command verifies hashes, original record locators, and scope. It reports source rows and the 26,280 expected UTC authority-hours for 2025, plus 2,232 December 2024 warm-up hours. The SQLite imports below count each reported series separately.
 
 To reproduce the package from the original saved acquisition, put the four official 2025 BALANCE/INTERCHANGE CSVs, three BA workbooks, and their seven matching `<filename>.metadata.json` files in one directory. The [package README](data/study/eia-2025/README.md) and [manifest](data/study/eia-2025/manifest.json) describe the source identities and locator formats. Supply a new output directory for a fresh rebuild.
 
@@ -340,6 +340,25 @@ After inspecting the file, replace all three placeholders with its printed SHA-2
 ```
 
 Apply verifies the exact report against live evidence and records the selected candidates in one transaction. Keep the original local report for replay. Repeating the same apply command returns `"reused": true` when the evidence and decision history still match. Any change to either stops replay. If Codex runs apply on the ordinary study database, explicitly authorize the report digest, reviewer, and reason after inspection. Coverage gates and analytical exclusions remain separate from revision selection. [ADR-0052](docs/decisions/pr-phase2-full-study-eia-selection/0052-reviewed-full-study-demand-and-forecast-selection.md)
+
+## Import and review full-study aggregate net generation
+
+From `prototype/`, use the same migrated study database and verified EIA package. These commands load reported `NG` from the two BALANCE CSV extracts and the three workbook supplements, then export an NG-only review to a new file.
+
+```powershell
+.venv/Scripts/python.exe manage.py import_eia_study_generation --settings=config.study_settings
+.venv/Scripts/python.exe manage.py review_eia_study_generation_selection --settings=config.study_settings --export "$env:TEMP/gridforecast-study-generation-review.json"
+```
+
+Use `.venv/bin/python` and a new local report path on macOS or Linux. Pass the same `--package-dir` to both commands when using a verified rebuilt package. The import summary shows source rows, absent hours, numeric candidates, diagnostics, and conflicting keys by authority and period. The frozen snapshot yields 26,209 numeric 2025 candidates and 2,232 warm-up candidates. The roughly 114 MB export contains all 28,512 expected keys, including 71 source-linked reported blanks. Inspect `summary.by_period` for counts and `entries` for each key's proposed disposition and evidence. Export leaves SQLite unchanged.
+
+After inspection, supply the exact printed digest, reviewer name, and reason.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_study_generation_selection --settings=config.study_settings --apply "$env:TEMP/gridforecast-study-generation-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+Apply records the reviewed numeric selections atomically and leaves the reported blanks undecided. A blocked key stops application. Keep the original report and arguments for replay. Matching import and apply reruns return `"reused": true`. If Codex runs apply on the ordinary study database, authorize the inspected digest, reviewer, and reason explicitly. [ADR-0053](docs/decisions/pr-phase2-full-study-aggregate-generation/0053-full-study-aggregate-generation.md)
 
 ## Initial electricity selection review
 

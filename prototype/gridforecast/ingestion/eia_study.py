@@ -36,6 +36,10 @@ DEMAND_FIELDS = {
     "BALANCE": {"D": "Demand (MW)", "DF": "Demand Forecast (MW)"},
     "WORKBOOK": {"D": "Demand", "DF": "Demand forecast"},
 }
+GENERATION_FIELDS = {
+    "BALANCE": {"NG": "Net Generation (MW)"},
+    "WORKBOOK": {"NG": "Net generation"},
+}
 
 
 @dataclass(frozen=True)
@@ -240,7 +244,7 @@ def _build_csv(path, destination, source, acquisition):
     }
 
 
-def _workbook_observations(rows, source, layout, *, demand_rows=None):
+def _workbook_observations(rows, source, layout, *, source_rows=None, source_fields=()):
     _keys(layout, ["contract", "sheet", "epoch", "columns"])
     if (layout["contract"] != WORKBOOK_CONTRACT or layout["sheet"] != HOURLY_SHEET
             or not isinstance(layout["epoch"], str) or layout["epoch"] not in EPOCHS):
@@ -262,9 +266,9 @@ def _workbook_observations(rows, source, layout, *, demand_rows=None):
         hour = workbook_interval_start(cells.get(columns["UTC time"]), layout["epoch"], locator)
         if cells.get(columns["BA"]) != source.authority or not WARMUP_START <= hour < WORKBOOK_END[source.authority]:
             raise EIAInputError("scope_invalid", "Workbook row falls outside the declared supplement.", locator)
-        if demand_rows is not None:
-            fields = ("UTC time", *DEMAND_FIELDS["WORKBOOK"].values())
-            demand_rows.append(StudyDemandRow(
+        if source_rows is not None:
+            fields = ("UTC time", *source_fields)
+            source_rows.append(StudyDemandRow(
                 source.authority, hour, locator,
                 {"source_file": source.name, "worksheet": HOURLY_SHEET, "row": str(number),
                  "cells": {field: f"{columns[field]}{number}" for field in fields}},
@@ -285,7 +289,7 @@ def _build_workbook(path, destination, source, acquisition):
             "artifacts": {source.extract_name: _write_artifact(destination, source.extract_name, raw)}}
 
 
-def _verify_csv(source, layout, raw, mappings, *, demand_rows=None):
+def _verify_csv(source, layout, raw, mappings, *, source_rows=None, source_fields=()):
     _keys(layout, ["contract", "header"])
     if layout["contract"] != CSV_CONTRACT:
         raise EIAInputError("csv_header", "Unsupported CSV contract.", source.name)
@@ -293,6 +297,8 @@ def _verify_csv(source, layout, raw, mappings, *, demand_rows=None):
     _, header, _, _, header_last_line = _first(records, CSV_CONTRACTS[source.family])
     if header != layout["header"]:
         raise EIAInputError("csv_header", "Extract header differs from the manifest.", source.name)
+    if set(source_fields).difference(header):
+        raise EIAInputError("csv_header", "Extract header is missing a reported study field.", source.name)
     reporter_column, time_column = _csv_columns(header)
     mapping_rows = csv_records(io.BytesIO(mappings))
     first = next(mapping_rows, None)
@@ -320,8 +326,8 @@ def _verify_csv(source, layout, raw, mappings, *, demand_rows=None):
         hour = _csv_hour(fields, time_column, locator)
         if reporter not in AUTHORITIES or not TARGET_START <= hour < TARGET_END:
             raise EIAInputError("scope_invalid", "CSV row falls outside the declared study scope.", locator)
-        if demand_rows is not None:
-            demand_rows.append(StudyDemandRow(
+        if source_rows is not None:
+            source_rows.append(StudyDemandRow(
                 reporter, hour, locator,
                 {"source_file": source.name, "extract_record": str(ordinal), "parent_record": str(parent_record),
                  "parent_line_start": str(parent_start), "parent_line_end": str(parent_end)},
@@ -336,13 +342,22 @@ def verify_eia_study(directory):
 
 
 def read_eia_study_demand(directory):
-    """Collect importable rows from the same verified bytes used to report coverage."""
+    """Collect verified BALANCE and workbook rows for D/DF."""
+    return _read_study_sources(directory, DEMAND_FIELDS)
+
+
+def read_eia_study_generation(directory):
+    """Collect verified BALANCE and workbook rows for reported NG."""
+    return _read_study_sources(directory, GENERATION_FIELDS)
+
+
+def _read_study_sources(directory, fields):
     sources = []
-    summary = _verify_study(directory, demand_sources=sources)
+    summary = _verify_study(directory, source_fields=fields, collected_sources=sources)
     return summary, sources
 
 
-def _verify_study(directory, *, demand_sources=None):
+def _verify_study(directory, *, source_fields=None, collected_sources=None):
     directory = Path(directory)
     try:
         manifest_bytes = (directory / MANIFEST_NAME).read_bytes()
@@ -364,20 +379,27 @@ def _verify_study(directory, *, demand_sources=None):
             _keys(entry["artifacts"], names)
             artifacts = [_read_artifact(directory, name, entry["artifacts"][name]) for name in names]
             package_size += sum(entry["artifacts"][name]["byte_size"] for name in names)
-            demand_rows = [] if demand_sources is not None and source.family in DEMAND_FIELDS else None
+            fields = source_fields.get(source.family) if source_fields is not None else None
+            source_rows = [] if fields is not None else None
+            row_fields = fields.values() if fields is not None else ()
             if source.authority:
                 rows = (_json(line) for line in io.BytesIO(artifacts[0]))
-                observations = list(_workbook_observations(rows, source, entry["format"], demand_rows=demand_rows))
+                observations = list(_workbook_observations(
+                    rows, source, entry["format"], source_rows=source_rows,
+                    source_fields=row_fields,
+                ))
             else:
-                observations = list(_verify_csv(source, entry["format"], *artifacts, demand_rows=demand_rows))
+                observations = list(_verify_csv(
+                    source, entry["format"], *artifacts, source_rows=source_rows, source_fields=row_fields,
+                ))
             observed_counts = _counts(observations)
             if json_bytes(entry["rows"]) != json_bytes(observed_counts):
                 raise EIAInputError("count_invalid", "Manifest row counts differ from extract counts.", source.name)
             row_counts[source.name] = observed_counts
             if source.family != "INTERCHANGE":
                 represented_balance_hours.update(observations)
-            if demand_rows is not None:
-                demand_sources.append(StudyDemandSource(source, entry, demand_rows))
+            if source_rows is not None:
+                collected_sources.append(StudyDemandSource(source, entry, source_rows))
     except OSError as error:
         raise EIAInputError("input_unreadable", "Study manifest or artifact could not be read.") from error
     return {"manifest_sha256": sha256(manifest_bytes), "package_bytes": package_size, "source_rows": row_counts,

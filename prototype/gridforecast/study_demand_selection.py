@@ -1,31 +1,54 @@
-"""Digest-bound initial review of the annual EIA D/DF import (ADR-0052)."""
+"""Digest-bound initial review of annual EIA demand, forecast, and generation evidence."""
 
 import hashlib
 import io
 import json
 import re
 from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from django.db import transaction
 from django.utils import timezone
 
-from gridforecast.ingestion.eia_study import AUTHORITIES, read_eia_study_demand
-from gridforecast.ingestion.eia_study_demand import PERIODS, PRODUCTS, verify_study_demand_import
+from gridforecast.ingestion.eia_study import AUTHORITIES, read_eia_study_demand, read_eia_study_generation
+from gridforecast.ingestion.eia_study_demand import (
+    GENERATION_PRODUCTS, PERIODS, PRODUCTS, STUDY_PRODUCTS, verify_study_demand_import, verify_study_generation_import,
+)
 from gridforecast.models import ImportRun, QualityIssue, SelectionDecision, SourceRecord
 from gridforecast.models.revisions import CANDIDATE_FIELDS, _valid_evidence_snapshot
 
 
 SCHEMA = "gridforecast-initial-study-demand-forecast-review-v1"
+GENERATION_SCHEMA = "gridforecast-initial-study-aggregate-generation-review-v1"
 SELECT = "proposed_selection"
 BLANK = "reported_blank"
 BLOCKED = "blocked"
-POINTERS = {product: f"{CANDIDATE_FIELDS[family][0]}_id" for product, (family, _, _) in PRODUCTS.items()}
+POINTERS = {product: f"{CANDIDATE_FIELDS[family][0]}_id" for product, (family, _, _) in STUDY_PRODUCTS.items()}
 ALL_POINTERS = tuple(f"{field}_id" for field, _ in CANDIDATE_FIELDS.values())
 
 
 class StudyDemandSelectionError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class StudyReview:
+    schema: str
+    label: str
+    products: dict
+    read_sources: Callable
+    verify_import: Callable
+
+
+def _demand_review():
+    return StudyReview(SCHEMA, "study D/DF", PRODUCTS, read_eia_study_demand, verify_study_demand_import)
+
+
+def _generation_review():
+    return StudyReview(GENERATION_SCHEMA, "study NG", GENERATION_PRODUCTS,
+                       read_eia_study_generation, verify_study_generation_import)
 
 
 def _scope_filter(definitions):
@@ -36,10 +59,10 @@ def _scope_filter(definitions):
     }
 
 
-def _scoped_evidence(scope, run_ids):
+def _scoped_evidence(scope, run_ids, products):
     candidates, issues = defaultdict(list), defaultdict(list)
     extra_record_ids = set()
-    for product, (_, model, _) in PRODUCTS.items():
+    for product, (_, model, _) in products.items():
         rows = model.objects.filter(**scope).order_by("pk").values(
             "id", "series_id", "authority_hour_id", "value_mw", "source_value_field", "source_record_id",
             "source_record__import_run_id",
@@ -79,25 +102,28 @@ def _disposition(product, candidates, issues, run_ids):
     return BLOCKED
 
 
-def _entries_and_summary(hours, definitions, candidates, issues, run_ids):
+def _entries_and_summary(hours, definitions, candidates, issues, run_ids, products):
     entries = []
     by_period = {}
     dispositions = {SELECT: 0, BLANK: 0, BLOCKED: 0}
     visited_keys = set()
+    reports_pairs = len(products) > 1
     for period, (start, end) in PERIODS.items():
         by_period[period] = {}
         for authority in AUTHORITIES:
-            counts = {"expected_hours": 0, "expected_keys": 0, "pairable_hours": 0, "by_product": {
-                product: {SELECT: 0, BLANK: 0, BLOCKED: 0} for product in PRODUCTS
+            counts = {"expected_hours": 0, "expected_keys": 0, "by_product": {
+                product: {SELECT: 0, BLANK: 0, BLOCKED: 0} for product in products
             }}
+            if reports_pairs:
+                counts["pairable_hours"] = 0
             by_period[period][authority] = counts
             for instant, hour_id in sorted(hours[authority].items()):
                 if not start <= instant < end:
                     continue
                 counts["expected_hours"] += 1
-                counts["expected_keys"] += len(PRODUCTS)
+                counts["expected_keys"] += len(products)
                 pairable = True
-                for product in PRODUCTS:
+                for product in products:
                     series_id = definitions[authority, product]
                     key = (series_id, hour_id)
                     visited_keys.add(key)
@@ -113,7 +139,8 @@ def _entries_and_summary(hours, definitions, candidates, issues, run_ids):
                         "evidence": {"candidate_ids": sorted(row["id"] for row in retained),
                                      "quality_issue_ids": [row["id"] for row in diagnostics]},
                     })
-                counts["pairable_hours"] += pairable
+                if reports_pairs:
+                    counts["pairable_hours"] += pairable
 
     if candidates.keys() - visited_keys or issues.keys() - visited_keys:
         raise StudyDemandSelectionError("Retained evidence links a study series to an incompatible hour.")
@@ -122,12 +149,12 @@ def _entries_and_summary(hours, definitions, candidates, issues, run_ids):
     return entries, summary
 
 
-def _snapshot(package, sources, *, directory, base_dir):
-    runs, hours, definitions = verify_study_demand_import(sources, directory=directory, base_dir=base_dir)
+def _snapshot(package, sources, study, *, directory, base_dir):
+    runs, hours, definitions = study.verify_import(sources, directory=directory, base_dir=base_dir)
     run_ids = {run.pk for run in runs}
     scope = _scope_filter(definitions)
-    candidates, issues, extra_record_ids = _scoped_evidence(scope, run_ids)
-    entries, summary = _entries_and_summary(hours, definitions, candidates, issues, run_ids)
+    candidates, issues, extra_record_ids = _scoped_evidence(scope, run_ids, study.products)
+    entries, summary = _entries_and_summary(hours, definitions, candidates, issues, run_ids, study.products)
 
     records = SourceRecord.objects.filter(import_run_id__in=run_ids)
     if extra_record_ids:
@@ -137,8 +164,8 @@ def _snapshot(package, sources, *, directory, base_dir):
     ).iterator())
     imports = ImportRun.objects.filter(pk__in={row["import_run_id"] for row in source_records} | run_ids)
     report = {
-        "schema_version": SCHEMA, "manifest_sha256": package["manifest_sha256"],
-        "scope": {"authorities": AUTHORITIES, "products": tuple(PRODUCTS),
+        "schema_version": study.schema, "manifest_sha256": package["manifest_sha256"],
+        "scope": {"authorities": AUTHORITIES, "products": tuple(study.products),
                   **{period: [bound.isoformat() for bound in bounds] for period, bounds in PERIODS.items()}},
         "summary": summary,
         "sources": {source.parent.name: {"import_run_id": run.pk, **source.entry}
@@ -177,11 +204,19 @@ def _report_bytes(report):
 
 
 def export_review(path, *, directory, base_dir):
-    package, sources = read_eia_study_demand(directory)
+    return _export_review(path, _demand_review(), directory=directory, base_dir=base_dir)
+
+
+def export_generation_review(path, *, directory, base_dir):
+    return _export_review(path, _generation_review(), directory=directory, base_dir=base_dir)
+
+
+def _export_review(path, study, *, directory, base_dir):
+    package, sources = study.read_sources(directory)
     with transaction.atomic():
-        report, decisions = _snapshot(package, sources, directory=directory, base_dir=base_dir)
+        report, decisions = _snapshot(package, sources, study, directory=directory, base_dir=base_dir)
         if decisions.exists():
-            raise StudyDemandSelectionError("An initial review requires empty study D/DF decision history.")
+            raise StudyDemandSelectionError(f"An initial review requires empty {study.label} decision history.")
     data = _report_bytes(report)
     destination = Path(path)
     try:
@@ -208,7 +243,7 @@ def _selected_entries(report):
     return selected
 
 
-def _verify_history(decisions, selected, reviewer, reason, *, expected_time=None):
+def _verify_history(decisions, selected, reviewer, reason, *, label, expected_time=None):
     rows = decisions.values(
         "series_id", "authority_hour_id", "sequence", "outcome", "reviewed_evidence",
         "reviewer", "reason", "decided_at", *ALL_POINTERS,
@@ -219,7 +254,7 @@ def _verify_history(decisions, selected, reviewer, reason, *, expected_time=None
         key = (row["series_id"], row["authority_hour_id"])
         entry = selected.get(key)
         if entry is None or key in seen:
-            raise StudyDemandSelectionError("Unrelated or intervening study D/DF decision history.")
+            raise StudyDemandSelectionError(f"Unrelated or intervening {label} decision history.")
         seen.add(key)
         pointer = POINTERS[entry["product"]]
         candidate_id = entry["candidates"][0]["id"]
@@ -232,11 +267,11 @@ def _verify_history(decisions, selected, reviewer, reason, *, expected_time=None
                 or any(row[field] != (candidate_id if field == pointer else None) for field in ALL_POINTERS)
                 or row["decided_at"] is None or timezone.is_naive(row["decided_at"])
                 or row["decided_at"] != batch_time):
-            raise StudyDemandSelectionError("Unrelated or intervening study D/DF decision history.")
+            raise StudyDemandSelectionError(f"Unrelated or intervening {label} decision history.")
     if not seen and expected_time is None:
         return False
     if seen != selected.keys():
-        raise StudyDemandSelectionError("Incomplete study D/DF decision history. The batch was not repaired.")
+        raise StudyDemandSelectionError(f"Incomplete {label} decision history. The batch was not repaired.")
     return True
 
 
@@ -255,6 +290,16 @@ def _append_selections(selected, reviewer, reason, decided_at):
 
 
 def apply_review(path, *, directory, base_dir, reviewed_sha256, reviewer, reason):
+    return _apply_review(path, _demand_review(), directory=directory, base_dir=base_dir,
+                         reviewed_sha256=reviewed_sha256, reviewer=reviewer, reason=reason)
+
+
+def apply_generation_review(path, *, directory, base_dir, reviewed_sha256, reviewer, reason):
+    return _apply_review(path, _generation_review(), directory=directory, base_dir=base_dir,
+                         reviewed_sha256=reviewed_sha256, reviewer=reviewer, reason=reason)
+
+
+def _apply_review(path, study, *, directory, base_dir, reviewed_sha256, reviewer, reason):
     if not isinstance(reviewed_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", reviewed_sha256) is None:
         raise StudyDemandSelectionError("Supply the reviewed file's 64-character lowercase SHA-256.")
     if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 120:
@@ -268,22 +313,23 @@ def apply_review(path, *, directory, base_dir, reviewed_sha256, reviewer, reason
     if hashlib.sha256(data).hexdigest() != reviewed_sha256:
         raise StudyDemandSelectionError("Reviewed SHA-256 does not match the file bytes.")
 
-    package, sources = read_eia_study_demand(directory)
+    package, sources = study.read_sources(directory)
     stored_reason = f"{reason}\nReview SHA-256: {reviewed_sha256}"
     with transaction.atomic():
-        report, decisions = _snapshot(package, sources, directory=directory, base_dir=base_dir)
+        report, decisions = _snapshot(package, sources, study, directory=directory, base_dir=base_dir)
         if _report_bytes(report) != data:
             raise StudyDemandSelectionError("Review no longer matches the exact study scope and live evidence.")
         selected = _selected_entries(report)
         count = len(selected)
         summary = report["summary"]
-        reused = _verify_history(decisions, selected, reviewer, stored_reason)
+        reused = _verify_history(decisions, selected, reviewer, stored_reason, label=study.label)
         if not reused:
             decided_at = timezone.now()
             _append_selections(selected, reviewer, stored_reason, decided_at)
             del report, selected
-            final_report, decisions = _snapshot(package, sources, directory=directory, base_dir=base_dir)
+            final_report, decisions = _snapshot(package, sources, study, directory=directory, base_dir=base_dir)
             if _report_bytes(final_report) != data:
                 raise StudyDemandSelectionError("Study evidence changed during application. The batch was rolled back.")
-            _verify_history(decisions, _selected_entries(final_report), reviewer, stored_reason, expected_time=decided_at)
+            _verify_history(decisions, _selected_entries(final_report), reviewer, stored_reason,
+                            label=study.label, expected_time=decided_at)
     return {"sha256": reviewed_sha256, "selected_keys": count, "reused": reused, "summary": summary}

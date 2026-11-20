@@ -1,4 +1,4 @@
-"""Import and verify the five full-study demand and forecast extracts (ADR-0051)."""
+"""Import and verify annual EIA demand, forecast, and aggregate generation evidence."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -14,8 +14,15 @@ from gridforecast.models.provenance import _raw_tree_valid
 from gridforecast.models.revisions import CANDIDATE_FIELDS
 
 from .eia_csv import BALANCE_CONTRACT, NUMERIC_CONTRACT, TIMESTAMP_CONVENTION, EIAInputError, json_bytes
-from .eia_import import PARSER_NAME as DEVELOPMENT_PARSER, SERIES, _require_top_level_import, _save, _series, _verify_summary
-from .eia_study import AUTHORITIES, DEMAND_FIELDS, TARGET_END, TARGET_START, WARMUP_START, _scope, read_eia_study_demand
+from .eia_import import (
+    GENERATION_PARSER_NAME as DEVELOPMENT_GENERATION_PARSER,
+    GENERATION_NUMERIC_CONTRACT, GENERATION_SERIES, PARSER_NAME as DEVELOPMENT_PARSER, SERIES,
+    _require_top_level_import, _save, _series, _verify_summary,
+)
+from .eia_study import (
+    AUTHORITIES, DEMAND_FIELDS, GENERATION_FIELDS, TARGET_END, TARGET_START, WARMUP_START, _scope,
+    read_eia_study_demand, read_eia_study_generation,
+)
 from .electricity import CONFLICT_MESSAGE, MWValueError, parse_whole_mw
 from .identity import configuration_identity
 
@@ -23,10 +30,54 @@ from .identity import configuration_identity
 PARSER_NAME = "eia930-study-demand-forecast"
 PARSER_VERSION = "1"
 PRODUCTS = {product: (family, model, description) for family, product, _, model, description, _ in SERIES}
+GENERATION_PRODUCTS = {
+    product: (family, model, description) for family, product, _, model, description, _ in GENERATION_SERIES
+}
+STUDY_PRODUCTS = PRODUCTS | GENERATION_PRODUCTS
 PERIODS = {"target": (TARGET_START, TARGET_END), "warmup": (WARMUP_START, TARGET_START)}
 ONE_HOUR = timedelta(hours=1)
 IMPORT_ISSUE_CODES = (QualityIssue.Code.MISSING, QualityIssue.Code.INVALID_NUMERIC,
                       QualityIssue.Code.UNSUPPORTED_PRECISION, QualityIssue.Code.CONFLICT)
+
+
+@dataclass(frozen=True)
+class StudyImport:
+    parser_name: str
+    parser_version: str
+    dataset: str
+    pending_label: str
+    required_import: str
+    numeric_contract: str
+    products: dict
+    source_fields: dict
+    development_parsers: tuple[str, ...]
+
+
+GENERATION_IMPORT = StudyImport(
+    parser_name="eia930-study-aggregate-generation",
+    parser_version="1",
+    dataset="eia-study-aggregate-generation",
+    pending_label="study aggregate generation",
+    required_import="full-study aggregate generation package",
+    numeric_contract=GENERATION_NUMERIC_CONTRACT,
+    products=GENERATION_PRODUCTS,
+    source_fields=GENERATION_FIELDS,
+    development_parsers=(DEVELOPMENT_PARSER, DEVELOPMENT_GENERATION_PARSER),
+)
+
+
+def _demand_import():
+    return StudyImport(
+        parser_name=PARSER_NAME,
+        parser_version=PARSER_VERSION,
+        dataset="eia-study-demand-forecast",
+        pending_label="study demand",
+        required_import="full-study demand and forecast package",
+        numeric_contract=NUMERIC_CONTRACT,
+        products=PRODUCTS,
+        source_fields=DEMAND_FIELDS,
+        development_parsers=(DEVELOPMENT_PARSER,),
+    )
 
 
 @dataclass
@@ -44,19 +95,19 @@ class Coverage:
         self.numeric_issues.update(other.numeric_issues)
         self.conflicts.update(other.conflicts)
 
-    def counts(self):
+    def counts(self, products):
         return {
             "source_rows": self.source_rows, "represented_hours": len(self.hours),
-            "candidates": {product: self.candidates[product] for product in PRODUCTS},
+            "candidates": {product: self.candidates[product] for product in products},
             "numeric_issues": {
                 product: {code: count for (key, code), count in self.numeric_issues.items() if product == key}
-                for product in PRODUCTS
+                for product in products
             },
             "conflicting_keys": len(self.conflicts),
         }
 
 
-def _configuration(source):
+def _configuration(source, study):
     parent, entry = source.parent, source.entry
     return {
         "scope": _scope(),
@@ -64,8 +115,8 @@ def _configuration(source):
         "parent_sha256": entry["acquisition"]["parent_sha256"],
         "source_family": parent.family,
         "source_format": entry["format"],
-        "source_fields": DEMAND_FIELDS[parent.family],
-        "numeric_contract": NUMERIC_CONTRACT,
+        "source_fields": study.source_fields[parent.family],
+        "numeric_contract": study.numeric_contract,
         "locator_sha256": None if parent.authority else entry["artifacts"][parent.locator_name]["sha256"],
     }
 
@@ -115,12 +166,12 @@ def _retain_provenance(source, directory, base_dir, *, create):
     return artifacts[parent.extract_name]
 
 
-def _reject_development_database():
-    if ImportRun.objects.filter(parser_name=DEVELOPMENT_PARSER).exists():
+def _reject_development_database(study):
+    if ImportRun.objects.filter(parser_name__in=study.development_parsers).exists():
         raise EIAInputError("development_database", "Use the separate study database with --settings=config.study_settings.")
 
 
-def _spine_and_series(*, create):
+def _spine_and_series(products, *, create):
     hours, definitions = {}, {}
     for code in AUTHORITIES:
         clock = Authority.OperatingClock.FIXED_EST if code == Authority.Code.MISO else Authority.OperatingClock.CENTRAL
@@ -130,7 +181,7 @@ def _spine_and_series(*, create):
                 raise EIAInputError("reuse_corrupt", "Retained authority is absent.", code)
             authority = _save(Authority(code=code, name=Authority.Code(code).label, operating_clock=clock))
         authority.full_clean()
-        for product, (family, _, description) in PRODUCTS.items():
+        for product, (family, _, description) in products.items():
             definitions[code, product] = _series(authority, family, product, description, create).pk
 
         hour_keys = AuthorityHour.objects.filter(
@@ -178,12 +229,12 @@ def _records(source, run, *, create):
     return {locator: entry[0] for locator, entry in retained.items()}
 
 
-def _earlier_values(runs):
+def _earlier_values(runs, products):
     # Later imports may add evidence. Replay the conflict checks using the evidence
     # that precedes this cohort and then process this cohort in package order.
     earlier = defaultdict(set)
     first_run_id = min(run.pk for run in runs)
-    for product, (_, model, _) in PRODUCTS.items():
+    for product, (_, model, _) in products.items():
         values = model.objects.filter(
             source_record__import_run_id__lt=first_run_id,
             source_record__import_run__status=ImportRun.Status.SUCCEEDED,
@@ -195,11 +246,10 @@ def _earlier_values(runs):
     return earlier
 
 
-def _expected_evidence(source, record_ids, hours, definitions, previous):
-    candidates = {product: [] for product in PRODUCTS}
+def _expected_evidence(source, record_ids, hours, definitions, previous, fields):
+    candidates = {product: [] for product in fields}
     issues = []
     coverage = defaultdict(Coverage)
-    fields = DEMAND_FIELDS[source.parent.family]
     for row in source.rows:
         period = "target" if row.hour >= TARGET_START else "warmup"
         stats = coverage[period, row.authority]
@@ -232,8 +282,8 @@ ISSUE_FIELDS = (*KEY_FIELDS, "code", "message")
 
 def _persist_or_verify(run, candidates, issues, *, create):
     related = {"source_record__import_run": run}
-    for product, (_, model, _) in PRODUCTS.items():
-        expected = candidates[product]
+    for product, expected in candidates.items():
+        _, model, _ = STUDY_PRODUCTS[product]
         if create:
             model.objects.bulk_create([model(**dict(zip(CANDIDATE_FIELDS_FOR_LOAD, row, strict=True))) for row in expected])
         elif set(model.objects.filter(**related).values_list(*CANDIDATE_FIELDS_FOR_LOAD)) != set(expected):
@@ -247,23 +297,24 @@ def _persist_or_verify(run, candidates, issues, *, create):
     actual = QualityIssue.objects.filter(**related, code__in=IMPORT_ISSUE_CODES).values_list(*ISSUE_FIELDS)
     if Counter(actual) != Counter(issues):
         raise EIAInputError("reuse_corrupt", "Retained numeric or conflict diagnostics disagree.", f"run:{run.pk}")
-    other_models = {model for _, model in CANDIDATE_FIELDS.values()} - {spec[1] for spec in PRODUCTS.values()}
+    other_models = {model for _, model in CANDIDATE_FIELDS.values()} - {STUDY_PRODUCTS[product][1] for product in candidates}
     if any(model.objects.filter(**related).exists() for model in other_models):
         raise EIAInputError("reuse_corrupt", "Import contains candidates from another family.", f"run:{run.pk}")
 
 
-def _load_or_verify(sources, runs, *, create):
-    hours, definitions = _spine_and_series(create=create)
-    previous = _earlier_values(runs)
+def _load_or_verify(sources, runs, study, *, create):
+    hours, definitions = _spine_and_series(study.products, create=create)
+    previous = _earlier_values(runs, study.products)
     total = defaultdict(Coverage)
     for source, run in zip(sources, runs, strict=True):
         record_ids = _records(source, run, create=create)
-        candidates, issues, coverage = _expected_evidence(source, record_ids, hours, definitions, previous)
+        fields = study.source_fields[source.parent.family]
+        candidates, issues, coverage = _expected_evidence(source, record_ids, hours, definitions, previous, fields)
         _persist_or_verify(run, candidates, issues, create=create)
         summary = {
             "source_record_count": len(record_ids),
             "by_period": {
-                period: {code: coverage[period, code].counts() for code in AUTHORITIES} for period in PERIODS
+                period: {code: coverage[period, code].counts(study.products) for code in AUTHORITIES} for period in PERIODS
             },
         }
         if create:
@@ -282,18 +333,18 @@ def _load_or_verify(sources, runs, *, create):
         expected_hours = (end - start) // ONE_HOUR
         report[period] = {}
         for code in AUTHORITIES:
-            counts = total[period, code].counts()
+            counts = total[period, code].counts(study.products)
             report[period][code] = {**counts, "expected_hours": expected_hours,
                                     "absent_hours": expected_hours - counts["represented_hours"]}
     return report, hours, definitions
 
 
-def _find_runs(sources):
+def _find_runs(sources, study):
     planned = []
     for source in sources:
-        configuration = _configuration(source)
+        configuration = _configuration(source, study)
         _, digest = configuration_identity(configuration)
-        identity = {"parser_name": PARSER_NAME, "parser_version": PARSER_VERSION, "configuration_sha256": digest}
+        identity = {"parser_name": study.parser_name, "parser_version": study.parser_version, "configuration_sha256": digest}
         extract_hash = source.entry["artifacts"][source.parent.extract_name]["sha256"]
         run = ImportRun.objects.filter(artifact__sha256=extract_hash, **identity).first()
         if run is not None:
@@ -306,10 +357,10 @@ def _find_runs(sources):
     return planned
 
 
-def _verify_replay(sources, runs, *, directory, base_dir):
+def _verify_replay(sources, runs, study, *, directory, base_dir):
     for source in sources:
         _retain_provenance(source, directory, base_dir, create=False)
-    return _load_or_verify(sources, runs, create=False)
+    return _load_or_verify(sources, runs, study, create=False)
 
 
 def verify_study_demand_import(sources, *, directory, base_dir):
@@ -317,11 +368,22 @@ def verify_study_demand_import(sources, *, directory, base_dir):
 
     The caller keeps verification and subsequent evidence reads in one transaction.
     """
-    _reject_development_database()
-    runs = [run for _, _, run in _find_runs(sources)]
+    return _verify_study_import(sources, _demand_import(), directory=directory, base_dir=base_dir)
+
+
+def verify_study_generation_import(sources, *, directory, base_dir):
+    """Verify the previously loaded NG cohort without writing."""
+    return _verify_study_import(sources, GENERATION_IMPORT, directory=directory, base_dir=base_dir)
+
+
+def _verify_study_import(sources, study, *, directory, base_dir):
+    _reject_development_database(study)
+    runs = [run for _, _, run in _find_runs(sources, study)]
     if not runs or any(run is None for run in runs):
-        raise EIAInputError("study_import_required", "Import the full-study demand and forecast package first.")
-    _, hours, definitions = _verify_replay(sources, runs, directory=Path(directory), base_dir=Path(base_dir).resolve())
+        raise EIAInputError("study_import_required", f"Import the {study.required_import} first.")
+    _, hours, definitions = _verify_replay(
+        sources, runs, study, directory=Path(directory), base_dir=Path(base_dir).resolve(),
+    )
     return runs, hours, definitions
 
 
@@ -345,19 +407,29 @@ def _failure(runs, error):
 
 
 def import_study_demand(directory, *, base_dir):
+    return _import_study(directory, base_dir=base_dir, study=_demand_import(), read_sources=read_eia_study_demand)
+
+
+def import_study_generation(directory, *, base_dir):
+    return _import_study(
+        directory, base_dir=base_dir, study=GENERATION_IMPORT, read_sources=read_eia_study_generation,
+    )
+
+
+def _import_study(directory, *, base_dir, study, read_sources):
     _require_top_level_import()
     directory = Path(directory)
     base_dir = Path(base_dir).resolve()
-    package, sources = read_eia_study_demand(directory)
+    package, sources = read_sources(directory)
     with transaction.atomic():
-        _reject_development_database()
-        planned = _find_runs(sources)
+        _reject_development_database(study)
+        planned = _find_runs(sources, study)
         existing = sum(run is not None for _, _, run in planned)
         if 0 < existing < len(sources):
             raise EIAInputError("incomplete_cohort", "Only some study import identities are present; inspect before recovery.")
         create = existing == 0
-        if create and ImportRun.objects.filter(parser_name=PARSER_NAME, status=ImportRun.Status.PENDING).exists():
-            raise EIAInputError("import_not_reusable", "A study demand import is pending; inspect it before starting another.")
+        if create and ImportRun.objects.filter(parser_name=study.parser_name, status=ImportRun.Status.PENDING).exists():
+            raise EIAInputError("import_not_reusable", f"A {study.pending_label} import is pending; inspect it before starting another.")
         if create:
             runs = []
             for source, (identity, configuration, _) in zip(sources, planned, strict=True):
@@ -366,16 +438,16 @@ def import_study_demand(directory, *, base_dir):
                                             started_at=timezone.now())))
         else:
             runs = [run for _, _, run in planned]
-            coverage, _, _ = _verify_replay(sources, runs, directory=directory, base_dir=base_dir)
+            coverage, _, _ = _verify_replay(sources, runs, study, directory=directory, base_dir=base_dir)
     if create:
         try:
             with transaction.atomic():
-                _reject_development_database()
-                coverage, _, _ = _load_or_verify(sources, runs, create=True)
+                _reject_development_database(study)
+                coverage, _, _ = _load_or_verify(sources, runs, study, create=True)
         except Exception as error:
             _failure(runs, error)
     return {
-        "dataset": "eia-study-demand-forecast", "status": "succeeded", "reused": not create,
+        "dataset": study.dataset, "status": "succeeded", "reused": not create,
         "manifest_sha256": package["manifest_sha256"], "expected_authority_hours": package["expected_authority_hours"],
         "runs": {source.parent.name: run.pk for source, run in zip(sources, runs, strict=True)},
         "by_period": coverage,
