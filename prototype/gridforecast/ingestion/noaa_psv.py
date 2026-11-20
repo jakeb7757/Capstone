@@ -25,6 +25,11 @@ PUBLIC_HEADERS = {"Content-Type", "Content-Length", "Last-Modified", "ETag"}
 LOCATOR = "ghcnh-psv-v1"
 CONTRACTS = {"source": "ghcnh-ordered-header-v1", "locator": LOCATOR,
              "time": "utc-observation-minute-v1", "numeric": "celsius-tenths-adr0032-v1"}
+PROJECTED_FIELDS_13 = (
+    "STATION", "DATE", "Year", "Month", "Day", "Hour", "Minute",
+    "temperature", "temperature_Measurement_Code", "temperature_Quality_Code",
+    "temperature_Report_Type", "temperature_Source_Code", "temperature_Source_Station_ID",
+)
 
 
 class NOAAInputError(ValueError):
@@ -116,15 +121,16 @@ def decoded(data, expected):
     return checked(result, expected)
 
 
-def point(payload, station, locator=""):
+def point(payload, station, locator="", *, expected_year=2025):
     fields = ("Year", "Month", "Day", "Hour", "Minute")
     try:
         require(payload["STATION"] == station, "station_invalid", "Station differs from declared source.", locator)
         require(all(re.fullmatch(r"[0-9]+", payload[k]) for k in fields),
                 "timestamp_invalid", "UTC components require ASCII decimal text.", locator)
         value = datetime(*(int(payload[k]) for k in fields), tzinfo=UTC)
-        require(value.year == 2025 and payload["DATE"] == value.strftime("%Y-%m-%dT%H:%M:%S"),
-                "timestamp_invalid", "DATE and components must agree as 2025 UTC minutes.", locator)
+        allowed_years = (expected_year,) if isinstance(expected_year, int) else tuple(expected_year)
+        require(value.year in allowed_years and payload["DATE"] == value.strftime("%Y-%m-%dT%H:%M:%S"),
+                "timestamp_invalid", f"DATE and components must agree as {allowed_years} UTC minutes.", locator)
         return value
     except (KeyError, ValueError, OverflowError) as error:
         if isinstance(error, NOAAInputError):
@@ -132,7 +138,7 @@ def point(payload, station, locator=""):
         raise NOAAInputError("timestamp_invalid", "Invalid station/time source fields.", locator) from error
 
 
-def psv_records(data, station):
+def psv_records(data, station, *, expected_year=2025):
     """Yield original record bytes/spans; validate every row, including outside scope."""
     spans = []
 
@@ -150,7 +156,7 @@ def psv_records(data, station):
             spans.clear()
             first, last = previous + 1, reader.line_num
             previous = last
-            locator = f"{LOCATOR}:{station}:2025:parent-record:{ordinal}"
+            locator = f"{LOCATOR}:{station}:{expected_year}:parent-record:{ordinal}"
             if ordinal == 1:
                 fingerprint = hashlib.sha256(b"gridforecast-ghcnh-header-v1\n" +
                     json.dumps(fields, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
@@ -162,8 +168,8 @@ def psv_records(data, station):
             else:
                 require(len(fields) == len(header), "psv_width", "Blank/malformed source record.", locator)
                 payload = dict(zip(header, fields))
-                yield {"payload": payload, "instant": point(payload, station, locator), "raw": raw,
-                       "ordinal": ordinal, "first": first, "last": last}
+                yield {"payload": payload, "instant": point(payload, station, locator, expected_year=expected_year),
+                       "raw": raw, "ordinal": ordinal, "first": first, "last": last}
         require(header is not None, "psv_header", "The source is empty.")
     except (csv.Error, UnicodeError) as error:
         raise NOAAInputError("psv_invalid", "Malformed or non-UTF-8 PSV source.") from error

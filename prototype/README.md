@@ -481,6 +481,27 @@ Offline reconstruction is separate from normal import:
 
 Inputs are the three original `GHCNh_<GHCNH-ID>_2025.psv` and `homr-<ICAO>.json` responses (for example, `homr-KOKC.json`), each with its original `.retrieval.json` sidecar, and explicit six-source expected identities. Exact filenames/sidecar schemas and accepted stations are defined in [noaa_psv.py](gridforecast/ingestion/noaa_psv.py). Construction preserves all in-window byte spans, checks all parent records, rejects changed hashes/ambiguous mappings and refuses conflicting output overwrites. The package includes its exact source identities, citations and new retrieval times. Missing original bytes stop exact reconstruction; do not substitute another vintage silently. Final full-study acquisition/orchestration remains separate work.
 
+## Build, verify, and import full-study NOAA weather
+
+[Approved ADR-0056](docs/decisions/pr-phase2-noaa-study-package-import/0056-full-study-noaa-package-selection-and-proxies.md) freezes the 13-station GHCNh v1.1 weather inputs across SWPP (`KOKC`, `KICT`, `KOMA`, backup `KAMA`), MISO (`KMSP`, `KDTW`, `KMSY`, backup `KIND`), and ERCO (`KDFW`, `KIAH`, `KSAT`, `KMAF`, backup `KAUS`) for December 2024 warm-up (`15,342` rows) and 2025 (`169,465` rows = `184,807` total rows) in [data/study/noaa-2025/](data/study/noaa-2025/README.md) (`14,590,247` stored bytes).
+
+From `prototype/`, verify the frozen package offline or load it into the study database without downloading external sources:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py verify_noaa_study
+.\.venv\Scripts\python.exe manage.py migrate --settings=config.study_settings --noinput
+.\.venv\Scripts\python.exe manage.py import_noaa_study --settings=config.study_settings
+.\.venv\Scripts\python.exe manage.py import_noaa_study --settings=config.study_settings
+```
+
+On macOS or Linux, use `.venv/bin/python`. `import_noaa_study` writes all 26 station-year `ImportRun` cohorts in batched transactions, projecting `SourceRecord.raw_payload` to the 13 temperature-contract fields while preserving `raw_sha256` (exact original 329-column PSV row digest) and parent line spans in `original_locator`. Repeating `import_noaa_study` verifies every retained raw record, locator, `WeatherObservation`, and run summary and returns `"reused": true`. Import creates zero weather selection decisions (`WeatherSelectionDecision`). To reconstruct the frozen package from verified saved parents and HOMR caches:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py build_noaa_study --psv-dir "<saved-26-psv-dir>" --homr-dir "<swpp-homr-dir>" --homr-dir "<remaining-10-homr-dir>" --output-dir "<new-output-dir>"
+```
+
+CC0-1.0 attribution, acquisition timestamps, and coverage/airport-proxy caveats stay documented in [data/study/noaa-2025/README.md](data/study/noaa-2025/README.md). Annual weather selection, ERCO 4-primary/min-3 migration, and 3-authority proxy construction remain subsequent work under [ADR-0056](docs/decisions/pr-phase2-noaa-study-package-import/0056-full-study-noaa-package-selection-and-proxies.md).
+
 ## Review weather station-hour choices (W3 increment A)
 
 After importing the EIA/NOAA development packages, export weather evidence without selecting it:

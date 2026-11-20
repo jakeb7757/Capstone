@@ -1,0 +1,1777 @@
+{
+  "contracts": {
+    "locator": "ghcnh-psv-v1",
+    "numeric": "celsius-tenths-adr0032-v1",
+    "payload_projection": "ghcnh-temperature-13-fields-v1",
+    "source": "ghcnh-ordered-header-v1",
+    "time": "utc-observation-minute-v1"
+  },
+  "psvs": {
+    "USW00003927_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12258321",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"f7a504e48181dda705f07bb9bf28063a\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:02:22 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12258321,
+        "parent_sha256": "7905ecca7fe71165c95416da232d7555f9a6c0ddeca7ffd729efc146e7e503be",
+        "retrieved_at_utc": "2026-10-27T13:04:29+00:00",
+        "saved_metadata_sha256": "f6091ed88cf03847e61af65b454dd1ce3bb8e5de40f7dd9563b36ec4edee2520",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00003927_2024.psv"
+      },
+      "artifacts": {
+        "KDFW_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 26070,
+            "sha256": "a6ecf05befb8f37a193e3d0de04e39996023e0daf6f6490c5bb1493940184d5c"
+          },
+          "stored": {
+            "byte_size": 4913,
+            "sha256": "318c43a53d258fd8dce85cb87b4ac18ae30c828335db92cbb38a1e70c8ceea01"
+          }
+        },
+        "KDFW_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1092115,
+            "sha256": "78f6d65b15c5021ccce2cbff8f562027be9386ac3ec5d45a5ed1fc265f71a640"
+          },
+          "stored": {
+            "byte_size": 94984,
+            "sha256": "46d26b8da5b308a34751029c534fbe3a3e6d1766ca3bf413a667887e03f93228"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KDFW",
+      "parent": {
+        "byte_size": 12258321,
+        "sha256": "7905ecca7fe71165c95416da232d7555f9a6c0ddeca7ffd729efc146e7e503be"
+      },
+      "rows": 1179,
+      "station": "USW00003927",
+      "year": 2024
+    },
+    "USW00003927_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11394794",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"315cbc7bdddcd92089b38535a209cefd\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:47:12 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11394794,
+        "parent_sha256": "ce8636f8a0f2a59a1d0e60f3033e0f5f535b3dcba66d83bbba6eea4957e667c7",
+        "retrieved_at_utc": "2026-10-27T13:04:29+00:00",
+        "saved_metadata_sha256": "2a17661436897003910519b9480157c5867928be74426679d1363c18c0b4eb23",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00003927_2025.psv"
+      },
+      "artifacts": {
+        "KDFW_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 265057,
+            "sha256": "a1a43cdbe2f5a217d43be35a0e69ef32e1827f6f2a88ada5054f27525a4a0ce9"
+          },
+          "stored": {
+            "byte_size": 38740,
+            "sha256": "4a1055e91994566210dea530d52559bcda3b30fa6d9fb0863e71f15b31d39ed9"
+          }
+        },
+        "KDFW_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11394794,
+            "sha256": "ce8636f8a0f2a59a1d0e60f3033e0f5f535b3dcba66d83bbba6eea4957e667c7"
+          },
+          "stored": {
+            "byte_size": 951424,
+            "sha256": "48ff2a4fa1fe09e6da4420958bd861f302700af13689e42bf1536c9a47f7d256"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KDFW",
+      "parent": {
+        "byte_size": 11394794,
+        "sha256": "ce8636f8a0f2a59a1d0e60f3033e0f5f535b3dcba66d83bbba6eea4957e667c7"
+      },
+      "rows": 12892,
+      "station": "USW00003927",
+      "year": 2025
+    },
+    "USW00003928_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12054804",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"452a5258b534c347cb8d0900f78bcc1a\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:02:33 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12054804,
+        "parent_sha256": "fee620c6d9dde744798e56288fdaf2cf31a006d21394f2ccc29b6a32ca775cc4",
+        "retrieved_at_utc": "2026-10-27T13:04:05+00:00",
+        "saved_metadata_sha256": "88fb0270cda3c048870674d479e42d2253e23f89b46045c9d68524c014d261f8",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00003928_2024.psv"
+      },
+      "artifacts": {
+        "KICT_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 24690,
+            "sha256": "7ade82d99533d66c1c4ed64b5d51fadcadfb1399a9b550fec70dc117c4c897f3"
+          },
+          "stored": {
+            "byte_size": 5613,
+            "sha256": "eaf1c5af968d26524eeffad673df03f6df989aab238c33d2b5ebf7cadb1c146d"
+          }
+        },
+        "KICT_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 987384,
+            "sha256": "3441fb35d4a362df6f460e281421bc8fbb4abfa4abff6bbee8e5f74648b8d34b"
+          },
+          "stored": {
+            "byte_size": 84562,
+            "sha256": "95d26a47dfbe011f95827eb0b7b755d9b5814237fa61a1f77d168dafc18545e7"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KICT",
+      "parent": {
+        "byte_size": 12054804,
+        "sha256": "fee620c6d9dde744798e56288fdaf2cf31a006d21394f2ccc29b6a32ca775cc4"
+      },
+      "rows": 1119,
+      "station": "USW00003928",
+      "year": 2024
+    },
+    "USW00003928_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11582511",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"aceb5fabc104c5d12f4b9988f33a15d7\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:47:13 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11582511,
+        "parent_sha256": "f9f96a8a8fb0416c3dd49ea5321e2a71f82d63f4aea2b5876811f80b7e1a1357",
+        "retrieved_at_utc": "2026-10-27T13:04:10+00:00",
+        "saved_metadata_sha256": "db998a182179c01f9a07f2c60758fac3b2c0b5c4ad041c4f0f9e988b01343bd5",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00003928_2025.psv"
+      },
+      "artifacts": {
+        "KICT_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 271417,
+            "sha256": "55919a023624dbd33f634536516d301e9a9d4afb796fababf6bce2350c0283df"
+          },
+          "stored": {
+            "byte_size": 39492,
+            "sha256": "9d20a53a8d6038aed773d00a579779fd14f51cf475770f55c8bcfcdbd5c96e32"
+          }
+        },
+        "KICT_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11582511,
+            "sha256": "f9f96a8a8fb0416c3dd49ea5321e2a71f82d63f4aea2b5876811f80b7e1a1357"
+          },
+          "stored": {
+            "byte_size": 991249,
+            "sha256": "30bba16490df09c7594d794db4d9d185ce1aea300307db0042e47e0fdee9b530"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KICT",
+      "parent": {
+        "byte_size": 11582511,
+        "sha256": "f9f96a8a8fb0416c3dd49ea5321e2a71f82d63f4aea2b5876811f80b7e1a1357"
+      },
+      "rows": 13157,
+      "station": "USW00003928",
+      "year": 2025
+    },
+    "USW00012916_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "13369402",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"7c7d0089335ef8eb76a671ef8f856fe7\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:06:59 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 13369402,
+        "parent_sha256": "6a9539ed990fcca8a1d6cec88d355bd33078d0b02150fd760e931b33d6ab65ad",
+        "retrieved_at_utc": "2026-10-27T13:04:23+00:00",
+        "saved_metadata_sha256": "358b69cd203b3df7e6bf26651ce9594f1dcc216050778f8d5bad219e0c498fa3",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00012916_2024.psv"
+      },
+      "artifacts": {
+        "KMSY_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 27266,
+            "sha256": "6a45f289ef9670bb5db3745d27c35bdb8004d9f7e1593ec4a61b179755ea57b1"
+          },
+          "stored": {
+            "byte_size": 6212,
+            "sha256": "b100c086834750a20408a7ba03b9342b7bdbd613295f7759004b16039bf8e55e"
+          }
+        },
+        "KMSY_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1129633,
+            "sha256": "a231017adc4287776c86f11eb68cd325765e2f38802ef15d9674a8118555d091"
+          },
+          "stored": {
+            "byte_size": 96503,
+            "sha256": "9fdc1965735e7e0fe25c7ed30c6e66cd56fd8947ed1f04bca68ab97ff2da43d8"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KMSY",
+      "parent": {
+        "byte_size": 13369402,
+        "sha256": "6a9539ed990fcca8a1d6cec88d355bd33078d0b02150fd760e931b33d6ab65ad"
+      },
+      "rows": 1231,
+      "station": "USW00012916",
+      "year": 2024
+    },
+    "USW00012916_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11911731",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"be1ba5cb9b7bff1490beb83874153c87\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:49:31 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11911731,
+        "parent_sha256": "b79c010b01267d1692c71a97ad5a6612eeef7437926b91109a588b1ac1272b13",
+        "retrieved_at_utc": "2026-10-27T13:04:24+00:00",
+        "saved_metadata_sha256": "c91e94d7a1df113d9a3179b6f9c7fedd4df49dec6fa85f7c582cd425dece1ec5",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00012916_2025.psv"
+      },
+      "artifacts": {
+        "KMSY_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 275761,
+            "sha256": "c66b9f2b195eb32a75cc15e0c002899476faf9e9a682722ae8b50aef177fab67"
+          },
+          "stored": {
+            "byte_size": 40004,
+            "sha256": "e7da2091f9c61f13b1a37e7234aa8f69a6ffaa8e95ee9d2250fe093e756404d3"
+          }
+        },
+        "KMSY_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11911731,
+            "sha256": "b79c010b01267d1692c71a97ad5a6612eeef7437926b91109a588b1ac1272b13"
+          },
+          "stored": {
+            "byte_size": 994060,
+            "sha256": "40e08dcf5ed66ce67f422b7a9d55e97f2f580b1ba79f5f1b366436ebcae0b1f0"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KMSY",
+      "parent": {
+        "byte_size": 11911731,
+        "sha256": "b79c010b01267d1692c71a97ad5a6612eeef7437926b91109a588b1ac1272b13"
+      },
+      "rows": 13338,
+      "station": "USW00012916",
+      "year": 2025
+    },
+    "USW00012921_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12714155",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"88c419f3e828a7565c2dd8a61360e4d3\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:06:52 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12714155,
+        "parent_sha256": "ad7f77692a21786dc7df438fc8e5e2715b03a52fb75b47a7e49efba2fcd72891",
+        "retrieved_at_utc": "2026-10-27T13:04:35+00:00",
+        "saved_metadata_sha256": "1dd19503c1159d9e6937e6dfc0958bb79c879daa63efc8a968715ccac7d8c852",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00012921_2024.psv"
+      },
+      "artifacts": {
+        "KSAT_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 26346,
+            "sha256": "73599bc26c46b806cb6237d45426cbc99ddfd04fc2d34bbb31382c4c509c1c66"
+          },
+          "stored": {
+            "byte_size": 5331,
+            "sha256": "2aef396589e1a991e40d28265f715d7d16a0a3fa4125d8059b2d758ba3f2b60a"
+          }
+        },
+        "KSAT_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1095254,
+            "sha256": "c977137f08eb957c4f16f8a81b8635a2694f4248c041dd361f5568cdea013a49"
+          },
+          "stored": {
+            "byte_size": 91916,
+            "sha256": "a67f0625c67224aef79ef29d7eeee56cd5d94fe383cfeeccc7b3935a9efc3474"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KSAT",
+      "parent": {
+        "byte_size": 12714155,
+        "sha256": "ad7f77692a21786dc7df438fc8e5e2715b03a52fb75b47a7e49efba2fcd72891"
+      },
+      "rows": 1191,
+      "station": "USW00012921",
+      "year": 2024
+    },
+    "USW00012921_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11690529",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"a370a8077ed478e5c833c992b530dd97\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:49:29 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11690529,
+        "parent_sha256": "f8dfc71c545dfc24adbe81bebf5a96ba16764e7e252a908a21c8adc572255b06",
+        "retrieved_at_utc": "2026-10-27T13:04:38+00:00",
+        "saved_metadata_sha256": "bdb5c7563ee59aa5607d235b2def485915984e04ba916b608513b3c567c81d97",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00012921_2025.psv"
+      },
+      "artifacts": {
+        "KSAT_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 273625,
+            "sha256": "4fb3f60f3188b44a67232b83e709cfa624e779b0a936fbfe161fd72054343bac"
+          },
+          "stored": {
+            "byte_size": 39753,
+            "sha256": "fc8254433789168334c84cb98d591797486c2f6a27a157cb68f15d01553e95d2"
+          }
+        },
+        "KSAT_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11690529,
+            "sha256": "f8dfc71c545dfc24adbe81bebf5a96ba16764e7e252a908a21c8adc572255b06"
+          },
+          "stored": {
+            "byte_size": 971428,
+            "sha256": "72325c616401f69bb026e497dca2baf2d7da96af2b277548d348e12e9e642e30"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KSAT",
+      "parent": {
+        "byte_size": 11690529,
+        "sha256": "f8dfc71c545dfc24adbe81bebf5a96ba16764e7e252a908a21c8adc572255b06"
+      },
+      "rows": 13249,
+      "station": "USW00012921",
+      "year": 2025
+    },
+    "USW00012960_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12565818",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"e7be87cfb2b5b98729acc69b2127f8eb\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:07:07 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12565818,
+        "parent_sha256": "6063f5ae7fb401ebf11c4ad5875be6735b61cbb183d1acade1a1dd634178ccbc",
+        "retrieved_at_utc": "2026-10-27T13:04:33+00:00",
+        "saved_metadata_sha256": "f5138c0a6b57f73539fafe94e7c91bbb848db7420c9d66e8b00c69f2193df909",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00012960_2024.psv"
+      },
+      "artifacts": {
+        "KIAH_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 26070,
+            "sha256": "33c6e25d6d9ad4f9d7685b9bf367bcb042c5b5e98479e1e55b4cbc311666a92e"
+          },
+          "stored": {
+            "byte_size": 5180,
+            "sha256": "79df99358b748dd76d313c3edd4f0f8849ceac06efa6e99d38f1c5643723b786"
+          }
+        },
+        "KIAH_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1117120,
+            "sha256": "bd37661aeac1083f0489bbfbda5735ab68fe43f27ed690c5e49c4c78bc827add"
+          },
+          "stored": {
+            "byte_size": 99005,
+            "sha256": "3a9980f7f5432ced125219011272b29f4fc2e389d076e9df1b595bdd3cac1eb9"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KIAH",
+      "parent": {
+        "byte_size": 12565818,
+        "sha256": "6063f5ae7fb401ebf11c4ad5875be6735b61cbb183d1acade1a1dd634178ccbc"
+      },
+      "rows": 1179,
+      "station": "USW00012960",
+      "year": 2024
+    },
+    "USW00012960_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11508585",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"f7c8cc3820b06698f0b458784801c3ad\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:49:16 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11508585,
+        "parent_sha256": "f4f890a1619928eb3575a258e5415d934907e84afb774f9407da826410fa7d0b",
+        "retrieved_at_utc": "2026-10-27T13:04:41+00:00",
+        "saved_metadata_sha256": "6c4248af94ede32eb658394a7c6a10404f3c5a4006ece400219a1ed0788efeae",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00012960_2025.psv"
+      },
+      "artifacts": {
+        "KIAH_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 262057,
+            "sha256": "98520a167280ed37f44179ae170f56c294e6b2c5b0cdaf72b702fcf697ea9de5"
+          },
+          "stored": {
+            "byte_size": 38389,
+            "sha256": "a7df1f03bfff8f337bea80ac63fa71b91a861c47e595e1411784c85ac25a0220"
+          }
+        },
+        "KIAH_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11508585,
+            "sha256": "f4f890a1619928eb3575a258e5415d934907e84afb774f9407da826410fa7d0b"
+          },
+          "stored": {
+            "byte_size": 950158,
+            "sha256": "6f79a67a870dd506804d3605b4458b9c73f15b4bef72bf4084a749643bb2c1c2"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KIAH",
+      "parent": {
+        "byte_size": 11508585,
+        "sha256": "f4f890a1619928eb3575a258e5415d934907e84afb774f9407da826410fa7d0b"
+      },
+      "rows": 12767,
+      "station": "USW00012960",
+      "year": 2025
+    },
+    "USW00013904_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "10314780",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"6a81d6f1726dfa0242e164ea46043436\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:08:24 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 10314780,
+        "parent_sha256": "b72866b76ad473a0c8ddcdc4ffb85e11d102906b2a0c434e71187779cf3e8381",
+        "retrieved_at_utc": "2026-10-27T13:04:44+00:00",
+        "saved_metadata_sha256": "8db3b0b811bcdddeb3aeac40d156a53ecf05eb6406cb39287abd19399d3e7c57",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00013904_2024.psv"
+      },
+      "artifacts": {
+        "KAUS_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 19656,
+            "sha256": "5db90adcec092608bee1e2a97a464bd63e2079f3e7e241f445d02153284081bf"
+          },
+          "stored": {
+            "byte_size": 4459,
+            "sha256": "78b3be41ccfbef976021904bd51c24f4c1badeb0afbd33517e5bdccce33b08b1"
+          }
+        },
+        "KAUS_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 910996,
+            "sha256": "1a3eee54d89104108bbfb223e285450e340c429ec80dce4a0109ae6bcd482075"
+          },
+          "stored": {
+            "byte_size": 75148,
+            "sha256": "14f07a638a790f794c1d030895a52a073f7b4071c1a280847985f2866876d72d"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KAUS",
+      "parent": {
+        "byte_size": 10314780,
+        "sha256": "b72866b76ad473a0c8ddcdc4ffb85e11d102906b2a0c434e71187779cf3e8381"
+      },
+      "rows": 940,
+      "station": "USW00013904",
+      "year": 2024
+    },
+    "USW00013904_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "9491078",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"53997376102e45a9457aab76b9ceb74e\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:49:38 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 9491078,
+        "parent_sha256": "7bee3481f9b642e1e7b9228c71b957395d101260eaef1f188080b633303f636e",
+        "retrieved_at_utc": "2026-10-27T13:04:46+00:00",
+        "saved_metadata_sha256": "af0cb23f3cdf95923a8e3dc4977d7cfa2b461dbaac9da55630b215f6ae7adaa2",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00013904_2025.psv"
+      },
+      "artifacts": {
+        "KAUS_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 204577,
+            "sha256": "199e6773518619abd67423703c0d162afb4a74ac05d2719cc70fde5355e55f2d"
+          },
+          "stored": {
+            "byte_size": 31451,
+            "sha256": "6a4e35fd5aae961f4096800df02addb80dc93fa2953f4885e76957bb3ab975f7"
+          }
+        },
+        "KAUS_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 9491078,
+            "sha256": "7bee3481f9b642e1e7b9228c71b957395d101260eaef1f188080b633303f636e"
+          },
+          "stored": {
+            "byte_size": 763193,
+            "sha256": "c78875ba55494eb9c819a6e364a120d601998bd8c917b9db72339a08b4e6c20e"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KAUS",
+      "parent": {
+        "byte_size": 9491078,
+        "sha256": "7bee3481f9b642e1e7b9228c71b957395d101260eaef1f188080b633303f636e"
+      },
+      "rows": 10372,
+      "station": "USW00013904",
+      "year": 2025
+    },
+    "USW00013967_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12415421",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"66289ba8ea7f92f61dfa4820092e4bb8\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:08:18 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12415421,
+        "parent_sha256": "a745521c32d83453941d5da3b3eeed1b72f1c5b4aa4cd5dff6517fae4d07a496",
+        "retrieved_at_utc": "2026-10-27T13:04:05+00:00",
+        "saved_metadata_sha256": "58d10cc7705213841f2c72c10d060977361d70cfd6d4be7656c41d44115a0b35",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00013967_2024.psv"
+      },
+      "artifacts": {
+        "KOKC_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 26599,
+            "sha256": "649988ebfbd1ca043058d5df40624d699129c14824958a5af480fad6c2baa622"
+          },
+          "stored": {
+            "byte_size": 6047,
+            "sha256": "e2cd6869363f3e579a6c2dd2de5e67770cd4701767b2d1e5711f70203f59122f"
+          }
+        },
+        "KOKC_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1092474,
+            "sha256": "ffa028dcbfe70ab8a09ef8de2e49281f33f505bfc4235bec826f9ab0a27283d2"
+          },
+          "stored": {
+            "byte_size": 90257,
+            "sha256": "84afd72ac7c49615bfe5dcdb0aa93108ca05ad052ad3bc14dbab1edddcbb44d8"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KOKC",
+      "parent": {
+        "byte_size": 12415421,
+        "sha256": "a745521c32d83453941d5da3b3eeed1b72f1c5b4aa4cd5dff6517fae4d07a496"
+      },
+      "rows": 1202,
+      "station": "USW00013967",
+      "year": 2024
+    },
+    "USW00013967_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11813454",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"e5311965e069e637b9b3561b32420403\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:50:30 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11813454,
+        "parent_sha256": "f437ed584c11b5492f487696a48838d45335e3948ef76c64f293b8eed416ea3a",
+        "retrieved_at_utc": "2026-10-27T13:03:04+00:00",
+        "saved_metadata_sha256": "f7ea9020a2ddb54854829be311c985169293bffcdae5f7e1c112fb5be1509918",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00013967_2025.psv"
+      },
+      "artifacts": {
+        "KOKC_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 272353,
+            "sha256": "d13c72373a8da8c7b2c3c89b5ad58ad062e6c86a03826e403b2ecb132fbba43f"
+          },
+          "stored": {
+            "byte_size": 39599,
+            "sha256": "be3f75da0820d3fe34f5befe381fd5bc77bfd537e402cddf495a9a197eec0c59"
+          }
+        },
+        "KOKC_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11813454,
+            "sha256": "f437ed584c11b5492f487696a48838d45335e3948ef76c64f293b8eed416ea3a"
+          },
+          "stored": {
+            "byte_size": 979984,
+            "sha256": "f44d190eb1d840a6ca0d77c6f854d476f8158a45982a4bba2e21dc08a31aa076"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KOKC",
+      "parent": {
+        "byte_size": 11813454,
+        "sha256": "f437ed584c11b5492f487696a48838d45335e3948ef76c64f293b8eed416ea3a"
+      },
+      "rows": 13196,
+      "station": "USW00013967",
+      "year": 2025
+    },
+    "USW00014922_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "13058222",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"f1f0d6c97b7f764c3b67077e574cf70b\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:10:12 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 13058222,
+        "parent_sha256": "2098d9cc728d395c38b0e99ad955702c64a7e17c7f00f07411ef5611e5e0e22e",
+        "retrieved_at_utc": "2026-10-27T13:04:17+00:00",
+        "saved_metadata_sha256": "8373ffb0f51fa00ae558cb2c74d3a58a15b2d2b6f54bf4d0ec61825e825830f0",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00014922_2024.psv"
+      },
+      "artifacts": {
+        "KMSP_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 28462,
+            "sha256": "4aacec1821337f81adb895b813174f3da974162d6a11cf6703eabd09715a1d1d"
+          },
+          "stored": {
+            "byte_size": 6393,
+            "sha256": "e9bf432abb2d80c0e996d9ec575baf260ecf8a91dbe77e4f6aa30c52b6a5e541"
+          }
+        },
+        "KMSP_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1210966,
+            "sha256": "d9d250a376130334dca3ec3a4c6ee20f75f0f4a96fe3c7b64731a1ff77d21387"
+          },
+          "stored": {
+            "byte_size": 101992,
+            "sha256": "3c6188193167c25e6943aa6b38fcccdde6576e64740fe273cae51987a34bfb3b"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KMSP",
+      "parent": {
+        "byte_size": 13058222,
+        "sha256": "2098d9cc728d395c38b0e99ad955702c64a7e17c7f00f07411ef5611e5e0e22e"
+      },
+      "rows": 1283,
+      "station": "USW00014922",
+      "year": 2024
+    },
+    "USW00014922_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11964084",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"47ade1617b5fc7b17b4d9446171793eb\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:50:53 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11964084,
+        "parent_sha256": "24ed51815293d407dbe6c080c194ab10fdfdcb7ad632e8276c02ebdfa46ba8fc",
+        "retrieved_at_utc": "2026-10-27T13:04:17+00:00",
+        "saved_metadata_sha256": "16e1a4c9b81ee342803236f95bf4ac366579fd16730efa6dc1029eba344f656f",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00014922_2025.psv"
+      },
+      "artifacts": {
+        "KMSP_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 276769,
+            "sha256": "e49fb3c8afce3abc7860359ffe883078142eac816bfc9a7091bfda7216e23710"
+          },
+          "stored": {
+            "byte_size": 40121,
+            "sha256": "52f0774e079b7d6dd439f653a8caa653c5b936f6cf9ad78aca9815c8f7cff36f"
+          }
+        },
+        "KMSP_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11964084,
+            "sha256": "24ed51815293d407dbe6c080c194ab10fdfdcb7ad632e8276c02ebdfa46ba8fc"
+          },
+          "stored": {
+            "byte_size": 1019682,
+            "sha256": "f1a5d5e423d6826c16c7bbaa524ab1944f83be8857e3713cb4a4d8f9432aaee0"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KMSP",
+      "parent": {
+        "byte_size": 11964084,
+        "sha256": "24ed51815293d407dbe6c080c194ab10fdfdcb7ad632e8276c02ebdfa46ba8fc"
+      },
+      "rows": 13380,
+      "station": "USW00014922",
+      "year": 2025
+    },
+    "USW00014942_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12223489",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"531c75fbb75a489b447ba0970aeb403d\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:10:51 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12223489,
+        "parent_sha256": "adde1cdd21ed2b4f2a85cad78940f63209a0b31168c8631c8908e71847b037c4",
+        "retrieved_at_utc": "2026-10-27T13:04:10+00:00",
+        "saved_metadata_sha256": "8c65d8e03789f67d5f1e8c3e18e894f81fbb41cb22ef21c241a0ec0decfcdf5d",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00014942_2024.psv"
+      },
+      "artifacts": {
+        "KOMA_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 26162,
+            "sha256": "b57de8275f9476faefaf7f69bff37878a865907245921e9fac74328f46f28761"
+          },
+          "stored": {
+            "byte_size": 5440,
+            "sha256": "c2c773b1312309e4ca7e004a964cf93a8263144dbb58cf2d9e2444ef379f9b83"
+          }
+        },
+        "KOMA_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1086819,
+            "sha256": "47d83c8f051934f6b341108ab370874ab205696725ff5a452509a90730e582d8"
+          },
+          "stored": {
+            "byte_size": 93262,
+            "sha256": "2b8c1cf941ebf09e117af3649ca7017960f5508f63ab843fb5260c3876e52625"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KOMA",
+      "parent": {
+        "byte_size": 12223489,
+        "sha256": "adde1cdd21ed2b4f2a85cad78940f63209a0b31168c8631c8908e71847b037c4"
+      },
+      "rows": 1183,
+      "station": "USW00014942",
+      "year": 2024
+    },
+    "USW00014942_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11635802",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"2a87669d5279c22e884c4d33bbe3f3bf\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:51:06 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11635802,
+        "parent_sha256": "36411e0e0fbe01b503ab40133e94ad94c6520d48c2e995921a6a58203b95aef6",
+        "retrieved_at_utc": "2026-10-27T13:04:12+00:00",
+        "saved_metadata_sha256": "a58526d7ea9346f11c40b1d50408cda8b30a2a53d0344d066f05dc69be3d294b",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00014942_2025.psv"
+      },
+      "artifacts": {
+        "KOMA_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 270097,
+            "sha256": "9567f698760a188efcf4ac09a9da54c402adf13cb0a6eb9829357173aeaaa37d"
+          },
+          "stored": {
+            "byte_size": 39337,
+            "sha256": "2e934dd1b6625c220f69d584e074ba88b954ca6b82a68f5448273ab1d2641fb8"
+          }
+        },
+        "KOMA_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11635802,
+            "sha256": "36411e0e0fbe01b503ab40133e94ad94c6520d48c2e995921a6a58203b95aef6"
+          },
+          "stored": {
+            "byte_size": 987450,
+            "sha256": "6b53a207ebc5f7aa8aaaf5188b0fa7cb800fb03dc8d588a4a04f92c0d62a213c"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KOMA",
+      "parent": {
+        "byte_size": 11635802,
+        "sha256": "36411e0e0fbe01b503ab40133e94ad94c6520d48c2e995921a6a58203b95aef6"
+      },
+      "rows": 13102,
+      "station": "USW00014942",
+      "year": 2025
+    },
+    "USW00023023_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "10831066",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"550c88cd2d2211116834b582c3c5e78a\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:10:58 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 10831066,
+        "parent_sha256": "9c0010d9d51e158d10570319d80f0ba27164b221d39744fff9e2d8e30ab4b19f",
+        "retrieved_at_utc": "2026-10-27T13:04:41+00:00",
+        "saved_metadata_sha256": "359dab4141060ffcea3030a84e78d48e9ef656b90cb77bb0a9f411ddadade93a",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00023023_2024.psv"
+      },
+      "artifacts": {
+        "KMAF_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 24230,
+            "sha256": "2ad22ac0459d483c5f2fd0f1bf5c04badd5eea012bbce3b604dc8c552a10c62d"
+          },
+          "stored": {
+            "byte_size": 5684,
+            "sha256": "c1c413d202d9a114ba9477c7dc8fab452bc8c3ac5bc3d240a9475d913ef64b64"
+          }
+        },
+        "KMAF_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 943912,
+            "sha256": "568d181401dd6d3a7e6ce5628e07d17f3bd09c60660e286b59b882d5321bd50f"
+          },
+          "stored": {
+            "byte_size": 77788,
+            "sha256": "d0bff206282fcc2bfb9002ec9fa979eaeac3502e27eff61285d966d2adddf84b"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KMAF",
+      "parent": {
+        "byte_size": 10831066,
+        "sha256": "9c0010d9d51e158d10570319d80f0ba27164b221d39744fff9e2d8e30ab4b19f"
+      },
+      "rows": 1099,
+      "station": "USW00023023",
+      "year": 2024
+    },
+    "USW00023023_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "10228943",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"b3ea4fb239633e403dde3218cb9cfa8c\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:51:30 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 10228943,
+        "parent_sha256": "378ba34a4db7fa5c92bb6e3ca44708f226349be573bd3ba36e62ae4e0200fbc9",
+        "retrieved_at_utc": "2026-10-27T13:04:44+00:00",
+        "saved_metadata_sha256": "8075861c94cd32d3c8771fd203d17ba833e8553c59f856245b3879ea056550ef",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00023023_2025.psv"
+      },
+      "artifacts": {
+        "KMAF_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 250441,
+            "sha256": "ca3c995aca2e42acdd94dd316a7957cb72847659abeeb90b8dd77782ab6b2a0e"
+          },
+          "stored": {
+            "byte_size": 37015,
+            "sha256": "a8f334135adf1ee39eac5867436baf877a0de714830788a24193784dbc79ef0d"
+          }
+        },
+        "KMAF_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 10228943,
+            "sha256": "378ba34a4db7fa5c92bb6e3ca44708f226349be573bd3ba36e62ae4e0200fbc9"
+          },
+          "stored": {
+            "byte_size": 837742,
+            "sha256": "761c341bf09f4dc3227b5086d9f091f2ce78d5c3d6b56baf4d036b3445af1ca7"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KMAF",
+      "parent": {
+        "byte_size": 10228943,
+        "sha256": "378ba34a4db7fa5c92bb6e3ca44708f226349be573bd3ba36e62ae4e0200fbc9"
+      },
+      "rows": 12283,
+      "station": "USW00023023",
+      "year": 2025
+    },
+    "USW00023047_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11659455",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"d8b99cb455fbcf56c7f3619c5eec4bff\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:11:05 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11659455,
+        "parent_sha256": "48134b9cd56bfca6a20e8b0fe296b4e1afd47d48ff1f07e3a952de0fbc0c140c",
+        "retrieved_at_utc": "2026-10-27T13:04:13+00:00",
+        "saved_metadata_sha256": "91d27157d19064836c5244438c6650a80e04d8a6b47fff4e43682a826f740c4a",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00023047_2024.psv"
+      },
+      "artifacts": {
+        "KAMA_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 23425,
+            "sha256": "9952c7b87372bbf07763b4992e87d8f949eda9ea4c4573a886323a0a01bd5cce"
+          },
+          "stored": {
+            "byte_size": 5816,
+            "sha256": "c423c0bdbad3f4f0c168c8fe599cdd8ecc1c8ba74724439a792e5b2c5b3d1418"
+          }
+        },
+        "KAMA_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 908057,
+            "sha256": "7dc9e39f8d1228a4ec3badeff76165aa2f39daad45bda686aa811bf71c148a9a"
+          },
+          "stored": {
+            "byte_size": 73429,
+            "sha256": "61a390b2d93d0f5f3dab39b9561ea7ae11f55766da82a8090a7f8eb5ec1e6b39"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KAMA",
+      "parent": {
+        "byte_size": 11659455,
+        "sha256": "48134b9cd56bfca6a20e8b0fe296b4e1afd47d48ff1f07e3a952de0fbc0c140c"
+      },
+      "rows": 1064,
+      "station": "USW00023047",
+      "year": 2024
+    },
+    "USW00023047_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "11627753",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"d5fe60f16e4c66a5008e951cb993742d\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:51:39 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 11627753,
+        "parent_sha256": "e7269e623b404b80619a0de592abd5a2af9aa08bdd6de143520de5d0fdf9a4b0",
+        "retrieved_at_utc": "2026-10-27T13:04:15+00:00",
+        "saved_metadata_sha256": "b5784bef88fdcc84a21af073eddfe213636a55bb2a8cd0fee4afe394d9900b9e",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00023047_2025.psv"
+      },
+      "artifacts": {
+        "KAMA_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 286969,
+            "sha256": "08f0dc7114270408a681d9c117b893849183d0836c57e48a63b0fd90b1bd5295"
+          },
+          "stored": {
+            "byte_size": 41322,
+            "sha256": "e66807242d0f4655132d9bcbb7c359648a7d2ca809524c6f576676427726c81d"
+          }
+        },
+        "KAMA_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 11627753,
+            "sha256": "e7269e623b404b80619a0de592abd5a2af9aa08bdd6de143520de5d0fdf9a4b0"
+          },
+          "stored": {
+            "byte_size": 977938,
+            "sha256": "30947f65fe2579f3f78b2e3e5f9668489eb2e130fe9fa0bd7bd570b9785e4450"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KAMA",
+      "parent": {
+        "byte_size": 11627753,
+        "sha256": "e7269e623b404b80619a0de592abd5a2af9aa08bdd6de143520de5d0fdf9a4b0"
+      },
+      "rows": 13805,
+      "station": "USW00023047",
+      "year": 2025
+    },
+    "USW00093819_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "13009621",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"d152ea7f1a5c770eba6f077dd8f776c2\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:21:34 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 13009621,
+        "parent_sha256": "3e8575b43bc49c57569f369dfa0e905ec63b1fe0bd28c255e9d62f8b14e948d4",
+        "retrieved_at_utc": "2026-10-27T13:04:27+00:00",
+        "saved_metadata_sha256": "1fbdd68a11feb04a34136a1fecb40a10dd0bbaed02abeab3be97f06176e10cdb",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00093819_2024.psv"
+      },
+      "artifacts": {
+        "KIND_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 28600,
+            "sha256": "46365256cbc88e600c7c4741a054a12789a3a308699199b9618b80c38db11311"
+          },
+          "stored": {
+            "byte_size": 6616,
+            "sha256": "47bba7aa460258fa590a471d1e44bf013fe2b4f18edd827f9fc702bddc575bfe"
+          }
+        },
+        "KIND_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1212477,
+            "sha256": "4518e71f444e2c68829bfacecf3e587795e10f2448ab5a722d7f3a5ac9e73e05"
+          },
+          "stored": {
+            "byte_size": 107935,
+            "sha256": "1cc9089591934141c7b6c97788160b1b01eab10f61efd8c9f56402eb8fdb52f7"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KIND",
+      "parent": {
+        "byte_size": 13009621,
+        "sha256": "3e8575b43bc49c57569f369dfa0e905ec63b1fe0bd28c255e9d62f8b14e948d4"
+      },
+      "rows": 1289,
+      "station": "USW00093819",
+      "year": 2024
+    },
+    "USW00093819_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12047685",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"2ad7767fcbd98b8df7f2e2bf2d68d925\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:58:03 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12047685,
+        "parent_sha256": "b99da517931174d2c18051cb26f5d3e17e6ecd0be59591997c701ceaef1fb145",
+        "retrieved_at_utc": "2026-10-27T13:04:27+00:00",
+        "saved_metadata_sha256": "1180f4033284b9a8260b1a86537e416c6ef9605ed42c3ade350b3022b1458e78",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00093819_2025.psv"
+      },
+      "artifacts": {
+        "KIND_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 280153,
+            "sha256": "9eab9101c40ad0b559d45625ab2581c6ba06ccc547de4e92e898c82931d5c05f"
+          },
+          "stored": {
+            "byte_size": 40523,
+            "sha256": "b0d4453bdcc85f53a74298985d5726278da9cd5d4aa943e2ffa97916678e063d"
+          }
+        },
+        "KIND_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 12047685,
+            "sha256": "b99da517931174d2c18051cb26f5d3e17e6ecd0be59591997c701ceaef1fb145"
+          },
+          "stored": {
+            "byte_size": 1041526,
+            "sha256": "b25c316905cfd4c7c8110a17f6c72794f279dd5c1a73e20d52aecdcf1e955048"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KIND",
+      "parent": {
+        "byte_size": 12047685,
+        "sha256": "b99da517931174d2c18051cb26f5d3e17e6ecd0be59591997c701ceaef1fb145"
+      },
+      "rows": 13521,
+      "station": "USW00093819",
+      "year": 2025
+    },
+    "USW00094847_2024.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "13642151",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"0a6d8bbf967ffdd789dadacef3b18e43\"",
+          "Last-Modified": "Sat, 11 Jul 2026 16:25:42 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 13642151,
+        "parent_sha256": "00aabb98141d58024a9c2a4fd35d3d38187712fa9a0aa3aa02059679500557ed",
+        "retrieved_at_utc": "2026-10-27T13:04:19+00:00",
+        "saved_metadata_sha256": "5f96f142882ff3e1edda5f427371588fa6d864347ab809ee045255bf8df9a2f9",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2024/psv/GHCNh_USW00094847_2024.psv"
+      },
+      "artifacts": {
+        "KDTW_2024.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 30762,
+            "sha256": "a444d5674aca53f1690138468dc5ae0def4e80925ea5f5eef20a3790cee2a9f4"
+          },
+          "stored": {
+            "byte_size": 5051,
+            "sha256": "b11b9f084a0936b7d5dca5510658275d96a4984bd78a9193f643dcfa60419fc1"
+          }
+        },
+        "KDTW_2024.psv.gz": {
+          "decoded": {
+            "byte_size": 1299269,
+            "sha256": "8ef7002bd10393ad08921db74062af6ee825088d14b1bf457cdcc05012b495b3"
+          },
+          "stored": {
+            "byte_size": 113134,
+            "sha256": "8ff296aa26e7079bc5bc502f1690096a63aecf1cdace89e5d7c4763b4499c684"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KDTW",
+      "parent": {
+        "byte_size": 13642151,
+        "sha256": "00aabb98141d58024a9c2a4fd35d3d38187712fa9a0aa3aa02059679500557ed"
+      },
+      "rows": 1383,
+      "station": "USW00094847",
+      "year": 2024
+    },
+    "USW00094847_2025.psv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "12926013",
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"876eaaa9cfda2859e924a423f6e53951\"",
+          "Last-Modified": "Fri, 23 Oct 2026 05:59:05 GMT"
+        },
+        "http_status": 200,
+        "parent_byte_size": 12926013,
+        "parent_sha256": "fedceb3a6d9afdb9c457a456182c9e81823f665b54d7780518b02da987c059e8",
+        "retrieved_at_utc": "2026-10-27T13:04:21+00:00",
+        "saved_metadata_sha256": "6d35dbcf53373466da3bc8d5fc401cb2a7bf1fa2a2047689baa8988afb2cebff",
+        "source_url": "https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/by-year/2025/psv/GHCNh_USW00094847_2025.psv"
+      },
+      "artifacts": {
+        "KDTW_2025.locators.csv.gz": {
+          "decoded": {
+            "byte_size": 301321,
+            "sha256": "c1f7ba0a6b014a08210cb2619acdb946508fd320cc3ea25279a50c9e191a591d"
+          },
+          "stored": {
+            "byte_size": 43011,
+            "sha256": "79961bb406455ebe941529e51f47c3b96d996a611eec7e958e4eb200962f6efa"
+          }
+        },
+        "KDTW_2025.psv.gz": {
+          "decoded": {
+            "byte_size": 12926013,
+            "sha256": "fedceb3a6d9afdb9c457a456182c9e81823f665b54d7780518b02da987c059e8"
+          },
+          "stored": {
+            "byte_size": 1100017,
+            "sha256": "e61c58ac55911c8ca20e19aef6ab2002121220920008c413d77e619217705dc6"
+          }
+        }
+      },
+      "header": {
+        "byte_size": 9748,
+        "sha256": "cd0bbef2416699a678bb83e282869d167be9101e91271a1a0c0b9bb6862270b9"
+      },
+      "header_sha256": "39333e797266413db505f2b61f5ef025da90fe7600e05bfb8f24ce5ebccd7910",
+      "icao": "KDTW",
+      "parent": {
+        "byte_size": 12926013,
+        "sha256": "fedceb3a6d9afdb9c457a456182c9e81823f665b54d7780518b02da987c059e8"
+      },
+      "rows": 14403,
+      "station": "USW00094847",
+      "year": 2025
+    }
+  },
+  "schema_version": "gridforecast-noaa-study-2025-v1",
+  "scope": {
+    "authorities": [
+      "SWPP",
+      "MISO",
+      "ERCO"
+    ],
+    "stations": {
+      "KAMA": "USW00023047",
+      "KAUS": "USW00013904",
+      "KDFW": "USW00003927",
+      "KDTW": "USW00094847",
+      "KIAH": "USW00012960",
+      "KICT": "USW00003928",
+      "KIND": "USW00093819",
+      "KMAF": "USW00023023",
+      "KMSP": "USW00014922",
+      "KMSY": "USW00012916",
+      "KOKC": "USW00013967",
+      "KOMA": "USW00014942",
+      "KSAT": "USW00012921"
+    },
+    "target": [
+      "2025-01-01T00:00:00+00:00",
+      "2026-01-01T00:00:00+00:00"
+    ],
+    "warmup": [
+      "2024-12-01T00:00:00+00:00",
+      "2025-01-01T00:00:00+00:00"
+    ],
+    "years": [
+      2024,
+      2025
+    ]
+  },
+  "stations": {
+    "KAMA": {
+      "acquisition": {
+        "byte_size": 62457,
+        "completed_at_utc": "2026-11-20T20:54:29.139972+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KAMA",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KAMA",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:27.815682+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "bbbd4ede85b3c65592438c72800990f31161b3346b518e8f06a731509f8abe62",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KAMA",
+        "station": "USW00023047"
+      },
+      "acquisition_sha256": "6314b18c21b87f107254b3fac484a2fdef1a6752e8fd30df4098eb084706d5a9",
+      "authority": "SWPP",
+      "ghcnh_id": "USW00023047",
+      "ncdc_station_id": "20025849",
+      "original": {
+        "byte_size": 62457,
+        "sha256": "bbbd4ede85b3c65592438c72800990f31161b3346b518e8f06a731509f8abe62"
+      },
+      "role": "backup",
+      "stored": {
+        "byte_size": 13778,
+        "sha256": "16968723de8a114d4f574eb6e6f783f18091a7743a016c94e85db5f8a667bd9a"
+      }
+    },
+    "KAUS": {
+      "acquisition": {
+        "byte_size": 64211,
+        "completed_at_utc": "2026-11-20T20:54:36.135838+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KAUS",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KAUS",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:35.302720+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "6f4e4604a3289cf881c0ae531ae91cb9535ecd0de546a825c66ade04f077b9ba",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KAUS",
+        "station": "USW00013904"
+      },
+      "acquisition_sha256": "d166a0f7a2dbdc27eb4a74e4a64d1ac2608235ed5f515394a9ea592d64246c06",
+      "authority": "ERCO",
+      "ghcnh_id": "USW00013904",
+      "ncdc_station_id": "20024650",
+      "original": {
+        "byte_size": 64211,
+        "sha256": "6f4e4604a3289cf881c0ae531ae91cb9535ecd0de546a825c66ade04f077b9ba"
+      },
+      "role": "backup",
+      "stored": {
+        "byte_size": 13822,
+        "sha256": "6dfad037a1f9ec269f73cddef3428a2bdba1ed154079254684478ec9d943fd69"
+      }
+    },
+    "KDFW": {
+      "acquisition": {
+        "byte_size": 57857,
+        "completed_at_utc": "2026-11-20T20:54:32.957795+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KDFW",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KDFW",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:32.095640+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "94b91ef42f5d147649a2235118f20fff338cbd0a6b516afd78bc54474210a1a4",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KDFW",
+        "station": "USW00003927"
+      },
+      "acquisition_sha256": "69762ead01eeefb580c5897b63276571af06842a0a448bde8604b8852f99de90",
+      "authority": "ERCO",
+      "ghcnh_id": "USW00003927",
+      "ncdc_station_id": "20025974",
+      "original": {
+        "byte_size": 57857,
+        "sha256": "94b91ef42f5d147649a2235118f20fff338cbd0a6b516afd78bc54474210a1a4"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 12768,
+        "sha256": "28ceee7d603ef94e43403c6e2931bbbd786e42d8717d9dbc49d2a1e46a3be25c"
+      }
+    },
+    "KDTW": {
+      "acquisition": {
+        "byte_size": 58527,
+        "completed_at_utc": "2026-11-20T20:54:30.385652+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KDTW",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KDTW",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:29.863207+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "72639ddbe2ae0d628cffb92284f486c5e0c20684606b2b9096307b5ccd336f2f",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KDTW",
+        "station": "USW00094847"
+      },
+      "acquisition_sha256": "2a65305a75a439836d6c737e58f4376270d5db74318fb05593c210ac8397c282",
+      "authority": "MISO",
+      "ghcnh_id": "USW00094847",
+      "ncdc_station_id": "20009972",
+      "original": {
+        "byte_size": 58527,
+        "sha256": "72639ddbe2ae0d628cffb92284f486c5e0c20684606b2b9096307b5ccd336f2f"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 12906,
+        "sha256": "a767a34120a7a9197b2456defffda5e335a597b32801b2169387bab71e11f6cd"
+      }
+    },
+    "KIAH": {
+      "acquisition": {
+        "byte_size": 57271,
+        "completed_at_utc": "2026-11-20T20:54:33.871968+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KIAH",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KIAH",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:32.960159+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "bc073e7f0d67f005cf4e30f6eb59d5031a7eb0713867f0b17e81f602fd781a64",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KIAH",
+        "station": "USW00012960"
+      },
+      "acquisition_sha256": "2188872b80b76b2d5343b1cdaba14e4e3dda3fcf8720023750902366d48ea55d",
+      "authority": "ERCO",
+      "ghcnh_id": "USW00012960",
+      "ncdc_station_id": "20024558",
+      "original": {
+        "byte_size": 57271,
+        "sha256": "bc073e7f0d67f005cf4e30f6eb59d5031a7eb0713867f0b17e81f602fd781a64"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 12577,
+        "sha256": "544dfb1ab22765da1e0ae9b766ffd9258c21d6c0c7fb163afa105d59714b0a25"
+      }
+    },
+    "KICT": {
+      "acquisition": {
+        "byte_size": 61839,
+        "completed_at_utc": "2026-11-17T16:44:57.105068+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KICT",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KICT",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-17T16:44:54.796703+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "a53073b199f35dab05b0d943227fa58998e84cabec661cfa3245461b0ae297bd",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KICT",
+        "station": "USW00003928"
+      },
+      "acquisition_sha256": "cffffb4876e2996f51f4be8e02738a53ff1db3b5b6f1ac3aad59dca918c4e05e",
+      "authority": "SWPP",
+      "ghcnh_id": "USW00003928",
+      "ncdc_station_id": "10004615",
+      "original": {
+        "byte_size": 61839,
+        "sha256": "a53073b199f35dab05b0d943227fa58998e84cabec661cfa3245461b0ae297bd"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 13765,
+        "sha256": "dafdaa9f958539e156572285e6a031fe87976f37a42b48f901e394a0739edc84"
+      }
+    },
+    "KIND": {
+      "acquisition": {
+        "byte_size": 63907,
+        "completed_at_utc": "2026-11-20T20:54:32.093206+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KIND",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KIND",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:31.271003+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "4245f56c57f45d53f82ff1e45e3a76cbf1e453d38dcd5e6ee6889beaa7e594e8",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KIND",
+        "station": "USW00093819"
+      },
+      "acquisition_sha256": "da628b52c167f5c7999e7b3ff5d51709fbf0c638f58838a57a39288b6c5eb563",
+      "authority": "MISO",
+      "ghcnh_id": "USW00093819",
+      "ncdc_station_id": "20006268",
+      "original": {
+        "byte_size": 63907,
+        "sha256": "4245f56c57f45d53f82ff1e45e3a76cbf1e453d38dcd5e6ee6889beaa7e594e8"
+      },
+      "role": "backup",
+      "stored": {
+        "byte_size": 14299,
+        "sha256": "207356c8cdef2b60292c7aeefcd5133d13131e8db7cd54b4e84fcaac4af99e60"
+      }
+    },
+    "KMAF": {
+      "acquisition": {
+        "byte_size": 61156,
+        "completed_at_utc": "2026-11-20T20:54:35.297476+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KMAF",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KMAF",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:34.396409+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "54c6d985dd1b5cccb32cd5a18ec4ed88d23b41fe167995f554aa3fea5d92191d",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KMAF",
+        "station": "USW00023023"
+      },
+      "acquisition_sha256": "f16fddb2bb65dbc2d54d59ce59c39fb2890a88f3aa69288d4640027d96c7f54e",
+      "authority": "ERCO",
+      "ghcnh_id": "USW00023023",
+      "ncdc_station_id": "20025211",
+      "original": {
+        "byte_size": 61156,
+        "sha256": "54c6d985dd1b5cccb32cd5a18ec4ed88d23b41fe167995f554aa3fea5d92191d"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 13609,
+        "sha256": "be02e44a8a7be0a0bcc3ba57462c0e10214b50fea29d39ab3aaa76e504a8dfb0"
+      }
+    },
+    "KMSP": {
+      "acquisition": {
+        "byte_size": 62647,
+        "completed_at_utc": "2026-11-20T20:54:29.858468+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KMSP",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KMSP",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:29.145101+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "e7e6e3390fba4c60bd35024847bcb737973b77483960a270dd56d36186434d9c",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KMSP",
+        "station": "USW00014922"
+      },
+      "acquisition_sha256": "0c632f1afe45573d1afdd81c3d11c11c7204efc639ff4a149c0c9db17fe68b86",
+      "authority": "MISO",
+      "ghcnh_id": "USW00014922",
+      "ncdc_station_id": "20010769",
+      "original": {
+        "byte_size": 62647,
+        "sha256": "e7e6e3390fba4c60bd35024847bcb737973b77483960a270dd56d36186434d9c"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 13639,
+        "sha256": "c540760e512f1b3bf7090cd9856493400c4e16b68fab52b9a95c154a3f27bfe0"
+      }
+    },
+    "KMSY": {
+      "acquisition": {
+        "byte_size": 59295,
+        "completed_at_utc": "2026-11-20T20:54:31.267207+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KMSY",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KMSY",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:30.388382+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "3abe9055c8b552be644f06e18a25768d1a48c678125e2edb65f2c032812f2a73",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KMSY",
+        "station": "USW00012916"
+      },
+      "acquisition_sha256": "ebe58a1fc8618daec30bfc349d9c12f2d1201835838866017a6d9977ec38605a",
+      "authority": "MISO",
+      "ghcnh_id": "USW00012916",
+      "ncdc_station_id": "20008704",
+      "original": {
+        "byte_size": 59295,
+        "sha256": "3abe9055c8b552be644f06e18a25768d1a48c678125e2edb65f2c032812f2a73"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 13389,
+        "sha256": "e8db9a435110b79bceb4a7af773bd3c8f9541e3dad0ae0bea3271d03cf4fab90"
+      }
+    },
+    "KOKC": {
+      "acquisition": {
+        "byte_size": 58340,
+        "completed_at_utc": "2026-11-17T16:44:54.789427+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KOKC",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KOKC",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-17T16:44:54.231239+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "b8799408eff130f342234b326e14614620480c687b97ba100da0a86127bbfdaf",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KOKC",
+        "station": "USW00013967"
+      },
+      "acquisition_sha256": "e8a6543128c68cb61e636ac805b50ae2957766fe0a705655eb3d592773cfe8be",
+      "authority": "SWPP",
+      "ghcnh_id": "USW00013967",
+      "ncdc_station_id": "10009317",
+      "original": {
+        "byte_size": 58340,
+        "sha256": "b8799408eff130f342234b326e14614620480c687b97ba100da0a86127bbfdaf"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 13026,
+        "sha256": "83a42aa53046db845c831d73c03c60b05d05e3256f9c24b9a8b87306978b0350"
+      }
+    },
+    "KOMA": {
+      "acquisition": {
+        "byte_size": 57959,
+        "completed_at_utc": "2026-11-17T16:44:57.253870+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KOMA",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KOMA",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-17T16:44:57.106491+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "cd731748866dd0410ee342d176240bd6de62c7e1365e49cf137e80385e1abff2",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KOMA",
+        "station": "USW00014942"
+      },
+      "acquisition_sha256": "be9e91ff32e571d76c1c78a79314d5f43025b3753ab1ac1896948c9418e6ffca",
+      "authority": "SWPP",
+      "ghcnh_id": "USW00014942",
+      "ncdc_station_id": "20013226",
+      "original": {
+        "byte_size": 57959,
+        "sha256": "cd731748866dd0410ee342d176240bd6de62c7e1365e49cf137e80385e1abff2"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 12850,
+        "sha256": "f8f79b740975746ae27be7af9b35a7154d3b1abd3890eb370783f694835c9183"
+      }
+    },
+    "KSAT": {
+      "acquisition": {
+        "byte_size": 58394,
+        "completed_at_utc": "2026-11-20T20:54:34.394046+00:00",
+        "final_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KSAT",
+        "http_headers": {
+          "Content-Type": "application/json"
+        },
+        "http_status": 200,
+        "icao": "KSAT",
+        "product": "NOAA HOMR station identity response",
+        "requested_at_utc": "2026-11-20T20:54:33.875841+00:00",
+        "schema": "gridforecast-noaa-acquisition-v1",
+        "sha256": "3148d4579ad3482d79b021682c68cbfe69a662e0e3aed7b7489e44a41d5218bf",
+        "source_url": "https://www.ncei.noaa.gov/access/homr/services/station/search?qid=ICAO:KSAT",
+        "station": "USW00012921"
+      },
+      "acquisition_sha256": "65c2095d2c377d70de20edb5b9c3f497b16e028e82904897c6cb0126aa0bac45",
+      "authority": "ERCO",
+      "ghcnh_id": "USW00012921",
+      "ncdc_station_id": "20024426",
+      "original": {
+        "byte_size": 58394,
+        "sha256": "3148d4579ad3482d79b021682c68cbfe69a662e0e3aed7b7489e44a41d5218bf"
+      },
+      "role": "primary",
+      "stored": {
+        "byte_size": 13028,
+        "sha256": "e7a9b49aacddb8d5c6a6456bc4e743d25f7046009a2585b4bb67c5c8565657e6"
+      }
+    }
+  }
+}
