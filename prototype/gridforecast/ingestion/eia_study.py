@@ -250,6 +250,8 @@ def _workbook_observations(rows, source, layout, *, source_rows=None, source_fie
             or not isinstance(layout["epoch"], str) or layout["epoch"] not in EPOCHS):
         raise EIAInputError("workbook_header", "Unsupported workbook layout.", source.name)
     columns = validate_columns(layout["columns"])
+    if set(source_fields).difference(columns):
+        raise EIAInputError("workbook_header", "Worksheet header is missing a reported study field.", source.name)
     column_order = {ref: index for index, (ref, _) in enumerate(layout["columns"])}
     previous_row = 1
     for record in rows:
@@ -343,15 +345,16 @@ def verify_eia_study(directory):
 
 def read_eia_study_demand(directory):
     """Collect verified BALANCE and workbook rows for D/DF."""
-    return _read_study_sources(directory, DEMAND_FIELDS)
+    return read_eia_study_sources(directory, DEMAND_FIELDS)
 
 
 def read_eia_study_generation(directory):
     """Collect verified BALANCE and workbook rows for reported NG."""
-    return _read_study_sources(directory, GENERATION_FIELDS)
+    return read_eia_study_sources(directory, GENERATION_FIELDS)
 
 
-def _read_study_sources(directory, fields):
+def read_eia_study_sources(directory, fields):
+    """Collect verified evidence for the requested fields by source family."""
     sources = []
     summary = _verify_study(directory, source_fields=fields, collected_sources=sources)
     return summary, sources

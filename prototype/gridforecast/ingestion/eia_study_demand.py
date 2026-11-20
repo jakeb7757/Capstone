@@ -1,8 +1,10 @@
-"""Import and verify annual EIA demand, forecast, and aggregate generation evidence."""
+"""Import and verify annual EIA BALANCE and workbook evidence."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
+from itertools import batched
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
@@ -10,18 +12,21 @@ from django.db import transaction
 from django.utils import timezone
 
 from gridforecast.models import Authority, AuthorityHour, ImportRun, QualityIssue, SourceArtifact, SourceRecord, SourceRetrieval
+from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
 from gridforecast.models.provenance import _raw_tree_valid
 from gridforecast.models.revisions import CANDIDATE_FIELDS
 
 from .eia_csv import BALANCE_CONTRACT, NUMERIC_CONTRACT, TIMESTAMP_CONVENTION, EIAInputError, json_bytes
 from .eia_import import (
+    FUEL_PARSER_NAME as DEVELOPMENT_FUEL_PARSER,
+    FUEL_NUMERIC_CONTRACT, FUEL_SERIES,
     GENERATION_PARSER_NAME as DEVELOPMENT_GENERATION_PARSER,
     GENERATION_NUMERIC_CONTRACT, GENERATION_SERIES, PARSER_NAME as DEVELOPMENT_PARSER, SERIES,
     _require_top_level_import, _save, _series, _verify_summary,
 )
 from .eia_study import (
     AUTHORITIES, DEMAND_FIELDS, GENERATION_FIELDS, TARGET_END, TARGET_START, WARMUP_START, _scope,
-    read_eia_study_demand, read_eia_study_generation,
+    read_eia_study_demand, read_eia_study_generation, read_eia_study_sources,
 )
 from .electricity import CONFLICT_MESSAGE, MWValueError, parse_whole_mw
 from .identity import configuration_identity
@@ -33,9 +38,11 @@ PRODUCTS = {product: (family, model, description) for family, product, _, model,
 GENERATION_PRODUCTS = {
     product: (family, model, description) for family, product, _, model, description, _ in GENERATION_SERIES
 }
-STUDY_PRODUCTS = PRODUCTS | GENERATION_PRODUCTS
+FUEL_PRODUCTS = {product: (family, model, description) for family, product, _, model, description, _ in FUEL_SERIES}
+STUDY_PRODUCTS = PRODUCTS | GENERATION_PRODUCTS | FUEL_PRODUCTS
 PERIODS = {"target": (TARGET_START, TARGET_END), "warmup": (WARMUP_START, TARGET_START)}
 ONE_HOUR = timedelta(hours=1)
+EVIDENCE_BATCH_SIZE = 2000
 IMPORT_ISSUE_CODES = (QualityIssue.Code.MISSING, QualityIssue.Code.INVALID_NUMERIC,
                       QualityIssue.Code.UNSUPPORTED_PRECISION, QualityIssue.Code.CONFLICT)
 
@@ -63,6 +70,21 @@ GENERATION_IMPORT = StudyImport(
     products=GENERATION_PRODUCTS,
     source_fields=GENERATION_FIELDS,
     development_parsers=(DEVELOPMENT_PARSER, DEVELOPMENT_GENERATION_PARSER),
+)
+
+FUEL_IMPORT = StudyImport(
+    parser_name="eia930-study-fuel-generation",
+    parser_version="1",
+    dataset="eia-study-fuel-generation",
+    pending_label="study fuel generation",
+    required_import="full-study fuel generation package",
+    numeric_contract=FUEL_NUMERIC_CONTRACT,
+    products=FUEL_PRODUCTS,
+    source_fields={
+        "BALANCE": {product: balance for product, (balance, _) in FUEL_GENERATION_SOURCE_FIELDS.items()},
+        "WORKBOOK": {product: workbook for product, (_, workbook) in FUEL_GENERATION_SOURCE_FIELDS.items()},
+    },
+    development_parsers=(*GENERATION_IMPORT.development_parsers, DEVELOPMENT_FUEL_PARSER),
 )
 
 
@@ -236,6 +258,7 @@ def _earlier_values(runs, products):
     first_run_id = min(run.pk for run in runs)
     for product, (_, model, _) in products.items():
         values = model.objects.filter(
+            series__product=product,
             source_record__import_run_id__lt=first_run_id,
             source_record__import_run__status=ImportRun.Status.SUCCEEDED,
             authority_hour__interval_start_utc__gte=WARMUP_START,
@@ -280,24 +303,43 @@ CANDIDATE_FIELDS_FOR_LOAD = (*KEY_FIELDS, "source_value_field", "value_mw")
 ISSUE_FIELDS = (*KEY_FIELDS, "code", "message")
 
 
+def _bulk_create_evidence(model, fields, rows, **shared_fields):
+    for batch in batched(rows, EVIDENCE_BATCH_SIZE):
+        model.objects.bulk_create([
+            model(**dict(zip(fields, row, strict=True)), **shared_fields) for row in batch
+        ])
+
+
 def _persist_or_verify(run, candidates, issues, *, create):
     related = {"source_record__import_run": run}
-    for product, expected in candidates.items():
+    by_model = defaultdict(dict)
+    for product, rows in candidates.items():
         _, model, _ = STUDY_PRODUCTS[product]
+        by_model[model][product] = rows
+    for model, products in by_model.items():
         if create:
-            model.objects.bulk_create([model(**dict(zip(CANDIDATE_FIELDS_FOR_LOAD, row, strict=True))) for row in expected])
-        elif set(model.objects.filter(**related).values_list(*CANDIDATE_FIELDS_FOR_LOAD)) != set(expected):
-            raise EIAInputError("reuse_corrupt", "Retained candidate evidence disagrees.", f"run:{run.pk}:{product}")
+            for rows in products.values():
+                _bulk_create_evidence(model, CANDIDATE_FIELDS_FOR_LOAD, rows)
+            continue
+        # All products sharing a candidate table must match together, including empty series.
+        missing = {row for rows in products.values() for row in rows}
+        actual = model.objects.filter(**related).values_list(*CANDIDATE_FIELDS_FOR_LOAD)
+        for row in actual.iterator():
+            if row not in missing:
+                break
+            missing.remove(row)
+        else:
+            if not missing:
+                continue
+        locator = f"run:{run.pk}:{','.join(products)}"
+        raise EIAInputError("reuse_corrupt", "Retained candidate evidence disagrees.", locator)
     if create:
-        now = timezone.now()
-        QualityIssue.objects.bulk_create([
-            QualityIssue(**dict(zip(ISSUE_FIELDS, row, strict=True)), created_at=now) for row in issues
-        ])
+        _bulk_create_evidence(QualityIssue, ISSUE_FIELDS, issues, created_at=timezone.now())
         return
     actual = QualityIssue.objects.filter(**related, code__in=IMPORT_ISSUE_CODES).values_list(*ISSUE_FIELDS)
-    if Counter(actual) != Counter(issues):
+    if Counter(actual.iterator()) != Counter(issues):
         raise EIAInputError("reuse_corrupt", "Retained numeric or conflict diagnostics disagree.", f"run:{run.pk}")
-    other_models = {model for _, model in CANDIDATE_FIELDS.values()} - {STUDY_PRODUCTS[product][1] for product in candidates}
+    other_models = {model for _, model in CANDIDATE_FIELDS.values()} - by_model.keys()
     if any(model.objects.filter(**related).exists() for model in other_models):
         raise EIAInputError("reuse_corrupt", "Import contains candidates from another family.", f"run:{run.pk}")
 
@@ -413,6 +455,13 @@ def import_study_demand(directory, *, base_dir):
 def import_study_generation(directory, *, base_dir):
     return _import_study(
         directory, base_dir=base_dir, study=GENERATION_IMPORT, read_sources=read_eia_study_generation,
+    )
+
+
+def import_study_fuel_generation(directory, *, base_dir):
+    return _import_study(
+        directory, base_dir=base_dir, study=FUEL_IMPORT,
+        read_sources=partial(read_eia_study_sources, fields=FUEL_IMPORT.source_fields),
     )
 
 

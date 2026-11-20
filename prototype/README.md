@@ -360,6 +360,18 @@ After inspection, supply the exact printed digest, reviewer name, and reason.
 
 Apply records the reviewed numeric selections atomically and leaves the reported blanks undecided. A blocked key stops application. Keep the original report and arguments for replay. Matching import and apply reruns return `"reused": true`. If Codex runs apply on the ordinary study database, authorize the inspected digest, reviewer, and reason explicitly. [ADR-0053](docs/decisions/pr-phase2-full-study-aggregate-generation/0053-full-study-aggregate-generation.md)
 
+## Import full-study generation by fuel
+
+From `prototype/`, use the same [migrated study database](#import-full-study-demand-and-archived-forecasts) and frozen EIA package.
+
+```powershell
+.venv/Scripts/python.exe manage.py import_eia_study_fuel_generation --settings=config.study_settings
+```
+
+On macOS or Linux, use `.venv/bin/python`. To use a verified rebuilt package, pass `--package-dir /path/to/rebuilt-eia-2025`. The command reads the 16 reported fuel fields from the BALANCE CSVs and workbook supplements. It stores **217,641** numeric candidates and **202,839** blank-field diagnostics for 2025, plus **17,856** of each for December 2024. All products at an hour share the existing authority-hour key, and candidates from a single row share its retained source record.
+
+Inspect `by_period` in the JSON output for source rows, per-product counts and diagnostics, conflicts, and absent hours by authority. Run the same command again to verify retained evidence and get `"reused": true`. Pending and failed runs stop for inspection. Reviewed selection and coverage eligibility are separate steps. [ADR-0054](docs/decisions/pr-phase2-full-study-fuel-generation/0054-full-study-fuel-generation-import.md)
+
 ## Initial electricity selection review
 
 [Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:
