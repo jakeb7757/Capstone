@@ -32,6 +32,10 @@ MANIFEST_NAME = "manifest.json"
 SCHEMA_VERSION = "gridforecast-eia-study-2025-v1"
 CSV_LOCATOR_HEADER = ("extract_record", "parent_record", "parent_line_start", "parent_line_end")
 CSV_CONTRACTS = {"BALANCE": BALANCE_CONTRACT, "INTERCHANGE": INTERCHANGE_CONTRACT}
+DEMAND_FIELDS = {
+    "BALANCE": {"D": "Demand (MW)", "DF": "Demand Forecast (MW)"},
+    "WORKBOOK": {"D": "Demand", "DF": "Demand forecast"},
+}
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,22 @@ class ParentSource:
     @property
     def locator_name(self):
         return f"{Path(self.name).stem}.locators.csv.gz"
+
+
+@dataclass(frozen=True)
+class StudyDemandRow:
+    authority: str
+    hour: datetime
+    locator: str
+    original_locator: dict
+    payload: dict
+
+
+@dataclass(frozen=True)
+class StudyDemandSource:
+    parent: ParentSource
+    entry: dict
+    rows: list[StudyDemandRow]
 
 
 # The parent and acquisition-sidecar hashes freeze the inputs selected for ADR-0050.
@@ -220,7 +240,7 @@ def _build_csv(path, destination, source, acquisition):
     }
 
 
-def _workbook_observations(rows, source, layout):
+def _workbook_observations(rows, source, layout, *, demand_rows=None):
     _keys(layout, ["contract", "sheet", "epoch", "columns"])
     if (layout["contract"] != WORKBOOK_CONTRACT or layout["sheet"] != HOURLY_SHEET
             or not isinstance(layout["epoch"], str) or layout["epoch"] not in EPOCHS):
@@ -242,6 +262,14 @@ def _workbook_observations(rows, source, layout):
         hour = workbook_interval_start(cells.get(columns["UTC time"]), layout["epoch"], locator)
         if cells.get(columns["BA"]) != source.authority or not WARMUP_START <= hour < WORKBOOK_END[source.authority]:
             raise EIAInputError("scope_invalid", "Workbook row falls outside the declared supplement.", locator)
+        if demand_rows is not None:
+            fields = ("UTC time", *DEMAND_FIELDS["WORKBOOK"].values())
+            demand_rows.append(StudyDemandRow(
+                source.authority, hour, locator,
+                {"source_file": source.name, "worksheet": HOURLY_SHEET, "row": str(number),
+                 "cells": {field: f"{columns[field]}{number}" for field in fields}},
+                {**{field: cells.get(columns[field]) for field in fields}, "cells": cells},
+            ))
         yield source.authority, hour
 
 
@@ -257,7 +285,7 @@ def _build_workbook(path, destination, source, acquisition):
             "artifacts": {source.extract_name: _write_artifact(destination, source.extract_name, raw)}}
 
 
-def _verify_csv(source, layout, raw, mappings):
+def _verify_csv(source, layout, raw, mappings, *, demand_rows=None):
     _keys(layout, ["contract", "header"])
     if layout["contract"] != CSV_CONTRACT:
         raise EIAInputError("csv_header", "Unsupported CSV contract.", source.name)
@@ -292,11 +320,29 @@ def _verify_csv(source, layout, raw, mappings):
         hour = _csv_hour(fields, time_column, locator)
         if reporter not in AUTHORITIES or not TARGET_START <= hour < TARGET_END:
             raise EIAInputError("scope_invalid", "CSV row falls outside the declared study scope.", locator)
+        if demand_rows is not None:
+            demand_rows.append(StudyDemandRow(
+                reporter, hour, locator,
+                {"source_file": source.name, "extract_record": str(ordinal), "parent_record": str(parent_record),
+                 "parent_line_start": str(parent_start), "parent_line_end": str(parent_end)},
+                dict(zip(header, fields, strict=True)),
+            ))
         yield reporter, hour
 
 
 def verify_eia_study(directory):
     """Check the package and recalculate counts using only the frozen files."""
+    return _verify_study(directory)
+
+
+def read_eia_study_demand(directory):
+    """Collect importable rows from the same verified bytes used to report coverage."""
+    sources = []
+    summary = _verify_study(directory, demand_sources=sources)
+    return summary, sources
+
+
+def _verify_study(directory, *, demand_sources=None):
     directory = Path(directory)
     try:
         manifest_bytes = (directory / MANIFEST_NAME).read_bytes()
@@ -318,17 +364,20 @@ def verify_eia_study(directory):
             _keys(entry["artifacts"], names)
             artifacts = [_read_artifact(directory, name, entry["artifacts"][name]) for name in names]
             package_size += sum(entry["artifacts"][name]["byte_size"] for name in names)
+            demand_rows = [] if demand_sources is not None and source.family in DEMAND_FIELDS else None
             if source.authority:
                 rows = (_json(line) for line in io.BytesIO(artifacts[0]))
-                observations = list(_workbook_observations(rows, source, entry["format"]))
+                observations = list(_workbook_observations(rows, source, entry["format"], demand_rows=demand_rows))
             else:
-                observations = list(_verify_csv(source, entry["format"], *artifacts))
+                observations = list(_verify_csv(source, entry["format"], *artifacts, demand_rows=demand_rows))
             observed_counts = _counts(observations)
             if json_bytes(entry["rows"]) != json_bytes(observed_counts):
                 raise EIAInputError("count_invalid", "Manifest row counts differ from extract counts.", source.name)
             row_counts[source.name] = observed_counts
             if source.family != "INTERCHANGE":
                 represented_balance_hours.update(observations)
+            if demand_rows is not None:
+                demand_sources.append(StudyDemandSource(source, entry, demand_rows))
     except OSError as error:
         raise EIAInputError("input_unreadable", "Study manifest or artifact could not be read.") from error
     return {"manifest_sha256": sha256(manifest_bytes), "package_bytes": package_size, "source_rows": row_counts,

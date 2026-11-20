@@ -1,0 +1,362 @@
+"""Import and verify the five full-study demand and forecast extracts (ADR-0051)."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from gridforecast.models import Authority, AuthorityHour, ImportRun, QualityIssue, SourceArtifact, SourceRecord, SourceRetrieval
+from gridforecast.models.provenance import _raw_tree_valid
+from gridforecast.models.revisions import CANDIDATE_FIELDS
+
+from .eia_csv import BALANCE_CONTRACT, NUMERIC_CONTRACT, TIMESTAMP_CONVENTION, EIAInputError, json_bytes
+from .eia_import import PARSER_NAME as DEVELOPMENT_PARSER, SERIES, _require_top_level_import, _save, _series, _verify_summary
+from .eia_study import AUTHORITIES, DEMAND_FIELDS, TARGET_END, TARGET_START, WARMUP_START, _scope, read_eia_study_demand
+from .electricity import CONFLICT_MESSAGE, MWValueError, parse_whole_mw
+from .identity import configuration_identity
+
+
+PARSER_NAME = "eia930-study-demand-forecast"
+PARSER_VERSION = "1"
+PRODUCTS = {product: (family, model, description) for family, product, _, model, description, _ in SERIES}
+PERIODS = {"target": (TARGET_START, TARGET_END), "warmup": (WARMUP_START, TARGET_START)}
+ONE_HOUR = timedelta(hours=1)
+IMPORT_ISSUE_CODES = (QualityIssue.Code.MISSING, QualityIssue.Code.INVALID_NUMERIC,
+                      QualityIssue.Code.UNSUPPORTED_PRECISION, QualityIssue.Code.CONFLICT)
+
+
+@dataclass
+class Coverage:
+    source_rows: int = 0
+    hours: set = field(default_factory=set)
+    candidates: Counter = field(default_factory=Counter)
+    numeric_issues: Counter = field(default_factory=Counter)
+    conflicts: set = field(default_factory=set)
+
+    def add(self, other):
+        self.source_rows += other.source_rows
+        self.hours.update(other.hours)
+        self.candidates.update(other.candidates)
+        self.numeric_issues.update(other.numeric_issues)
+        self.conflicts.update(other.conflicts)
+
+    def counts(self):
+        return {
+            "source_rows": self.source_rows, "represented_hours": len(self.hours),
+            "candidates": {product: self.candidates[product] for product in PRODUCTS},
+            "numeric_issues": {
+                product: {code: count for (key, code), count in self.numeric_issues.items() if product == key}
+                for product in PRODUCTS
+            },
+            "conflicting_keys": len(self.conflicts),
+        }
+
+
+def _configuration(source):
+    parent, entry = source.parent, source.entry
+    return {
+        "scope": _scope(),
+        "parent_file": parent.name,
+        "parent_sha256": entry["acquisition"]["parent_sha256"],
+        "source_family": parent.family,
+        "source_format": entry["format"],
+        "source_fields": DEMAND_FIELDS[parent.family],
+        "numeric_contract": NUMERIC_CONTRACT,
+        "locator_sha256": None if parent.authority else entry["artifacts"][parent.locator_name]["sha256"],
+    }
+
+
+def _source_artifact(identity, path, base_dir, *, create):
+    artifact = SourceArtifact.objects.filter(sha256=identity["sha256"]).first()
+    if artifact is None:
+        if not create:
+            raise EIAInputError("reuse_corrupt", "Retained source artifact is absent.")
+        resolved = path.resolve() if path else None
+        relative = resolved.relative_to(base_dir).as_posix() if resolved and resolved.is_relative_to(base_dir) else ""
+        return _save(SourceArtifact(sha256=identity["sha256"], byte_size=identity["byte_size"], storage_path=relative))
+    if artifact.byte_size != identity["byte_size"]:
+        raise EIAInputError("provenance_conflict", "Retained artifact size disagrees with the source identity.")
+    artifact.full_clean()
+    return artifact
+
+
+def _retain_provenance(source, directory, base_dir, *, create):
+    parent, entry = source.parent, source.entry
+    acquisition = entry["acquisition"]
+    identity = {"sha256": acquisition["parent_sha256"], "byte_size": acquisition["parent_byte_size"]}
+    original = _source_artifact(identity, None, base_dir, create=create)
+    artifacts = {
+        name: _source_artifact(metadata, directory / name, base_dir, create=create)
+        for name, metadata in entry["artifacts"].items()
+    }
+    key = {
+        "artifact": original, "source_url": acquisition["source_url"],
+        "retrieved_at": datetime.fromisoformat(acquisition["retrieved_at_utc"]),
+    }
+    metadata = {
+        "product": "Form EIA-930 balancing authority workbook" if parent.authority else BALANCE_CONTRACT.product,
+        "timestamp_convention": "Excel UTC hour ending; interval start = ending - 1 hour"
+        if parent.authority else TIMESTAMP_CONVENTION,
+        "evidence": {name: acquisition[name] for name in ("saved_metadata_sha256", "http_status", "http_headers")},
+    }
+    retrieval = SourceRetrieval.objects.filter(**key).first()
+    if retrieval is None:
+        if not create:
+            raise EIAInputError("reuse_corrupt", "Retained acquisition evidence is absent.", parent.name)
+        _save(SourceRetrieval(**key, **metadata))
+    else:
+        retrieval.full_clean()
+        if any(getattr(retrieval, name) != value for name, value in metadata.items()):
+            raise EIAInputError("provenance_conflict", "Retained acquisition evidence disagrees.", parent.name)
+    return artifacts[parent.extract_name]
+
+
+def _reject_development_database():
+    if ImportRun.objects.filter(parser_name=DEVELOPMENT_PARSER).exists():
+        raise EIAInputError("development_database", "Use the separate study database with --settings=config.study_settings.")
+
+
+def _spine_and_series(*, create):
+    hours, definitions = {}, {}
+    for code in AUTHORITIES:
+        clock = Authority.OperatingClock.FIXED_EST if code == Authority.Code.MISO else Authority.OperatingClock.CENTRAL
+        authority = Authority.objects.filter(code=code).first()
+        if authority is None:
+            if not create:
+                raise EIAInputError("reuse_corrupt", "Retained authority is absent.", code)
+            authority = _save(Authority(code=code, name=Authority.Code(code).label, operating_clock=clock))
+        authority.full_clean()
+        for product, (family, _, description) in PRODUCTS.items():
+            definitions[code, product] = _series(authority, family, product, description, create).pk
+
+        hour_keys = AuthorityHour.objects.filter(
+            authority=authority, interval_start_utc__gte=WARMUP_START, interval_start_utc__lt=TARGET_END,
+        ).values_list("interval_start_utc", "pk")
+        retained = dict(hour_keys.iterator())
+        # The only new keys come from a UTC clock, independently of source rows.
+        expected = {WARMUP_START + index * ONE_HOUR for index in range((TARGET_END - WARMUP_START) // ONE_HOUR)}
+        missing = expected - retained.keys()
+        if retained.keys() - expected or (missing and not create):
+            raise EIAInputError("spine_mismatch", "Retained authority-hour keys disagree with the study spine.", code)
+        if missing:
+            AuthorityHour.objects.bulk_create([
+                AuthorityHour(authority=authority, interval_start_utc=instant) for instant in sorted(missing)
+            ])
+            retained = dict(hour_keys.iterator())
+        hours[code] = retained
+    return hours, definitions
+
+
+def _records(source, run, *, create):
+    retained_records = SourceRecord.objects.filter(import_run=run)
+    if create:
+        records = []
+        for row in source.rows:
+            if not _raw_tree_valid(row.payload) or not _raw_tree_valid(row.original_locator):
+                raise EIAInputError("validation_error", "Raw evidence must have string or null leaves.", row.locator)
+            records.append(SourceRecord(import_run=run, locator=row.locator, raw_payload=row.payload,
+                                        original_locator=row.original_locator))
+        SourceRecord.objects.bulk_create(records)
+        return dict(retained_records.values_list("locator", "pk").iterator())
+
+    retained = {
+        locator: (pk, payload, original)
+        for pk, locator, payload, original in retained_records.values_list(
+            "pk", "locator", "raw_payload", "original_locator",
+        ).iterator()
+    }
+    if len(retained) != len(source.rows):
+        raise EIAInputError("reuse_corrupt", "Retained raw record counts disagree.", source.parent.name)
+    for row in source.rows:
+        record = retained.get(row.locator)
+        if record is None or record[1:] != (row.payload, row.original_locator):
+            raise EIAInputError("reuse_corrupt", "Retained raw evidence or original locator disagrees.", row.locator)
+    return {locator: entry[0] for locator, entry in retained.items()}
+
+
+def _earlier_values(runs):
+    # Later imports may add evidence. Replay the conflict checks using the evidence
+    # that precedes this cohort and then process this cohort in package order.
+    earlier = defaultdict(set)
+    first_run_id = min(run.pk for run in runs)
+    for product, (_, model, _) in PRODUCTS.items():
+        values = model.objects.filter(
+            source_record__import_run_id__lt=first_run_id,
+            source_record__import_run__status=ImportRun.Status.SUCCEEDED,
+            authority_hour__interval_start_utc__gte=WARMUP_START,
+            authority_hour__interval_start_utc__lt=TARGET_END,
+        ).values_list("series_id", "authority_hour_id", "value_mw")
+        for series, hour, value in values.iterator():
+            earlier[product, series, hour].add(value)
+    return earlier
+
+
+def _expected_evidence(source, record_ids, hours, definitions, previous):
+    candidates = {product: [] for product in PRODUCTS}
+    issues = []
+    coverage = defaultdict(Coverage)
+    fields = DEMAND_FIELDS[source.parent.family]
+    for row in source.rows:
+        period = "target" if row.hour >= TARGET_START else "warmup"
+        stats = coverage[period, row.authority]
+        stats.source_rows += 1
+        stats.hours.add(row.hour)
+        hour_id = hours[row.authority][row.hour]
+        for product, name in fields.items():
+            series_id = definitions[row.authority, product]
+            key = (series_id, hour_id, record_ids[row.locator])
+            try:
+                value = parse_whole_mw(row.payload[name])
+            except MWValueError as error:
+                issues.append((*key, error.code, f"{name}: {error}"))
+                stats.numeric_issues[product, error.code] += 1
+                continue
+            candidates[product].append((*key, name, value))
+            stats.candidates[product] += 1
+            earlier = previous[product, series_id, hour_id]
+            if earlier - {value}:
+                issues.append((*key, QualityIssue.Code.CONFLICT, CONFLICT_MESSAGE))
+                stats.conflicts.add((product, row.hour))
+            earlier.add(value)
+    return candidates, issues, coverage
+
+
+KEY_FIELDS = ("series_id", "authority_hour_id", "source_record_id")
+CANDIDATE_FIELDS_FOR_LOAD = (*KEY_FIELDS, "source_value_field", "value_mw")
+ISSUE_FIELDS = (*KEY_FIELDS, "code", "message")
+
+
+def _persist_or_verify(run, candidates, issues, *, create):
+    related = {"source_record__import_run": run}
+    for product, (_, model, _) in PRODUCTS.items():
+        expected = candidates[product]
+        if create:
+            model.objects.bulk_create([model(**dict(zip(CANDIDATE_FIELDS_FOR_LOAD, row, strict=True))) for row in expected])
+        elif set(model.objects.filter(**related).values_list(*CANDIDATE_FIELDS_FOR_LOAD)) != set(expected):
+            raise EIAInputError("reuse_corrupt", "Retained candidate evidence disagrees.", f"run:{run.pk}:{product}")
+    if create:
+        now = timezone.now()
+        QualityIssue.objects.bulk_create([
+            QualityIssue(**dict(zip(ISSUE_FIELDS, row, strict=True)), created_at=now) for row in issues
+        ])
+        return
+    actual = QualityIssue.objects.filter(**related, code__in=IMPORT_ISSUE_CODES).values_list(*ISSUE_FIELDS)
+    if Counter(actual) != Counter(issues):
+        raise EIAInputError("reuse_corrupt", "Retained numeric or conflict diagnostics disagree.", f"run:{run.pk}")
+    other_models = {model for _, model in CANDIDATE_FIELDS.values()} - {spec[1] for spec in PRODUCTS.values()}
+    if any(model.objects.filter(**related).exists() for model in other_models):
+        raise EIAInputError("reuse_corrupt", "Import contains candidates from another family.", f"run:{run.pk}")
+
+
+def _load_or_verify(sources, runs, *, create):
+    hours, definitions = _spine_and_series(create=create)
+    previous = _earlier_values(runs)
+    total = defaultdict(Coverage)
+    for source, run in zip(sources, runs, strict=True):
+        record_ids = _records(source, run, create=create)
+        candidates, issues, coverage = _expected_evidence(source, record_ids, hours, definitions, previous)
+        _persist_or_verify(run, candidates, issues, create=create)
+        summary = {
+            "source_record_count": len(record_ids),
+            "by_period": {
+                period: {code: coverage[period, code].counts() for code in AUTHORITIES} for period in PERIODS
+            },
+        }
+        if create:
+            run.status = ImportRun.Status.SUCCEEDED
+            run.finished_at = timezone.now()
+            run.record_count = summary["source_record_count"]
+            run.validation_summary = summary
+            _save(run)
+        else:
+            _verify_summary(run, summary)
+        for key, stats in coverage.items():
+            total[key].add(stats)
+
+    report = {}
+    for period, (start, end) in PERIODS.items():
+        expected_hours = (end - start) // ONE_HOUR
+        report[period] = {}
+        for code in AUTHORITIES:
+            counts = total[period, code].counts()
+            report[period][code] = {**counts, "expected_hours": expected_hours,
+                                    "absent_hours": expected_hours - counts["represented_hours"]}
+    return report
+
+
+def _find_runs(sources):
+    planned = []
+    for source in sources:
+        configuration = _configuration(source)
+        _, digest = configuration_identity(configuration)
+        identity = {"parser_name": PARSER_NAME, "parser_version": PARSER_VERSION, "configuration_sha256": digest}
+        extract_hash = source.entry["artifacts"][source.parent.extract_name]["sha256"]
+        run = ImportRun.objects.filter(artifact__sha256=extract_hash, **identity).first()
+        if run is not None:
+            if json_bytes(run.configuration) != json_bytes(configuration):
+                raise EIAInputError("provenance_conflict", "Run configuration disagrees with its digest.", source.parent.name)
+            run.full_clean()
+            if run.status != ImportRun.Status.SUCCEEDED:
+                raise EIAInputError("import_not_reusable", f"Run {run.pk} is {run.status}; inspect before recovery.")
+        planned.append((identity, configuration, run))
+    return planned
+
+
+def _failure(runs, error):
+    code = error.code if isinstance(error, EIAInputError) else (
+        "validation_error" if isinstance(error, ValidationError) else "load_error"
+    )
+    locator = error.locator if isinstance(error, EIAInputError) else ""
+    try:
+        with transaction.atomic():
+            for run in runs:
+                run.refresh_from_db()
+                run.status = ImportRun.Status.FAILED
+                run.finished_at = timezone.now()
+                run.validation_summary = {"status": "failed", "error_code": code, "error_locator": locator,
+                                          "source_records_committed": 0}
+                _save(run)
+    except Exception as recording_error:
+        raise EIAInputError("failure_recording_unavailable", "Load rolled back; retained runs may remain pending.") from recording_error
+    raise EIAInputError(code, "Study load rolled back; inspect the failed runs before recovery.", locator) from error
+
+
+def import_study_demand(directory, *, base_dir):
+    _require_top_level_import()
+    directory = Path(directory)
+    base_dir = Path(base_dir).resolve()
+    package, sources = read_eia_study_demand(directory)
+    with transaction.atomic():
+        _reject_development_database()
+        planned = _find_runs(sources)
+        existing = sum(run is not None for _, _, run in planned)
+        if 0 < existing < len(sources):
+            raise EIAInputError("incomplete_cohort", "Only some study import identities are present; inspect before recovery.")
+        create = existing == 0
+        if create and ImportRun.objects.filter(parser_name=PARSER_NAME, status=ImportRun.Status.PENDING).exists():
+            raise EIAInputError("import_not_reusable", "A study demand import is pending; inspect it before starting another.")
+        runs = []
+        for source, (identity, configuration, run) in zip(sources, planned, strict=True):
+            artifact = _retain_provenance(source, directory, base_dir, create=create)
+            if create:
+                run = _save(ImportRun(artifact=artifact, **identity, configuration=configuration, started_at=timezone.now()))
+            runs.append(run)
+        if not create:
+            coverage = _load_or_verify(sources, runs, create=False)
+    if create:
+        try:
+            with transaction.atomic():
+                _reject_development_database()
+                coverage = _load_or_verify(sources, runs, create=True)
+        except Exception as error:
+            _failure(runs, error)
+    return {
+        "dataset": "eia-study-demand-forecast", "status": "succeeded", "reused": not create,
+        "manifest_sha256": package["manifest_sha256"], "expected_authority_hours": package["expected_authority_hours"],
+        "runs": {source.parent.name: run.pk for source, run in zip(sources, runs, strict=True)},
+        "by_period": coverage,
+    }

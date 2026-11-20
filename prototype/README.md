@@ -299,7 +299,7 @@ Application verifies the report against live evidence and writes all 1,848 decis
 .venv/Scripts/python.exe manage.py verify_eia_study
 ```
 
-The command verifies hashes, original record locators, and scope. It reports row counts and the 26,280 expected UTC authority-hours for 2025, plus 2,232 December 2024 warm-up hours. Record presence and coverage of usable values are separate measurements. This command ends at package verification. Importing and reviewing full-study electricity and NOAA observations in SQLite are later Phase 2 tasks.
+The command verifies hashes, original record locators, and scope. It reports source rows and the 26,280 expected UTC authority-hours for 2025, plus 2,232 December 2024 warm-up hours. The SQLite import below counts reported numeric demand and forecast values separately.
 
 To reproduce the package from the original saved acquisition, put the four official 2025 BALANCE/INTERCHANGE CSVs, three BA workbooks, and their seven matching `<filename>.metadata.json` files in one directory. The [package README](data/study/eia-2025/README.md) and [manifest](data/study/eia-2025/manifest.json) describe the source identities and locator formats. Supply a new output directory for a fresh rebuild.
 
@@ -309,6 +309,19 @@ To reproduce the package from the original saved acquisition, put the four offic
 ```
 
 On macOS or Linux, use `.venv/bin/python` for the same commands. A rebuild checks the recorded hashes of the parent files and the saved acquisition sidecars and refuses to replace differing outputs. If EIA supplies a revised parent, retain it for a separate snapshot review. The frozen files remain available for offline verification.
+
+## Import full-study demand and archived forecasts
+
+From `prototype/`, use the study settings to prepare a dedicated SQLite file named `db.study.sqlite3`. Use these commands after the same Python and environment setup as the development week.
+
+```powershell
+.venv/Scripts/python.exe manage.py migrate --settings=config.study_settings --noinput
+.venv/Scripts/python.exe manage.py import_eia_study_demand --settings=config.study_settings
+```
+
+On macOS or Linux, use `.venv/bin/python`. The import verifies the committed study package and loads two BALANCE extracts and three workbook supplements in one transaction. To use a verified rebuilt package, pass `--package-dir /path/to/rebuilt-eia-2025`. The importer rejects a database with a development demand and forecast import because adding the annual copy of that evidence would stale the existing SWPP reviews.
+
+The JSON summary reports expected hours, source rows, represented hours, missing or invalid fields, conflicts, and candidate counts by authority and period. The frozen inputs yield 26,209 demand and 26,208 archived forecast candidates in 2025, plus 2,232 candidates per product in the warm-up period. After a successful first import, repeat the command to verify the recorded evidence and get `"reused": true`. A failed or pending import stops for inspection. Annual review of candidates and coverage gates will use the stored evidence in later tasks. [ADR-0051](docs/decisions/pr-phase2-full-study-eia-import/0051-full-study-demand-and-forecast-import.md)
 
 ## Initial electricity selection review
 
