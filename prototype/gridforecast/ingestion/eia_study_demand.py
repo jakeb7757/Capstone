@@ -11,22 +11,31 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from gridforecast.models import Authority, AuthorityHour, ImportRun, QualityIssue, SourceArtifact, SourceRecord, SourceRetrieval
-from gridforecast.models.electricity import FUEL_GENERATION_SOURCE_FIELDS
+from gridforecast.models import (
+    Authority, AuthorityHour, BilateralInterchangeObservation, ImportRun, QualityIssue, SeriesDefinition,
+    SourceArtifact, SourceRecord, SourceRetrieval,
+)
+from gridforecast.models.electricity import (
+    BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
+)
 from gridforecast.models.provenance import _raw_tree_valid
 from gridforecast.models.revisions import CANDIDATE_FIELDS
 
-from .eia_csv import BALANCE_CONTRACT, NUMERIC_CONTRACT, TIMESTAMP_CONVENTION, EIAInputError, json_bytes
+from .eia_csv import BALANCE_CONTRACT, INTERCHANGE_CONTRACT, NUMERIC_CONTRACT, TIMESTAMP_CONVENTION, EIAInputError, json_bytes
 from .eia_import import (
+    BILATERAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_BI_PARSER,
     FUEL_PARSER_NAME as DEVELOPMENT_FUEL_PARSER,
     FUEL_NUMERIC_CONTRACT, FUEL_SERIES,
     GENERATION_PARSER_NAME as DEVELOPMENT_GENERATION_PARSER,
     GENERATION_NUMERIC_CONTRACT, GENERATION_SERIES, PARSER_NAME as DEVELOPMENT_PARSER, SERIES,
-    _require_top_level_import, _save, _series, _verify_summary,
+    TOTAL_INTERCHANGE_NUMERIC_CONTRACT, TOTAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_TI_PARSER,
+    TOTAL_INTERCHANGE_SERIES, _require_top_level_import, _save, _series, _verify_summary,
 )
 from .eia_study import (
-    AUTHORITIES, DEMAND_FIELDS, GENERATION_FIELDS, TARGET_END, TARGET_START, WARMUP_START, _scope,
-    read_eia_study_demand, read_eia_study_generation, read_eia_study_sources,
+    AUTHORITIES, BILATERAL_COUNTERPARTIES, CSV_CONTRACTS, DEMAND_FIELDS, GENERATION_FIELDS, TARGET_END,
+    TARGET_START, TI_BALANCE_PAYLOAD_COLUMNS, TOTAL_INTERCHANGE_FIELDS, WARMUP_START, _scope,
+    read_eia_study_bilateral, read_eia_study_demand, read_eia_study_generation, read_eia_study_sources,
+    read_eia_study_total_interchange,
 )
 from .electricity import CONFLICT_MESSAGE, MWValueError, parse_whole_mw
 from .identity import configuration_identity
@@ -39,12 +48,18 @@ GENERATION_PRODUCTS = {
     product: (family, model, description) for family, product, _, model, description, _ in GENERATION_SERIES
 }
 FUEL_PRODUCTS = {product: (family, model, description) for family, product, _, model, description, _ in FUEL_SERIES}
-STUDY_PRODUCTS = PRODUCTS | GENERATION_PRODUCTS | FUEL_PRODUCTS
+TOTAL_INTERCHANGE_PRODUCTS = {
+    product: (family, model, description) for family, product, _, model, description, _ in TOTAL_INTERCHANGE_SERIES
+}
+STUDY_PRODUCTS = PRODUCTS | GENERATION_PRODUCTS | FUEL_PRODUCTS | TOTAL_INTERCHANGE_PRODUCTS
 PERIODS = {"target": (TARGET_START, TARGET_END), "warmup": (WARMUP_START, TARGET_START)}
 ONE_HOUR = timedelta(hours=1)
 EVIDENCE_BATCH_SIZE = 2000
 IMPORT_ISSUE_CODES = (QualityIssue.Code.MISSING, QualityIssue.Code.INVALID_NUMERIC,
                       QualityIssue.Code.UNSUPPORTED_PRECISION, QualityIssue.Code.CONFLICT)
+BILATERAL_PARSER_NAME = "eia930-study-bilateral-interchange"
+BILATERAL_PARSER_VERSION = "1"
+BILATERAL_DATASET = "eia-study-bilateral-interchange"
 
 
 @dataclass(frozen=True)
@@ -58,6 +73,7 @@ class StudyImport:
     products: dict
     source_fields: dict
     development_parsers: tuple[str, ...]
+    payload_columns: dict | None = None
 
 
 GENERATION_IMPORT = StudyImport(
@@ -86,6 +102,21 @@ FUEL_IMPORT = StudyImport(
     },
     development_parsers=(*GENERATION_IMPORT.development_parsers, DEVELOPMENT_FUEL_PARSER),
 )
+
+TOTAL_INTERCHANGE_IMPORT = StudyImport(
+    parser_name="eia930-study-total-interchange",
+    parser_version="1",
+    dataset="eia-study-total-interchange",
+    pending_label="study total interchange",
+    required_import="full-study total interchange package",
+    numeric_contract=TOTAL_INTERCHANGE_NUMERIC_CONTRACT,
+    products=TOTAL_INTERCHANGE_PRODUCTS,
+    source_fields=TOTAL_INTERCHANGE_FIELDS,
+    development_parsers=(*FUEL_IMPORT.development_parsers, DEVELOPMENT_TI_PARSER),
+    payload_columns={"BALANCE": TI_BALANCE_PAYLOAD_COLUMNS},
+)
+
+BILATERAL_DEVELOPMENT_PARSERS = (*TOTAL_INTERCHANGE_IMPORT.development_parsers, DEVELOPMENT_BI_PARSER)
 
 
 def _demand_import():
@@ -131,7 +162,7 @@ class Coverage:
 
 def _configuration(source, study):
     parent, entry = source.parent, source.entry
-    return {
+    config = {
         "scope": _scope(),
         "parent_file": parent.name,
         "parent_sha256": entry["acquisition"]["parent_sha256"],
@@ -139,6 +170,28 @@ def _configuration(source, study):
         "source_format": entry["format"],
         "source_fields": study.source_fields[parent.family],
         "numeric_contract": study.numeric_contract,
+        "locator_sha256": None if parent.authority else entry["artifacts"][parent.locator_name]["sha256"],
+    }
+    if study.payload_columns and parent.family in study.payload_columns:
+        config["payload_columns"] = list(study.payload_columns[parent.family])
+    return config
+
+
+def _bilateral_configuration(source):
+    parent, entry = source.parent, source.entry
+    source_fields = (
+        {cp: cp for cp in BILATERAL_COUNTERPARTIES[parent.authority]}
+        if parent.authority else {"BI": BILATERAL_INTERCHANGE_FIELD}
+    )
+    return {
+        "scope": _scope(),
+        "parent_file": parent.name,
+        "parent_sha256": entry["acquisition"]["parent_sha256"],
+        "source_family": parent.family,
+        "source_format": entry["format"],
+        "source_fields": source_fields,
+        "counterparties": {code: list(cps) for code, cps in BILATERAL_COUNTERPARTIES.items()},
+        "numeric_contract": INTERCHANGE_CONTRACT.numeric_contract,
         "locator_sha256": None if parent.authority else entry["artifacts"][parent.locator_name]["sha256"],
     }
 
@@ -171,7 +224,7 @@ def _retain_provenance(source, directory, base_dir, *, create):
         "retrieved_at": datetime.fromisoformat(acquisition["retrieved_at_utc"]),
     }
     metadata = {
-        "product": "Form EIA-930 balancing authority workbook" if parent.authority else BALANCE_CONTRACT.product,
+        "product": "Form EIA-930 balancing authority workbook" if parent.authority else CSV_CONTRACTS[parent.family].product,
         "timestamp_convention": "Excel UTC hour ending; interval start = ending - 1 hour"
         if parent.authority else TIMESTAMP_CONVENTION,
         "evidence": {name: acquisition[name] for name in ("saved_metadata_sha256", "http_status", "http_headers")},
@@ -188,13 +241,14 @@ def _retain_provenance(source, directory, base_dir, *, create):
     return artifacts[parent.extract_name]
 
 
-def _reject_development_database(study):
-    if ImportRun.objects.filter(parser_name__in=study.development_parsers).exists():
+def _reject_development_database(development_parsers):
+    if ImportRun.objects.filter(parser_name__in=development_parsers).exists():
         raise EIAInputError("development_database", "Use the separate study database with --settings=config.study_settings.")
 
 
-def _spine_and_series(products, *, create):
-    hours, definitions = {}, {}
+def _spine(*, create):
+    authorities, hours = {}, {}
+    expected = {WARMUP_START + index * ONE_HOUR for index in range((TARGET_END - WARMUP_START) // ONE_HOUR)}
     for code in AUTHORITIES:
         clock = Authority.OperatingClock.FIXED_EST if code == Authority.Code.MISO else Authority.OperatingClock.CENTRAL
         authority = Authority.objects.filter(code=code).first()
@@ -203,15 +257,12 @@ def _spine_and_series(products, *, create):
                 raise EIAInputError("reuse_corrupt", "Retained authority is absent.", code)
             authority = _save(Authority(code=code, name=Authority.Code(code).label, operating_clock=clock))
         authority.full_clean()
-        for product, (family, _, description) in products.items():
-            definitions[code, product] = _series(authority, family, product, description, create).pk
-
+        authorities[code] = authority
         hour_keys = AuthorityHour.objects.filter(
             authority=authority, interval_start_utc__gte=WARMUP_START, interval_start_utc__lt=TARGET_END,
         ).values_list("interval_start_utc", "pk")
         retained = dict(hour_keys.iterator())
         # The only new keys come from a UTC clock, independently of source rows.
-        expected = {WARMUP_START + index * ONE_HOUR for index in range((TARGET_END - WARMUP_START) // ONE_HOUR)}
         missing = expected - retained.keys()
         if retained.keys() - expected or (missing and not create):
             raise EIAInputError("spine_mismatch", "Retained authority-hour keys disagree with the study spine.", code)
@@ -221,6 +272,27 @@ def _spine_and_series(products, *, create):
             ])
             retained = dict(hour_keys.iterator())
         hours[code] = retained
+    return authorities, hours
+
+
+def _spine_and_series(products, *, create):
+    authorities, hours = _spine(create=create)
+    definitions = {}
+    for code, authority in authorities.items():
+        for product, (family, _, description) in products.items():
+            definitions[code, product] = _series(authority, family, product, description, create).pk
+    return hours, definitions
+
+
+def _bilateral_spine_and_series(*, create):
+    authorities, hours = _spine(create=create)
+    definitions = {}
+    for code, authority in authorities.items():
+        for counterparty in BILATERAL_COUNTERPARTIES[code]:
+            definitions[code, counterparty] = _series(
+                authority, SeriesDefinition.Family.BILATERAL_INTERCHANGE, "BI",
+                "Reported bilateral interchange", create, counterparty=counterparty,
+            ).pk
     return hours, definitions
 
 
@@ -233,7 +305,8 @@ def _records(source, run, *, create):
                 raise EIAInputError("validation_error", "Raw evidence must have string or null leaves.", row.locator)
             records.append(SourceRecord(import_run=run, locator=row.locator, raw_payload=row.payload,
                                         original_locator=row.original_locator))
-        SourceRecord.objects.bulk_create(records)
+        for batch in batched(records, EVIDENCE_BATCH_SIZE):
+            SourceRecord.objects.bulk_create(batch)
         return dict(retained_records.values_list("locator", "pk").iterator())
 
     retained = {
@@ -381,12 +454,12 @@ def _load_or_verify(sources, runs, study, *, create):
     return report, hours, definitions
 
 
-def _find_runs(sources, study):
+def _find_runs(sources, config_fn, parser_name, parser_version):
     planned = []
     for source in sources:
-        configuration = _configuration(source, study)
+        configuration = config_fn(source)
         _, digest = configuration_identity(configuration)
-        identity = {"parser_name": study.parser_name, "parser_version": study.parser_version, "configuration_sha256": digest}
+        identity = {"parser_name": parser_name, "parser_version": parser_version, "configuration_sha256": digest}
         extract_hash = source.entry["artifacts"][source.parent.extract_name]["sha256"]
         run = ImportRun.objects.filter(artifact__sha256=extract_hash, **identity).first()
         if run is not None:
@@ -418,14 +491,197 @@ def verify_study_generation_import(sources, *, directory, base_dir):
     return _verify_study_import(sources, GENERATION_IMPORT, directory=directory, base_dir=base_dir)
 
 
+def verify_study_fuel_generation_import(sources, *, directory, base_dir):
+    """Verify the previously loaded fuel cohort without writing."""
+    return _verify_study_import(sources, FUEL_IMPORT, directory=directory, base_dir=base_dir)
+
+
+def verify_study_total_interchange_import(sources, *, directory, base_dir):
+    """Verify the previously loaded TI cohort without writing."""
+    return _verify_study_import(sources, TOTAL_INTERCHANGE_IMPORT, directory=directory, base_dir=base_dir)
+
+
 def _verify_study_import(sources, study, *, directory, base_dir):
-    _reject_development_database(study)
-    runs = [run for _, _, run in _find_runs(sources, study)]
+    _reject_development_database(study.development_parsers)
+    runs = [run for _, _, run in _find_runs(sources, partial(_configuration, study=study),
+                                             study.parser_name, study.parser_version)]
     if not runs or any(run is None for run in runs):
         raise EIAInputError("study_import_required", f"Import the {study.required_import} first.")
     _, hours, definitions = _verify_replay(
         sources, runs, study, directory=Path(directory), base_dir=Path(base_dir).resolve(),
     )
+    return runs, hours, definitions
+
+
+def _earlier_bilateral_values(runs):
+    earlier = defaultdict(set)
+    first_run_id = min(run.pk for run in runs)
+    values = BilateralInterchangeObservation.objects.filter(
+        series__family=SeriesDefinition.Family.BILATERAL_INTERCHANGE,
+        source_record__import_run_id__lt=first_run_id,
+        source_record__import_run__status=ImportRun.Status.SUCCEEDED,
+        authority_hour__interval_start_utc__gte=WARMUP_START,
+        authority_hour__interval_start_utc__lt=TARGET_END,
+    ).values_list("series_id", "authority_hour_id", "value_mw")
+    for series, hour, value in values.iterator():
+        earlier[series, hour].add(value)
+    return earlier
+
+
+def _expected_bilateral_evidence(source, record_ids, hours, definitions, previous):
+    candidates, issues = [], []
+    coverage = defaultdict(Coverage)
+    auth_rows, auth_hours = Counter(), defaultdict(set)
+    is_csv = source.parent.family == "INTERCHANGE"
+    for row in source.rows:
+        period = "target" if row.hour >= TARGET_START else "warmup"
+        auth_rows[period, row.authority] += 1
+        auth_hours[period, row.authority].add(row.hour)
+        hour_id = hours[row.authority][row.hour]
+        record_id = record_ids[row.locator]
+        items = ((row.payload[BILATERAL_COUNTERPARTY_FIELD], BILATERAL_INTERCHANGE_FIELD),) if is_csv else (
+            (cp, cp) for cp in BILATERAL_COUNTERPARTIES[row.authority]
+        )
+        for cp, field_name in items:
+            stats = coverage[period, row.authority, cp]
+            stats.source_rows += 1
+            stats.hours.add(row.hour)
+            series_id = definitions[row.authority, cp]
+            key = (series_id, hour_id, record_id)
+            try:
+                value = parse_whole_mw(row.payload[field_name])
+            except MWValueError as error:
+                issues.append((*key, error.code, f"{field_name}: {error}"))
+                stats.numeric_issues["BI", error.code] += 1
+                continue
+            candidates.append((*key, field_name, value))
+            stats.candidates["BI"] += 1
+            earlier = previous[series_id, hour_id]
+            if earlier - {value}:
+                issues.append((*key, QualityIssue.Code.CONFLICT, CONFLICT_MESSAGE))
+                stats.conflicts.add(("BI", row.hour))
+            earlier.add(value)
+    return candidates, issues, coverage, auth_rows, auth_hours
+
+
+def _persist_or_verify_bilateral(run, candidates, issues, *, create):
+    related = {"source_record__import_run": run}
+    if create:
+        _bulk_create_evidence(BilateralInterchangeObservation, CANDIDATE_FIELDS_FOR_LOAD, candidates)
+        _bulk_create_evidence(QualityIssue, ISSUE_FIELDS, issues, created_at=timezone.now())
+        return
+    missing = set(candidates)
+    actual = BilateralInterchangeObservation.objects.filter(**related).values_list(*CANDIDATE_FIELDS_FOR_LOAD)
+    for row in actual.iterator():
+        if row not in missing:
+            missing.add(row)  # Trigger mismatch error cleanly.
+            break
+        missing.remove(row)
+    if missing:
+        raise EIAInputError("reuse_corrupt", "Retained candidate evidence disagrees.", f"run:{run.pk}:BI")
+    actual_issues = QualityIssue.objects.filter(**related, code__in=IMPORT_ISSUE_CODES).values_list(*ISSUE_FIELDS)
+    if Counter(actual_issues.iterator()) != Counter(issues):
+        raise EIAInputError("reuse_corrupt", "Retained numeric or conflict diagnostics disagree.", f"run:{run.pk}")
+    other_models = {model for _, model in CANDIDATE_FIELDS.values()} - {BilateralInterchangeObservation}
+    if any(model.objects.filter(**related).exists() for model in other_models):
+        raise EIAInputError("reuse_corrupt", "Import contains candidates from another family.", f"run:{run.pk}")
+
+
+def _load_or_verify_bilateral(sources, runs, *, create):
+    hours, definitions = _bilateral_spine_and_series(create=create)
+    previous = _earlier_bilateral_values(runs)
+    total = defaultdict(Coverage)
+    total_rows, total_hours = Counter(), defaultdict(set)
+    for source, run in zip(sources, runs, strict=True):
+        record_ids = _records(source, run, create=create)
+        candidates, issues, coverage, auth_rows, auth_hours = _expected_bilateral_evidence(
+            source, record_ids, hours, definitions, previous,
+        )
+        _persist_or_verify_bilateral(run, candidates, issues, create=create)
+        summary = {
+            "source_record_count": len(record_ids),
+            "by_period": {
+                period: {
+                    code: {
+                        "source_rows": auth_rows[period, code],
+                        "represented_hours": len(auth_hours[period, code]),
+                        "by_counterparty": {
+                            cp: coverage[period, code, cp].counts(("BI",))
+                            for cp in BILATERAL_COUNTERPARTIES[code]
+                        },
+                    }
+                    for code in AUTHORITIES
+                }
+                for period in PERIODS
+            },
+        }
+        if create:
+            run.status = ImportRun.Status.SUCCEEDED
+            run.finished_at = timezone.now()
+            run.record_count = summary["source_record_count"]
+            run.validation_summary = summary
+            _save(run)
+        else:
+            _verify_summary(run, summary)
+        for key, stats in coverage.items():
+            total[key].add(stats)
+        for key, count in auth_rows.items():
+            total_rows[key] += count
+        for key, seen_hours in auth_hours.items():
+            total_hours[key].update(seen_hours)
+
+    report = {}
+    for period, (start, end) in PERIODS.items():
+        expected_hours = (end - start) // ONE_HOUR
+        report[period] = {}
+        for code in AUTHORITIES:
+            cps = BILATERAL_COUNTERPARTIES[code]
+            by_cp = {}
+            cand_total, issue_total, conflict_total, rep_cp_hours = 0, Counter(), 0, 0
+            for cp in cps:
+                counts = total[period, code, cp].counts(("BI",))
+                by_cp[cp] = {
+                    "source_rows": counts["source_rows"],
+                    "expected_hours": expected_hours,
+                    "represented_hours": counts["represented_hours"],
+                    "absent_hours": expected_hours - counts["represented_hours"],
+                    "candidates": counts["candidates"]["BI"],
+                    "numeric_issues": counts["numeric_issues"]["BI"],
+                    "conflicting_keys": counts["conflicting_keys"],
+                }
+                cand_total += counts["candidates"]["BI"]
+                issue_total.update(counts["numeric_issues"]["BI"])
+                conflict_total += counts["conflicting_keys"]
+                rep_cp_hours += counts["represented_hours"]
+            expected_cp_hours = expected_hours * len(cps)
+            rep_hours = len(total_hours[period, code])
+            report[period][code] = {
+                "source_rows": total_rows[period, code],
+                "expected_hours": expected_hours,
+                "represented_hours": rep_hours,
+                "absent_hours": expected_hours - rep_hours,
+                "expected_counterparty_hours": expected_cp_hours,
+                "represented_counterparty_hours": rep_cp_hours,
+                "absent_counterparty_hours": expected_cp_hours - rep_cp_hours,
+                "candidates": cand_total,
+                "numeric_issues": dict(sorted(issue_total.items())),
+                "conflicting_keys": conflict_total,
+                "by_counterparty": by_cp,
+            }
+    return report, hours, definitions
+
+
+def verify_study_bilateral_interchange_import(sources, *, directory, base_dir):
+    """Verify the previously loaded bilateral interchange cohort without writing."""
+    _reject_development_database(BILATERAL_DEVELOPMENT_PARSERS)
+    runs = [run for _, _, run in _find_runs(sources, _bilateral_configuration,
+                                             BILATERAL_PARSER_NAME, BILATERAL_PARSER_VERSION)]
+    if not runs or any(run is None for run in runs):
+        raise EIAInputError("study_import_required", "Import the full-study bilateral interchange package first.")
+    directory, base_dir = Path(directory), Path(base_dir).resolve()
+    for source in sources:
+        _retain_provenance(source, directory, base_dir, create=False)
+    _, hours, definitions = _load_or_verify_bilateral(sources, runs, create=False)
     return runs, hours, definitions
 
 
@@ -465,14 +721,60 @@ def import_study_fuel_generation(directory, *, base_dir):
     )
 
 
+def import_study_total_interchange(directory, *, base_dir):
+    return _import_study(
+        directory, base_dir=base_dir, study=TOTAL_INTERCHANGE_IMPORT, read_sources=read_eia_study_total_interchange,
+    )
+
+
+def import_study_bilateral_interchange(directory, *, base_dir):
+    _require_top_level_import()
+    directory = Path(directory)
+    base_dir = Path(base_dir).resolve()
+    package, sources = read_eia_study_bilateral(directory)
+    with transaction.atomic():
+        _reject_development_database(BILATERAL_DEVELOPMENT_PARSERS)
+        planned = _find_runs(sources, _bilateral_configuration, BILATERAL_PARSER_NAME, BILATERAL_PARSER_VERSION)
+        existing = sum(run is not None for _, _, run in planned)
+        if 0 < existing < len(sources):
+            raise EIAInputError("incomplete_cohort", "Only some study import identities are present; inspect before recovery.")
+        create = existing == 0
+        if create and ImportRun.objects.filter(parser_name=BILATERAL_PARSER_NAME, status=ImportRun.Status.PENDING).exists():
+            raise EIAInputError("import_not_reusable", "A study bilateral interchange import is pending; inspect it before starting another.")
+        if create:
+            runs = []
+            for source, (identity, configuration, _) in zip(sources, planned, strict=True):
+                artifact = _retain_provenance(source, directory, base_dir, create=True)
+                runs.append(_save(ImportRun(artifact=artifact, **identity, configuration=configuration,
+                                            started_at=timezone.now())))
+        else:
+            runs = [run for _, _, run in planned]
+            for source in sources:
+                _retain_provenance(source, directory, base_dir, create=False)
+            coverage, _, _ = _load_or_verify_bilateral(sources, runs, create=False)
+    if create:
+        try:
+            with transaction.atomic():
+                _reject_development_database(BILATERAL_DEVELOPMENT_PARSERS)
+                coverage, _, _ = _load_or_verify_bilateral(sources, runs, create=True)
+        except Exception as error:
+            _failure(runs, error)
+    return {
+        "dataset": BILATERAL_DATASET, "status": "succeeded", "reused": not create,
+        "manifest_sha256": package["manifest_sha256"], "expected_authority_hours": package["expected_authority_hours"],
+        "runs": {source.parent.name: run.pk for source, run in zip(sources, runs, strict=True)},
+        "by_period": coverage,
+    }
+
+
 def _import_study(directory, *, base_dir, study, read_sources):
     _require_top_level_import()
     directory = Path(directory)
     base_dir = Path(base_dir).resolve()
     package, sources = read_sources(directory)
     with transaction.atomic():
-        _reject_development_database(study)
-        planned = _find_runs(sources, study)
+        _reject_development_database(study.development_parsers)
+        planned = _find_runs(sources, partial(_configuration, study=study), study.parser_name, study.parser_version)
         existing = sum(run is not None for _, _, run in planned)
         if 0 < existing < len(sources):
             raise EIAInputError("incomplete_cohort", "Only some study import identities are present; inspect before recovery.")
@@ -491,7 +793,7 @@ def _import_study(directory, *, base_dir, study, read_sources):
     if create:
         try:
             with transaction.atomic():
-                _reject_development_database(study)
+                _reject_development_database(study.development_parsers)
                 coverage, _, _ = _load_or_verify(sources, runs, study, create=True)
         except Exception as error:
             _failure(runs, error)

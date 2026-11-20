@@ -125,9 +125,12 @@ def _validate_key(series_id, authority_hour_id, errors):
     return series, hour
 
 
-def _validate_bilateral_source(series, hour, payload, field, errors):
+def _validate_bilateral_source(series, hour, source, field, errors):
     from gridforecast.ingestion.eia_csv import EIAInputError, interval_start
+    from gridforecast.ingestion.eia_workbook import workbook_interval_start
 
+    record = None if isinstance(source, dict) else source
+    payload = source if isinstance(source, dict) else source.raw_payload
     start = None
     if any(key in payload for key in ("Balancing Authority", BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD)):
         reporter = payload.get("Balancing Authority")
@@ -147,6 +150,15 @@ def _validate_bilateral_source(series, hour, payload, field, errors):
                 start = datetime.fromisoformat(label).replace(tzinfo=UTC) - timedelta(hours=1)
             except (ValueError, OverflowError):
                 pass  # The unmatched hour below reports invalid or unsupported dates.
+        elif isinstance(label, str) and record is not None:
+            config = record.import_run.configuration if record.import_run_id else None
+            source_format = config.get("source_format") if isinstance(config, dict) else None
+            epoch = source_format.get("epoch") if isinstance(source_format, dict) else None
+            if isinstance(epoch, str):
+                try:
+                    start = workbook_interval_start(label, epoch, record.locator)
+                except EIAInputError:
+                    pass  # The unmatched hour below reports invalid or unsupported dates.
 
     if reporter != series.authority.code:
         errors["source_record"] = "The reporting authority in the source must match the series."
@@ -171,14 +183,14 @@ def _validate_observation(instance, family, *, source_fields_by_product=None):
         ):
             errors["source_value_field"] = "Use a reported source field for the series product."
     _require_text(instance.source_value_field, "source_value_field", errors, identifier=True)
-    record = SourceRecord.objects.filter(pk=instance.source_record_id).first()
+    record = SourceRecord.objects.select_related("import_run").filter(pk=instance.source_record_id).first()
     if record is not None:
         payload = record.raw_payload
         if (
             family == SeriesDefinition.Family.BILATERAL_INTERCHANGE
             and series is not None and series.family == family and isinstance(payload, dict)
         ):
-            _validate_bilateral_source(series, hour, payload, instance.source_value_field, errors)
+            _validate_bilateral_source(series, hour, record, instance.source_value_field, errors)
         if not isinstance(payload, dict) or instance.source_value_field not in payload:
             errors["source_value_field"] = "Identify an existing named field in the raw record."
         else:

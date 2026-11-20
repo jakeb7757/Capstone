@@ -372,6 +372,29 @@ On macOS or Linux, use `.venv/bin/python`. To use a verified rebuilt package, pa
 
 Inspect `by_period` in the JSON output for source rows, per-product counts and diagnostics, conflicts, and absent hours by authority. Run the same command again to verify retained evidence and get `"reused": true`. Pending and failed runs stop for inspection. Reviewed selection and coverage eligibility are separate steps. [ADR-0054](docs/decisions/pr-phase2-full-study-fuel-generation/0054-full-study-fuel-generation-import.md)
 
+## Import full-study total and bilateral interchange
+
+From `prototype/`, use the same migrated study database and frozen EIA package:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py import_eia_study_total_interchange --settings=config.study_settings
+.\.venv\Scripts\python.exe manage.py import_eia_study_bilateral_interchange --settings=config.study_settings
+```
+
+On macOS or Linux, use `.venv/bin/python`. Pass `--package-dir` when targeting a verified rebuilt package. `import_eia_study_total_interchange` retains the seven identity and TI-family BALANCE columns alongside `raw_row_sha256` (exact original CSV row byte digest) in `original_locator` for CSV rows plus workbook cells (`K83325`), yielding 26,232 target numeric values, 2,232 warm-up values, and 48 ERCO blanks. `import_eia_study_bilateral_interchange` loads the two frozen INTERCHANGE CSVs and three workbook supplements across 23 declared counterparty series, yielding 178,778 target numeric values, 15,455 target blanks, 7,247 pre-June-2025 `SIKE` absent-row keys, and 15,624 warm-up numeric / 1,488 warm-up blank keys. Repeating either command verifies retained evidence and returns `"reused": true`. [ADR-0055](docs/decisions/pr-phase2-eia-study-selection-interchange/0055-frozen-study-selection-and-interchange.md)
+
+## Inspect and apply compact full-study EIA selections
+
+After importing the annual EIA cohorts into the study database, inspect their database-independent streaming SHA-256 digests and five-state disposition counts (`proposed_selection`, `reported_blank`, `absent_source_hour`, `rejected_candidate`, and `unreviewed_or_blocked`) without modifying SQLite:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py apply_eia_study_selection --settings=config.study_settings --inspect --cohort all
+.\.venv\Scripts\python.exe manage.py apply_eia_study_selection --settings=config.study_settings --export-summary "$env:TEMP/gridforecast-study-selection-summary.json" --cohort all
+.\.venv\Scripts\python.exe manage.py apply_eia_study_selection --settings=config.study_settings --apply-approval data/study/review_approvals.json --cohort all
+```
+
+To apply explicitly reviewed frozen-snapshot approvals atomically across all five cohorts (`demand_forecast`, `aggregate_generation`, `fuel_generation`, `total_interchange`, and `bilateral_interchange`), supply the approved manifest file (`--apply-approval PATH`). Application halts immediately if any key is `rejected_candidate` or `unreviewed_or_blocked`, or if `absent_source_hour` counts deviate from the manifest's per-series declaration. Verified blanks and declared absent hours receive no decision (`current_selection()` returns `(None, "no_decision")`); exact replay verifies existing sequence-1 decisions without altering timestamps or IDs. [ADR-0055](docs/decisions/pr-phase2-eia-study-selection-interchange/0055-frozen-study-selection-and-interchange.md)
+
 ## Initial electricity selection review
 
 [Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:

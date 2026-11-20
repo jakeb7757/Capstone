@@ -1,30 +1,58 @@
-"""Digest-bound initial review of annual EIA demand, forecast, and generation evidence."""
+"""Digest-bound initial review and compact frozen-snapshot selection for annual EIA studies."""
 
-import hashlib
-import io
-import json
-import re
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
+import hashlib
+import io
+from itertools import batched
+import json
 from pathlib import Path
+import re
 
 from django.db import transaction
 from django.utils import timezone
 
-from gridforecast.ingestion.eia_study import AUTHORITIES, read_eia_study_demand, read_eia_study_generation
-from gridforecast.ingestion.eia_study_demand import (
-    GENERATION_PRODUCTS, PERIODS, PRODUCTS, STUDY_PRODUCTS, verify_study_demand_import, verify_study_generation_import,
+from gridforecast.ingestion.eia_study import (
+    AUTHORITIES, BILATERAL_COUNTERPARTIES, read_eia_study_bilateral, read_eia_study_demand,
+    read_eia_study_generation, read_eia_study_sources, read_eia_study_total_interchange,
 )
-from gridforecast.models import ImportRun, QualityIssue, SelectionDecision, SourceRecord
+from gridforecast.ingestion.eia_study_demand import (
+    FUEL_IMPORT, FUEL_PRODUCTS, GENERATION_PRODUCTS, PERIODS, PRODUCTS, STUDY_PRODUCTS, TOTAL_INTERCHANGE_PRODUCTS,
+    verify_study_bilateral_interchange_import, verify_study_demand_import, verify_study_fuel_generation_import,
+    verify_study_generation_import, verify_study_total_interchange_import,
+)
+from gridforecast.models import (
+    AggregateGenerationObservation, BilateralInterchangeObservation, DemandObservation, FuelGenerationObservation,
+    ImportRun, PublishedForecastObservation, QualityIssue, SelectionDecision, SeriesDefinition, SourceRecord,
+    TotalInterchangeObservation,
+)
 from gridforecast.models.revisions import CANDIDATE_FIELDS, _valid_evidence_snapshot
 
 
 SCHEMA = "gridforecast-initial-study-demand-forecast-review-v1"
 GENERATION_SCHEMA = "gridforecast-initial-study-aggregate-generation-review-v1"
+APPROVAL_MANIFEST_SCHEMA = "gridforecast-study-selection-approval-v1"
+APPROVAL_SUMMARY_SCHEMA = "gridforecast-study-selection-summary-v1"
+APPROVAL_POLICY = "single-verified-candidate-and-declared-blanks-v1"
+STREAM_DOMAIN = b"gridforecast-study-selection-stream-v1\n"
+APPROVAL_BATCH_SIZE = 5000
 SELECT = "proposed_selection"
 BLANK = "reported_blank"
 BLOCKED = "blocked"
+ABSENT = "absent_source_hour"
+REJECTED = "rejected_candidate"
+UNREVIEWED_BLOCKED = "unreviewed_or_blocked"
+DISPOSITIONS = (SELECT, BLANK, ABSENT, REJECTED, UNREVIEWED_BLOCKED)
+COHORT_ORDER = (
+    "demand_forecast",
+    "aggregate_generation",
+    "fuel_generation",
+    "total_interchange",
+    "bilateral_interchange",
+)
 POINTERS = {product: f"{CANDIDATE_FIELDS[family][0]}_id" for product, (family, _, _) in STUDY_PRODUCTS.items()}
 ALL_POINTERS = tuple(f"{field}_id" for field, _ in CANDIDATE_FIELDS.values())
 
@@ -278,15 +306,16 @@ def _verify_history(decisions, selected, reviewer, reason, *, label, expected_ti
 def _append_selections(selected, reviewer, reason, decided_at):
     # The verified snapshot supplies the matching typed candidate, series/hour,
     # complete evidence, and succeeded import. SQLite also enforces ledger keys.
-    SelectionDecision.objects.bulk_create([
-        SelectionDecision(
-            series_id=series_id, authority_hour_id=hour_id, sequence=1,
-            outcome=SelectionDecision.Outcome.SELECTED, reviewed_evidence=entry["evidence"],
-            reviewer=reviewer, reason=reason, decided_at=decided_at,
-            **{POINTERS[entry["product"]]: entry["candidates"][0]["id"]},
-        )
-        for (series_id, hour_id), entry in selected.items()
-    ])
+    for batch in batched(selected.items(), APPROVAL_BATCH_SIZE):
+        SelectionDecision.objects.bulk_create([
+            SelectionDecision(
+                series_id=series_id, authority_hour_id=hour_id, sequence=1,
+                outcome=SelectionDecision.Outcome.SELECTED, reviewed_evidence=entry["evidence"],
+                reviewer=reviewer, reason=reason, decided_at=decided_at,
+                **{POINTERS[entry["product"]]: entry["candidates"][0]["id"]},
+            )
+            for (series_id, hour_id), entry in batch
+        ])
 
 
 def apply_review(path, *, directory, base_dir, reviewed_sha256, reviewer, reason):
@@ -333,3 +362,444 @@ def _apply_review(path, study, *, directory, base_dir, reviewed_sha256, reviewer
             _verify_history(decisions, _selected_entries(final_report), reviewer, stored_reason,
                             label=study.label, expected_time=decided_at)
     return {"sha256": reviewed_sha256, "selected_keys": count, "reused": reused, "summary": summary}
+
+
+@dataclass(frozen=True)
+class CohortSpec:
+    name: str
+    read_sources: Callable
+    verify_import: Callable
+    models: tuple
+    allows_declared_absent: bool
+    bilateral: bool = False
+    products: dict | None = None
+
+
+COHORT_SPECS = {
+    "demand_forecast": CohortSpec(
+        "demand_forecast", read_eia_study_demand, verify_study_demand_import,
+        (DemandObservation, PublishedForecastObservation), False, products=PRODUCTS,
+    ),
+    "aggregate_generation": CohortSpec(
+        "aggregate_generation", read_eia_study_generation, verify_study_generation_import,
+        (AggregateGenerationObservation,), False, products=GENERATION_PRODUCTS,
+    ),
+    "fuel_generation": CohortSpec(
+        "fuel_generation", partial(read_eia_study_sources, fields=FUEL_IMPORT.source_fields),
+        verify_study_fuel_generation_import, (FuelGenerationObservation,), False, products=FUEL_PRODUCTS,
+    ),
+    "total_interchange": CohortSpec(
+        "total_interchange", read_eia_study_total_interchange, verify_study_total_interchange_import,
+        (TotalInterchangeObservation,), False, products=TOTAL_INTERCHANGE_PRODUCTS,
+    ),
+    "bilateral_interchange": CohortSpec(
+        "bilateral_interchange", read_eia_study_bilateral, verify_study_bilateral_interchange_import,
+        (BilateralInterchangeObservation,), True, bilateral=True,
+    ),
+}
+
+
+def _canonical_update(hasher, payload):
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+    hasher.update(encoded)
+    hasher.update(b"\n")
+
+
+def _ordered_series_by_authority(spec, definitions):
+    ordered = {}
+    for authority in AUTHORITIES:
+        if spec.bilateral:
+            ordered[authority] = [
+                (definitions[authority, cp], SeriesDefinition.Family.BILATERAL_INTERCHANGE, "BI", cp)
+                for cp in BILATERAL_COUNTERPARTIES[authority]
+            ]
+        else:
+            ordered[authority] = [
+                (definitions[authority, product], spec.products[product][0], product, "")
+                for product in sorted(spec.products)
+            ]
+    return ordered
+
+
+def _classify_key(key_candidates, key_issues, run_ids, *, expected_product, allows_declared_absent):
+    if len(key_candidates) == 1 and not key_issues:
+        _, _, _, _, ir_id, prod = key_candidates[0]
+        if prod == expected_product and ir_id in run_ids:
+            return SELECT
+        return UNREVIEWED_BLOCKED
+    if not key_candidates and len(key_issues) == 1:
+        _, code, _, sr_id, ir_id = key_issues[0]
+        if sr_id is not None and ir_id in run_ids:
+            if code == QualityIssue.Code.MISSING:
+                return BLANK
+            if code in (QualityIssue.Code.INVALID_NUMERIC, QualityIssue.Code.UNSUPPORTED_PRECISION):
+                return REJECTED
+        return UNREVIEWED_BLOCKED
+    if not key_candidates and not key_issues:
+        return ABSENT if allows_declared_absent else UNREVIEWED_BLOCKED
+    return UNREVIEWED_BLOCKED
+
+
+def _evaluate_cohort(spec, package, sources, *, directory, base_dir):
+    runs, hours, definitions = spec.verify_import(sources, directory=directory, base_dir=base_dir)
+    run_ids = {run.pk for run in runs}
+    ordered_series = _ordered_series_by_authority(spec, definitions)
+    series_ids = [sid for entries in ordered_series.values() for sid, _, _, _ in entries]
+    scope = {
+        "series_id__in": series_ids,
+        "authority_hour__interval_start_utc__gte": min(start for start, _ in PERIODS.values()),
+        "authority_hour__interval_start_utc__lt": max(end for _, end in PERIODS.values()),
+    }
+
+    candidates = defaultdict(list)
+    extra_run_ids = set()
+    for model in spec.models:
+        rows = model.objects.filter(**scope).order_by("pk").values_list(
+            "id", "series_id", "authority_hour_id", "value_mw", "source_value_field",
+            "source_record_id", "source_record__import_run_id", "series__product",
+        )
+        for cid, sid, hid, val, field, sr_id, ir_id, prod in rows.iterator(chunk_size=APPROVAL_BATCH_SIZE):
+            if ir_id not in run_ids:
+                extra_run_ids.add(ir_id)
+            candidates[sid, hid].append((cid, val, field, sr_id, ir_id, prod))
+
+    issues = defaultdict(list)
+    issue_rows = QualityIssue.objects.filter(**scope).order_by("pk").values_list(
+        "id", "series_id", "authority_hour_id", "code", "message",
+        "source_record_id", "source_record__import_run_id",
+    )
+    for qid, sid, hid, code, msg, sr_id, ir_id in issue_rows.iterator(chunk_size=APPROVAL_BATCH_SIZE):
+        if ir_id is not None and ir_id not in run_ids:
+            extra_run_ids.add(ir_id)
+        issues[sid, hid].append((qid, code, msg, sr_id, ir_id))
+
+    all_run_ids = run_ids | extra_run_ids
+    run_meta = {
+        r["id"]: (r["artifact__sha256"], r["parser_name"], r["parser_version"], r["configuration_sha256"])
+        for r in ImportRun.objects.filter(pk__in=all_run_ids).values(
+            "id", "artifact__sha256", "parser_name", "parser_version", "configuration_sha256",
+        )
+    }
+    record_locators = dict(
+        SourceRecord.objects.filter(import_run_id__in=all_run_ids)
+        .values_list("pk", "locator").iterator(chunk_size=APPROVAL_BATCH_SIZE)
+    )
+
+    hasher = hashlib.sha256(STREAM_DOMAIN)
+    _canonical_update(hasher, {
+        "cohort": spec.name,
+        "policy_version": APPROVAL_POLICY,
+        "manifest_sha256": package["manifest_sha256"],
+        "scope": {period: [bound.isoformat() for bound in bounds] for period, bounds in PERIODS.items()},
+        "runs": sorted(run_meta[run.pk] for run in runs),
+    })
+
+    counts = {"expected": 0, **{d: 0 for d in DISPOSITIONS}}
+    by_period = {}
+    absent_by_series = {}
+    selected_rows = {}
+    rejected_samples, blocked_samples = [], []
+    visited_keys = set()
+
+    for period, (start, end) in PERIODS.items():
+        period_counts = {"expected": 0, **{d: 0 for d in DISPOSITIONS}}
+        by_period[period] = period_counts
+        period_absent = defaultdict(int)
+        for authority in AUTHORITIES:
+            sorted_hours = sorted(
+                ((instant, hid, instant.isoformat()) for instant, hid in hours[authority].items() if start <= instant < end),
+                key=lambda item: item[0],
+            )
+            for series_id, family, product, counterparty in ordered_series[authority]:
+                pointer_field = f"{CANDIDATE_FIELDS[family][0]}_id"
+                series_key = f"{authority}:{product}:{counterparty}"
+                for _, hour_id, instant_iso in sorted_hours:
+                    key = (series_id, hour_id)
+                    visited_keys.add(key)
+                    key_candidates = candidates.get(key, ())
+                    key_issues = issues.get(key, ())
+                    disposition = _classify_key(
+                        key_candidates, key_issues, run_ids,
+                        expected_product=product, allows_declared_absent=spec.allows_declared_absent,
+                    )
+                    counts["expected"] += 1
+                    counts[disposition] += 1
+                    period_counts["expected"] += 1
+                    period_counts[disposition] += 1
+
+                    if disposition == SELECT:
+                        cid, val, field, sr_id, ir_id, _ = key_candidates[0]
+                        art_sha, _, _, cfg_sha = run_meta[ir_id]
+                        row_payload = [record_locators[sr_id], field, val, art_sha, cfg_sha]
+                        selected_rows[key] = (pointer_field, cid)
+                    elif disposition in (BLANK, REJECTED):
+                        _, code, msg, sr_id, ir_id = key_issues[0]
+                        art_sha, _, _, cfg_sha = run_meta[ir_id]
+                        row_payload = [record_locators[sr_id], code, msg, art_sha, cfg_sha]
+                        if disposition == REJECTED and len(rejected_samples) < 20:
+                            rejected_samples.append({
+                                "period": period, "authority": authority, "product": product,
+                                "counterparty": counterparty, "interval_start_utc": instant_iso,
+                                "code": code, "message": msg, "locator": record_locators[sr_id],
+                            })
+                    elif disposition == ABSENT:
+                        row_payload = []
+                        period_absent[series_key] += 1
+                    else:
+                        row_payload = {
+                            "candidates": sorted(
+                                [record_locators.get(c[3], ""), c[2], c[1], *run_meta.get(c[4], ())]
+                                for c in key_candidates
+                            ),
+                            "issues": sorted(
+                                [record_locators.get(q[3], ""), q[1], q[2], *run_meta.get(q[4], ())]
+                                for q in key_issues
+                            ),
+                        }
+                        if len(blocked_samples) < 20:
+                            blocked_samples.append({
+                                "period": period, "authority": authority, "product": product,
+                                "counterparty": counterparty, "interval_start_utc": instant_iso,
+                                "candidate_count": len(key_candidates), "issue_count": len(key_issues),
+                            })
+
+                    _canonical_update(
+                        hasher,
+                        [period, authority, family, product, counterparty, instant_iso, disposition, row_payload],
+                    )
+        if period_absent:
+            absent_by_series[period] = dict(sorted(period_absent.items()))
+
+    if candidates.keys() - visited_keys or issues.keys() - visited_keys:
+        raise StudyDemandSelectionError("Retained evidence links a study series to an incompatible hour.")
+
+    decisions = SelectionDecision.objects.filter(**scope)
+    summary = {
+        "cohort": spec.name,
+        "policy_version": APPROVAL_POLICY,
+        "evidence_sha256": hasher.hexdigest(),
+        "counts": counts,
+        "by_period": by_period,
+        "absent_by_series": absent_by_series,
+        "rejected_samples": rejected_samples,
+        "blocked_samples": blocked_samples,
+        "existing_decisions": decisions.count(),
+    }
+    return summary, selected_rows, decisions
+
+
+def _resolve_cohorts(cohorts):
+    if cohorts is None:
+        return COHORT_ORDER
+    if isinstance(cohorts, str):
+        cohorts = COHORT_ORDER if cohorts == "all" else (cohorts,)
+    resolved = tuple(cohorts)
+    unknown = [c for c in resolved if c not in COHORT_SPECS]
+    if not resolved or unknown:
+        raise StudyDemandSelectionError(f"Unsupported study selection cohort(s): {', '.join(unknown) or 'none'}.")
+    return tuple(c for c in COHORT_ORDER if c in set(resolved))
+
+
+def inspect_study_selection(*, cohorts=COHORT_ORDER, directory, base_dir):
+    """Compute read-only streaming digests and 5-state disposition summaries."""
+    target_cohorts = _resolve_cohorts(cohorts)
+    manifest_sha = None
+    cohort_summaries = {}
+    with transaction.atomic():
+        for name in target_cohorts:
+            spec = COHORT_SPECS[name]
+            package, sources = spec.read_sources(directory)
+            if manifest_sha is None:
+                manifest_sha = package["manifest_sha256"]
+            summary, _, _ = _evaluate_cohort(spec, package, sources, directory=directory, base_dir=base_dir)
+            cohort_summaries[name] = summary
+    return {
+        "schema_version": APPROVAL_SUMMARY_SCHEMA,
+        "eia_manifest_sha256": manifest_sha,
+        "cohorts": cohort_summaries,
+    }
+
+
+def export_study_selection_summary(path, *, cohorts=COHORT_ORDER, directory, base_dir):
+    summary = inspect_study_selection(cohorts=cohorts, directory=directory, base_dir=base_dir)
+    data = (json.dumps(summary, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
+    destination = Path(path)
+    try:
+        with destination.open("xb") as stream:
+            stream.write(data)
+    except OSError as error:
+        raise StudyDemandSelectionError(f"Cannot create summary file (no overwrite): {destination}") from error
+    return {"path": str(destination.resolve()), "sha256": hashlib.sha256(data).hexdigest(), "summary": summary}
+
+
+def _validate_approval_entry(name, entry):
+    required_keys = {"policy_version", "evidence_sha256", "counts", "absent_by_series",
+                     "reviewer", "reason", "approved_at_utc"}
+    if not isinstance(entry, dict) or set(entry) != required_keys:
+        raise StudyDemandSelectionError(f"Approval entry for {name} does not match the required schema.")
+    if entry["policy_version"] != APPROVAL_POLICY:
+        raise StudyDemandSelectionError(f"Unsupported approval policy_version for {name}.")
+    if not isinstance(entry["evidence_sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", entry["evidence_sha256"]) is None:
+        raise StudyDemandSelectionError(f"Invalid evidence_sha256 for {name}.")
+    counts = entry["counts"]
+    expected_count_keys = {"expected", *DISPOSITIONS}
+    if (not isinstance(counts, dict) or set(counts) != expected_count_keys
+            or any(type(v) is not int or v < 0 for v in counts.values())):
+        raise StudyDemandSelectionError(f"Invalid counts map in approval entry for {name}.")
+    absent = entry["absent_by_series"]
+    if not isinstance(absent, dict) or any(
+        not isinstance(p, str) or not isinstance(m, dict)
+        or any(not isinstance(k, str) or type(v) is not int or v <= 0 for k, v in m.items())
+        for p, m in absent.items()
+    ):
+        raise StudyDemandSelectionError(f"Invalid absent_by_series declaration for {name}.")
+    reviewer, reason, approved_at = entry["reviewer"], entry["reason"], entry["approved_at_utc"]
+    if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 120:
+        raise StudyDemandSelectionError(f"Supply a nonblank reviewer of at most 120 characters for {name}.")
+    if not isinstance(reason, str) or not reason.strip():
+        raise StudyDemandSelectionError(f"Supply a nonblank approval reason for {name}.")
+    if not isinstance(approved_at, str):
+        raise StudyDemandSelectionError(f"Supply a valid UTC ISO approved_at_utc timestamp for {name}.")
+    try:
+        parsed_time = datetime.fromisoformat(approved_at)
+    except ValueError as error:
+        raise StudyDemandSelectionError(f"Supply a valid ISO approved_at_utc timestamp for {name}.") from error
+    if parsed_time.tzinfo is None or parsed_time.utcoffset() is None:
+        raise StudyDemandSelectionError(f"approved_at_utc must be timezone-aware for {name}.")
+
+
+def _parse_approval_manifest(approval_path, *, cohorts):
+    try:
+        raw = Path(approval_path).read_bytes()
+        manifest = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise StudyDemandSelectionError("Cannot read a valid JSON approval manifest.") from error
+    if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "eia_manifest_sha256", "cohorts"}:
+        raise StudyDemandSelectionError("Approval manifest fields do not match the declared schema.")
+    if manifest["schema_version"] != APPROVAL_MANIFEST_SCHEMA:
+        raise StudyDemandSelectionError("Unsupported approval manifest schema_version.")
+    eia_sha = manifest["eia_manifest_sha256"]
+    if not isinstance(eia_sha, str) or re.fullmatch(r"[0-9a-f]{64}", eia_sha) is None:
+        raise StudyDemandSelectionError("Approval manifest eia_manifest_sha256 must be a 64-character SHA-256.")
+    entries = manifest["cohorts"]
+    if not isinstance(entries, dict) or not entries:
+        raise StudyDemandSelectionError("Approval manifest must contain at least one cohort entry.")
+    unknown = set(entries) - set(COHORT_SPECS)
+    if unknown:
+        raise StudyDemandSelectionError(f"Approval manifest contains unsupported cohorts: {', '.join(sorted(unknown))}.")
+    if cohorts is None or cohorts == "all":
+        target_cohorts = tuple(c for c in COHORT_ORDER if c in entries)
+    else:
+        target_cohorts = _resolve_cohorts(cohorts)
+        missing = [c for c in target_cohorts if c not in entries]
+        if missing:
+            raise StudyDemandSelectionError(f"Approval manifest omits requested cohort(s): {', '.join(missing)}.")
+    for name in target_cohorts:
+        _validate_approval_entry(name, entries[name])
+    return manifest, target_cohorts
+
+
+def _verify_compact_history(decisions, selected_rows, reviewer, stored_reason, *, label, expected_time=None):
+    rows = decisions.values_list(
+        "series_id", "authority_hour_id", "sequence", "outcome", "reviewed_evidence",
+        "reviewer", "reason", "decided_at", *ALL_POINTERS,
+    )
+    pointer_index = {name: idx for idx, name in enumerate(ALL_POINTERS)}
+    seen = set()
+    batch_time = expected_time
+    for row in rows.iterator(chunk_size=APPROVAL_BATCH_SIZE):
+        series_id, hour_id, sequence, outcome, evidence, row_reviewer, row_reason, decided_at, *pointers = row
+        key = (series_id, hour_id)
+        expected = selected_rows.get(key)
+        if expected is None or key in seen:
+            raise StudyDemandSelectionError(f"Unrelated or intervening {label} decision history.")
+        seen.add(key)
+        pointer_name, candidate_id = expected
+        expected_idx = pointer_index[pointer_name]
+        if batch_time is None:
+            batch_time = decided_at
+        if (sequence != 1 or outcome != SelectionDecision.Outcome.SELECTED
+                or row_reviewer != reviewer or row_reason != stored_reason
+                or not _valid_evidence_snapshot(evidence)
+                or evidence != {"candidate_ids": [candidate_id], "quality_issue_ids": []}
+                or any(val != (candidate_id if idx == expected_idx else None) for idx, val in enumerate(pointers))
+                or decided_at is None or timezone.is_naive(decided_at) or decided_at != batch_time):
+            raise StudyDemandSelectionError(f"Unrelated or intervening {label} decision history.")
+    if not seen and expected_time is None:
+        return False
+    if seen != selected_rows.keys():
+        raise StudyDemandSelectionError(f"Incomplete {label} decision history. The batch was not repaired.")
+    return True
+
+
+def _append_compact_selections(selected_rows, reviewer, stored_reason, decided_at):
+    for batch in batched(selected_rows.items(), APPROVAL_BATCH_SIZE):
+        SelectionDecision.objects.bulk_create([
+            SelectionDecision(
+                series_id=series_id,
+                authority_hour_id=hour_id,
+                sequence=1,
+                outcome=SelectionDecision.Outcome.SELECTED,
+                reviewed_evidence={"candidate_ids": [candidate_id], "quality_issue_ids": []},
+                reviewer=reviewer,
+                reason=stored_reason,
+                decided_at=decided_at,
+                **{pointer_field: candidate_id},
+            )
+            for (series_id, hour_id), (pointer_field, candidate_id) in batch
+        ])
+
+
+def apply_study_selection_approval(approval_path, *, cohorts=None, directory, base_dir):
+    """Apply or verify replay of an explicit compact approval manifest across study cohorts."""
+    manifest, target_cohorts = _parse_approval_manifest(approval_path, cohorts=cohorts)
+    results = {}
+    with transaction.atomic():
+        for name in target_cohorts:
+            spec = COHORT_SPECS[name]
+            entry = manifest["cohorts"][name]
+            package, sources = spec.read_sources(directory)
+            if package["manifest_sha256"] != manifest["eia_manifest_sha256"]:
+                raise StudyDemandSelectionError("Approval manifest eia_manifest_sha256 disagrees with verified study package.")
+            live, selected_rows, decisions = _evaluate_cohort(spec, package, sources, directory=directory, base_dir=base_dir)
+            if live["counts"][UNREVIEWED_BLOCKED] > 0:
+                raise StudyDemandSelectionError(
+                    f"Cohort {name} has {live['counts'][UNREVIEWED_BLOCKED]} unreviewed or blocked keys; "
+                    "unattended selection halted."
+                )
+            if live["counts"][REJECTED] > 0:
+                raise StudyDemandSelectionError(
+                    f"Cohort {name} has {live['counts'][REJECTED]} rejected candidate keys; "
+                    "explicit review/exclusion is required."
+                )
+            if (entry["evidence_sha256"] != live["evidence_sha256"]
+                    or entry["counts"] != live["counts"]
+                    or entry["absent_by_series"] != live["absent_by_series"]):
+                raise StudyDemandSelectionError(f"Approval manifest for {name} does not match live verified evidence.")
+            if not selected_rows:
+                raise StudyDemandSelectionError(f"Cohort {name} has no proposed selections.")
+            reviewer = entry["reviewer"]
+            stored_reason = f"{entry['reason']}\nApproval Evidence SHA-256: {live['evidence_sha256']}"
+            reused = _verify_compact_history(decisions, selected_rows, reviewer, stored_reason, label=name)
+            if not reused:
+                decided_at = timezone.now()
+                _append_compact_selections(selected_rows, reviewer, stored_reason, decided_at)
+                after_live, after_selected, after_decisions = _evaluate_cohort(
+                    spec, package, sources, directory=directory, base_dir=base_dir,
+                )
+                if (after_live["evidence_sha256"] != live["evidence_sha256"]
+                        or after_live["counts"] != live["counts"]
+                        or after_live["absent_by_series"] != live["absent_by_series"]):
+                    raise StudyDemandSelectionError("Study evidence changed during application. The batch was rolled back.")
+                _verify_compact_history(
+                    after_decisions, after_selected, reviewer, stored_reason,
+                    label=name, expected_time=decided_at,
+                )
+            results[name] = {
+                "evidence_sha256": live["evidence_sha256"],
+                "selected_keys": len(selected_rows),
+                "reused": reused,
+                "counts": live["counts"],
+                "absent_by_series": live["absent_by_series"],
+            }
+    return {"eia_manifest_sha256": manifest["eia_manifest_sha256"], "cohorts": results}

@@ -1,0 +1,91 @@
+{
+  "cohorts": {
+    "aggregate_generation": {
+      "absent_by_series": {},
+      "approved_at_utc": "2026-11-20T20:31:04+00:00",
+      "counts": {
+        "absent_source_hour": 0,
+        "expected": 28512,
+        "proposed_selection": 28441,
+        "rejected_candidate": 0,
+        "reported_blank": 71,
+        "unreviewed_or_blocked": 0
+      },
+      "evidence_sha256": "cede7450d810f7fbc406808cb5ee41da2fb5060c45662d6c2dd273ebe9c4164b",
+      "policy_version": "single-verified-candidate-and-declared-blanks-v1",
+      "reason": "Developer-approved frozen 2025 EIA study selection after inspecting verified five-state disposition counts and streaming evidence digest under ADR-0055.",
+      "reviewer": "Jake Burleson"
+    },
+    "bilateral_interchange": {
+      "absent_by_series": {
+        "target": {
+          "MISO:BI:SIKE": 3624,
+          "SWPP:BI:SIKE": 3623
+        }
+      },
+      "approved_at_utc": "2026-11-20T20:31:04+00:00",
+      "counts": {
+        "absent_source_hour": 7247,
+        "expected": 218592,
+        "proposed_selection": 194402,
+        "rejected_candidate": 0,
+        "reported_blank": 16943,
+        "unreviewed_or_blocked": 0
+      },
+      "evidence_sha256": "d2e430d3706ce99bd1992c723794607bf8a34b9fdd5a722ac11d4d716fe16c05",
+      "policy_version": "single-verified-candidate-and-declared-blanks-v1",
+      "reason": "Developer-approved frozen 2025 EIA bilateral study selection after inspecting verified five-state disposition counts, 7,247 declared pre-June-2025 SIKE absent hours, and streaming evidence digest under ADR-0055.",
+      "reviewer": "Jake Burleson"
+    },
+    "demand_forecast": {
+      "absent_by_series": {},
+      "approved_at_utc": "2026-11-20T20:31:04+00:00",
+      "counts": {
+        "absent_source_hour": 0,
+        "expected": 57024,
+        "proposed_selection": 56881,
+        "rejected_candidate": 0,
+        "reported_blank": 143,
+        "unreviewed_or_blocked": 0
+      },
+      "evidence_sha256": "39bec2513b71ca4c88d4c45cd43f7b164855bb6ed96595f2bc6bea8ff3b1f085",
+      "policy_version": "single-verified-candidate-and-declared-blanks-v1",
+      "reason": "Developer-approved frozen 2025 EIA study selection after inspecting verified five-state disposition counts and streaming evidence digest under ADR-0055.",
+      "reviewer": "Jake Burleson"
+    },
+    "fuel_generation": {
+      "absent_by_series": {},
+      "approved_at_utc": "2026-11-20T20:31:04+00:00",
+      "counts": {
+        "absent_source_hour": 0,
+        "expected": 456192,
+        "proposed_selection": 235497,
+        "rejected_candidate": 0,
+        "reported_blank": 220695,
+        "unreviewed_or_blocked": 0
+      },
+      "evidence_sha256": "3d58cdec28b9fa704314fe2fea893905b6efc9fc37e1f0f8a05c3a9a7731d8bf",
+      "policy_version": "single-verified-candidate-and-declared-blanks-v1",
+      "reason": "Developer-approved frozen 2025 EIA study selection after inspecting verified five-state disposition counts and streaming evidence digest under ADR-0055.",
+      "reviewer": "Jake Burleson"
+    },
+    "total_interchange": {
+      "absent_by_series": {},
+      "approved_at_utc": "2026-11-20T20:31:04+00:00",
+      "counts": {
+        "absent_source_hour": 0,
+        "expected": 28512,
+        "proposed_selection": 28464,
+        "rejected_candidate": 0,
+        "reported_blank": 48,
+        "unreviewed_or_blocked": 0
+      },
+      "evidence_sha256": "42412b97c48a7480e27db0f90916ac4e5e11a327e82377a2b3d05872563158de",
+      "policy_version": "single-verified-candidate-and-declared-blanks-v1",
+      "reason": "Developer-approved frozen 2025 EIA study selection after inspecting verified five-state disposition counts and streaming evidence digest under ADR-0055.",
+      "reviewer": "Jake Burleson"
+    }
+  },
+  "eia_manifest_sha256": "e5d70dab57853c62fba220e33915c5b5346f9d3833bd93b804b8c7ee7ea40adb",
+  "schema_version": "gridforecast-study-selection-approval-v1"
+}

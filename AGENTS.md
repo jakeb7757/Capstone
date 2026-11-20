@@ -56,6 +56,17 @@ Read this file before changing the repository. These instructions apply to Codex
 - Keep pull requests in Draft status until the developer approves moving them forward.
 - Never merge a PR, mark it ready, or approve changes on the developer's behalf.
 
+### Pull Request Granularity
+
+- A pull request represents a cohesive, reviewable capability or implementation milestone, not necessarily a single commit.
+- Multiple small, atomic commits are encouraged within one feature branch when they contribute to the same approved objective.
+- Group related implementation, tests, documentation, migrations, and integration work into the same PR whenever practical.
+- Do not create separate PRs solely for tests, documentation updates, AI-log maintenance, or routine integration changes associated with the same capability.
+- Prefer completing and verifying a meaningful vertical slice before preparing its PR.
+- Do not combine unrelated changes or create excessively large PRs merely to reduce PR count.
+- Continue following the required feature-branch, staged-diff review, explicit authorization, Draft PR, and developer-controlled squash-merge workflow.
+- When an approved task contains several implementation steps, continue working on the same feature branch until its acceptance criteria are satisfied, unless a new substantive decision or unresolved blocker requires developer review.
+
 Before committing:
 
 1. Show `git status`.
@@ -558,9 +569,17 @@ Preserve time for:
 - Final repository verification.
 - The instructor's live closeout and practical code review.
 
-Use the instructor-confirmed submission deadline. Do not assume an extension was approved.
-
 The implementation should progress toward useful functionality without allowing unnecessary complexity or documentation work to consume the time reserved for required deliverables.
+
+### Deadline-Constrained Development
+
+- The current submission target is November 29, 2026, at 11:59 p.m. Central, unless an instructor-confirmed deadline supersedes it.
+- Prioritize completing the approved, demonstrable prototype and mandatory course deliverables over optional polishing, speculative refactoring, or additional infrastructure.
+- Reuse existing approved models, services, commands, templates, and tests whenever appropriate.
+- Prefer the simplest implementation that meets the approved functional, analytical, provenance, and reproducibility requirements.
+- Consolidate redundant planning, documentation, and review activity without eliminating required developer approvals, substantive ADRs, tests, student-comprehension exercises, or AI-use records.
+- Identify deadline risks and incomplete requirements promptly. Do not silently reduce approved scope or claim incomplete functionality is finished.
+- Reserve development capacity for the synthesis paper, presentation, narrated video, portfolio, privacy remediation, and final reviewer-path verification.
 
 ### Final Verification
 

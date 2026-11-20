@@ -14,8 +14,8 @@ from tempfile import TemporaryDirectory
 import zlib
 
 from .eia_csv import (
-    BALANCE_CONTRACT, CSV_CONTRACT, INTERCHANGE_CONTRACT, PUBLIC_HEADERS, TIME_CONTRACT, EIAInputError,
-    _first, _hash, _json, _keys, _positive, csv_records, interval_start, json_bytes, sha256,
+    BALANCE_CONTRACT, COUNTERPARTY_COLUMN, CSV_CONTRACT, INTERCHANGE_CONTRACT, PUBLIC_HEADERS, TIME_CONTRACT,
+    EIAInputError, _first, _hash, _json, _keys, _positive, csv_records, interval_start, json_bytes, sha256,
 )
 from .eia_workbook import (
     EPOCHS, HOURLY_SHEET, WORKBOOK_CONTRACT, extract_hourly_workbook, validate_columns, workbook_interval_start,
@@ -40,6 +40,25 @@ GENERATION_FIELDS = {
     "BALANCE": {"NG": "Net Generation (MW)"},
     "WORKBOOK": {"NG": "Net generation"},
 }
+TOTAL_INTERCHANGE_FIELDS = {
+    "BALANCE": {"TI": "Total Interchange (MW)"},
+    "WORKBOOK": {"TI": "Total interchange"},
+}
+TI_BALANCE_PAYLOAD_COLUMNS = (
+    "Balancing Authority",
+    "UTC Time at End of Hour",
+    "Local Time at End of Hour",
+    "Total Interchange (MW)",
+    "Total Interchange (MW) (Adjusted)",
+    "Total Interchange (MW) (Imputed)",
+    "Sum(Valid DIBAs) (MW)",
+)
+BILATERAL_COUNTERPARTIES = {
+    "SWPP": ("AECI", "EPE", "ERCO", "MISO", "PNM", "PSCO", "SIKE", "SPA", "SPC", "WACM", "WAUW"),
+    "MISO": ("AECI", "IESO", "LGEE", "MHEB", "PJM", "SIKE", "SOCO", "SPA", "SWPP", "TVA"),
+    "ERCO": ("CEN", "SWPP"),
+}
+BILATERAL_CSV_FIELDS = {"INTERCHANGE": {"BI": "Interchange (MW)"}}
 
 
 @dataclass(frozen=True)
@@ -244,7 +263,7 @@ def _build_csv(path, destination, source, acquisition):
     }
 
 
-def _workbook_observations(rows, source, layout, *, source_rows=None, source_fields=()):
+def _workbook_observations(rows, source, layout, *, source_rows=None, source_fields=(), include_ba=False):
     _keys(layout, ["contract", "sheet", "epoch", "columns"])
     if (layout["contract"] != WORKBOOK_CONTRACT or layout["sheet"] != HOURLY_SHEET
             or not isinstance(layout["epoch"], str) or layout["epoch"] not in EPOCHS):
@@ -269,7 +288,7 @@ def _workbook_observations(rows, source, layout, *, source_rows=None, source_fie
         if cells.get(columns["BA"]) != source.authority or not WARMUP_START <= hour < WORKBOOK_END[source.authority]:
             raise EIAInputError("scope_invalid", "Workbook row falls outside the declared supplement.", locator)
         if source_rows is not None:
-            fields = ("UTC time", *source_fields)
+            fields = ("BA", "UTC time", *source_fields) if include_ba else ("UTC time", *source_fields)
             source_rows.append(StudyDemandRow(
                 source.authority, hour, locator,
                 {"source_file": source.name, "worksheet": HOURLY_SHEET, "row": str(number),
@@ -291,7 +310,8 @@ def _build_workbook(path, destination, source, acquisition):
             "artifacts": {source.extract_name: _write_artifact(destination, source.extract_name, raw)}}
 
 
-def _verify_csv(source, layout, raw, mappings, *, source_rows=None, source_fields=()):
+def _verify_csv(source, layout, raw, mappings, *, source_rows=None, source_fields=(),
+                payload_columns=None, include_raw_row_sha256=False, validate_bilateral_counterparties=False):
     _keys(layout, ["contract", "header"])
     if layout["contract"] != CSV_CONTRACT:
         raise EIAInputError("csv_header", "Unsupported CSV contract.", source.name)
@@ -301,7 +321,10 @@ def _verify_csv(source, layout, raw, mappings, *, source_rows=None, source_field
         raise EIAInputError("csv_header", "Extract header differs from the manifest.", source.name)
     if set(source_fields).difference(header):
         raise EIAInputError("csv_header", "Extract header is missing a reported study field.", source.name)
+    if payload_columns is not None and set(payload_columns).difference(header):
+        raise EIAInputError("csv_header", "Extract header is missing a reported study field.", source.name)
     reporter_column, time_column = _csv_columns(header)
+    counterparty_column = header.index(COUNTERPARTY_COLUMN) if validate_bilateral_counterparties else None
     mapping_rows = csv_records(io.BytesIO(mappings))
     first = next(mapping_rows, None)
     if first is None or tuple(first[1]) != CSV_LOCATOR_HEADER:
@@ -311,7 +334,7 @@ def _verify_csv(source, layout, raw, mappings, *, source_rows=None, source_field
     for record, mapping in zip_longest(records, mapping_rows):
         if record is None or mapping is None:
             raise EIAInputError("mapping_invalid", "Extract rows and locator rows differ in count.", source.name)
-        ordinal, fields, _, first_line, last_line = record
+        ordinal, fields, raw_bytes, first_line, last_line = record
         locator = f"{source.name}:extract-record:{ordinal}"
         try:
             extract_record, parent_record, parent_start, parent_end = (int(part) for part in mapping[1])
@@ -328,13 +351,18 @@ def _verify_csv(source, layout, raw, mappings, *, source_rows=None, source_field
         hour = _csv_hour(fields, time_column, locator)
         if reporter not in AUTHORITIES or not TARGET_START <= hour < TARGET_END:
             raise EIAInputError("scope_invalid", "CSV row falls outside the declared study scope.", locator)
+        if validate_bilateral_counterparties and fields[counterparty_column] not in BILATERAL_COUNTERPARTIES[reporter]:
+            raise EIAInputError("scope_invalid", "Counterparty is outside the declared study roster.", locator)
         if source_rows is not None:
-            source_rows.append(StudyDemandRow(
-                reporter, hour, locator,
-                {"source_file": source.name, "extract_record": str(ordinal), "parent_record": str(parent_record),
-                 "parent_line_start": str(parent_start), "parent_line_end": str(parent_end)},
-                dict(zip(header, fields, strict=True)),
-            ))
+            row_dict = dict(zip(header, fields, strict=True))
+            payload = {col: row_dict[col] for col in payload_columns} if payload_columns is not None else row_dict
+            original_locator = {
+                "source_file": source.name, "extract_record": str(ordinal), "parent_record": str(parent_record),
+                "parent_line_start": str(parent_start), "parent_line_end": str(parent_end),
+            }
+            if include_raw_row_sha256:
+                original_locator["raw_row_sha256"] = sha256(raw_bytes)
+            source_rows.append(StudyDemandRow(reporter, hour, locator, original_locator, payload))
         yield reporter, hour
 
 
@@ -353,6 +381,33 @@ def read_eia_study_generation(directory):
     return read_eia_study_sources(directory, GENERATION_FIELDS)
 
 
+def read_eia_study_total_interchange(directory):
+    """Collect verified TI rows with projected BALANCE payloads and raw-row hashes."""
+    sources = []
+    summary = _verify_study(
+        directory,
+        source_fields=TOTAL_INTERCHANGE_FIELDS,
+        collected_sources=sources,
+        payload_columns={"BALANCE": TI_BALANCE_PAYLOAD_COLUMNS},
+        include_raw_row_sha256={"BALANCE": True},
+    )
+    return summary, sources
+
+
+def read_eia_study_bilateral(directory):
+    """Collect verified INTERCHANGE CSV and workbook rows across all 23 counterparties."""
+    sources = []
+    summary = _verify_study(
+        directory,
+        source_fields=BILATERAL_CSV_FIELDS,
+        collected_sources=sources,
+        workbook_fields_by_authority=BILATERAL_COUNTERPARTIES,
+        include_workbook_ba=True,
+        validate_bilateral_counterparties=True,
+    )
+    return summary, sources
+
+
 def read_eia_study_sources(directory, fields):
     """Collect verified evidence for the requested fields by source family."""
     sources = []
@@ -360,7 +415,9 @@ def read_eia_study_sources(directory, fields):
     return summary, sources
 
 
-def _verify_study(directory, *, source_fields=None, collected_sources=None):
+def _verify_study(directory, *, source_fields=None, collected_sources=None, payload_columns=None,
+                  include_raw_row_sha256=None, workbook_fields_by_authority=None,
+                  include_workbook_ba=False, validate_bilateral_counterparties=False):
     directory = Path(directory)
     try:
         manifest_bytes = (directory / MANIFEST_NAME).read_bytes()
@@ -382,18 +439,25 @@ def _verify_study(directory, *, source_fields=None, collected_sources=None):
             _keys(entry["artifacts"], names)
             artifacts = [_read_artifact(directory, name, entry["artifacts"][name]) for name in names]
             package_size += sum(entry["artifacts"][name]["byte_size"] for name in names)
-            fields = source_fields.get(source.family) if source_fields is not None else None
-            source_rows = [] if fields is not None else None
-            row_fields = fields.values() if fields is not None else ()
+            if source.authority and workbook_fields_by_authority is not None:
+                row_fields = workbook_fields_by_authority[source.authority]
+                source_rows = []
+            else:
+                fields = source_fields.get(source.family) if source_fields is not None else None
+                source_rows = [] if fields is not None else None
+                row_fields = fields.values() if fields is not None else ()
             if source.authority:
                 rows = (_json(line) for line in io.BytesIO(artifacts[0]))
                 observations = list(_workbook_observations(
                     rows, source, entry["format"], source_rows=source_rows,
-                    source_fields=row_fields,
+                    source_fields=row_fields, include_ba=include_workbook_ba,
                 ))
             else:
                 observations = list(_verify_csv(
                     source, entry["format"], *artifacts, source_rows=source_rows, source_fields=row_fields,
+                    payload_columns=(payload_columns or {}).get(source.family),
+                    include_raw_row_sha256=bool((include_raw_row_sha256 or {}).get(source.family)),
+                    validate_bilateral_counterparties=validate_bilateral_counterparties and source.family == "INTERCHANGE",
                 ))
             observed_counts = _counts(observations)
             if json_bytes(entry["rows"]) != json_bytes(observed_counts):

@@ -1062,3 +1062,37 @@ class BilateralInterchangeTests(ElectricityFixtures):
         self.assertEqual(original.raw_payload, payload)
         self.assertEqual(original.original_locator,
                          {"parent_record": "1085892", "parent_sha256": original.import_run.artifact.sha256})
+
+    def test_workbook_accepts_excel_utc_serial_when_import_epoch_recorded(self):
+        instant = datetime(2025, 1, 1, tzinfo=UTC)
+        jan1_hour = AuthorityHour.objects.create(authority=self.swpp, interval_start_utc=instant)
+        artifact = SourceArtifact.objects.create(sha256="b" * 64, byte_size=128)
+        run = ImportRun.objects.create(
+            artifact=artifact, parser_name="bilateral-wb-serial-test", parser_version="1",
+            configuration={"source_format": {"epoch": "1900"}},
+            configuration_sha256=configuration_identity({"source_format": {"epoch": "1900"}})[1],
+            status=ImportRun.Status.SUCCEEDED, started_at=instant, finished_at=instant, record_count=1,
+        )
+        record = SourceRecord.objects.create(
+            import_run=run, locator="SWPP.xlsx:Published Hourly Data:row:83325",
+            raw_payload={"BA": "SWPP", "UTC time": "45658.041666666664", "MISO": "-1095"},
+            original_locator={"row": "83325"},
+        )
+        candidate = BilateralInterchangeObservation(
+            series=self.swpp_miso, authority_hour=jan1_hour, source_record=record,
+            source_value_field="MISO", value_mw=-1095,
+        )
+        candidate.full_clean()
+
+        for bad_label in ("45658.083333333336", "not-a-serial"):
+            bad_record = SourceRecord.objects.create(
+                import_run=run, locator=f"bad-{bad_label}",
+                raw_payload={"BA": "SWPP", "UTC time": bad_label, "MISO": "-1095"},
+            )
+            bad = BilateralInterchangeObservation(
+                series=self.swpp_miso, authority_hour=jan1_hour, source_record=bad_record,
+                source_value_field="MISO", value_mw=-1095,
+            )
+            with self.assertRaises(ValidationError) as error:
+                bad.full_clean()
+            self.assertIn("authority_hour", error.exception.message_dict)
