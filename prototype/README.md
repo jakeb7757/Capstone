@@ -321,7 +321,25 @@ From `prototype/`, use the study settings to prepare a dedicated SQLite file nam
 
 On macOS or Linux, use `.venv/bin/python`. The import verifies the committed study package and loads two BALANCE extracts and three workbook supplements in one transaction. To use a verified rebuilt package, pass `--package-dir /path/to/rebuilt-eia-2025`. The importer rejects a database with a development demand and forecast import because adding the annual copy of that evidence would stale the existing SWPP reviews.
 
-The JSON summary reports expected hours, source rows, represented hours, missing or invalid fields, conflicts, and candidate counts by authority and period. The frozen inputs yield 26,209 demand and 26,208 archived forecast candidates in 2025, plus 2,232 candidates per product in the warm-up period. After a successful first import, repeat the command to verify the recorded evidence and get `"reused": true`. A failed or pending import stops for inspection. Annual review of candidates and coverage gates will use the stored evidence in later tasks. [ADR-0051](docs/decisions/pr-phase2-full-study-eia-import/0051-full-study-demand-and-forecast-import.md)
+The JSON summary reports expected hours, source rows, represented hours, missing or invalid fields, conflicts, and candidate counts by authority and period. The frozen inputs yield 26,209 demand and 26,208 archived forecast candidates in 2025, plus 2,232 candidates per product in the warm-up period. After a successful first import, repeat the command to verify the recorded evidence and get `"reused": true`. A failed or pending import stops for inspection. [ADR-0051](docs/decisions/pr-phase2-full-study-eia-import/0051-full-study-demand-and-forecast-import.md)
+
+## Review full-study demand and archived forecasts
+
+After importing into the study database, export the initial review to a new file outside the repository.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_study_demand_selection --settings=config.study_settings --export "$env:TEMP/gridforecast-study-demand-review.json"
+```
+
+On macOS or Linux, use `.venv/bin/python` and a new local report path. If the import used `--package-dir`, pass that same directory to the review commands. The export reads the five import runs without modifying SQLite and prints the report path, digest, and summary. The report is about 125 MB for the frozen snapshot. It includes 52,560 target keys and 4,464 December 2024 warm-up keys, with candidate and issue IDs that link back to original source records. Inspect `summary.by_period` for the per-authority counts and `entries` for the evidence at individual keys. The frozen snapshot has 56,881 proposed selections, 143 reported blanks, and 26,161 target hours with both products proposed, before coverage screening. A reported blank keeps its source record and issue and receives no decision. Unexplained gaps, extra candidates, and other quality issues block application of the initial batch.
+
+After inspecting the file, replace all three placeholders with its printed SHA-256, your reviewer name, and the reason for approving this evidence.
+
+```powershell
+.venv/Scripts/python.exe manage.py review_eia_study_demand_selection --settings=config.study_settings --apply "$env:TEMP/gridforecast-study-demand-review.json" --reviewed-sha256 "REPLACE_WITH_REVIEWED_SHA256" --reviewer "REPLACE_WITH_YOUR_NAME" --reason "REPLACE_WITH_YOUR_REVIEW_REASON"
+```
+
+Apply verifies the exact report against live evidence and records the selected candidates in one transaction. Keep the original local report for replay. Repeating the same apply command returns `"reused": true` when the evidence and decision history still match. Any change to either stops replay. If Codex runs apply on the ordinary study database, explicitly authorize the report digest, reviewer, and reason after inspection. Coverage gates and analytical exclusions remain separate from revision selection. [ADR-0052](docs/decisions/pr-phase2-full-study-eia-selection/0052-reviewed-full-study-demand-and-forecast-selection.md)
 
 ## Initial electricity selection review
 

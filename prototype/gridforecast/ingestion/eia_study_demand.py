@@ -285,7 +285,7 @@ def _load_or_verify(sources, runs, *, create):
             counts = total[period, code].counts()
             report[period][code] = {**counts, "expected_hours": expected_hours,
                                     "absent_hours": expected_hours - counts["represented_hours"]}
-    return report
+    return report, hours, definitions
 
 
 def _find_runs(sources):
@@ -304,6 +304,25 @@ def _find_runs(sources):
                 raise EIAInputError("import_not_reusable", f"Run {run.pk} is {run.status}; inspect before recovery.")
         planned.append((identity, configuration, run))
     return planned
+
+
+def _verify_replay(sources, runs, *, directory, base_dir):
+    for source in sources:
+        _retain_provenance(source, directory, base_dir, create=False)
+    return _load_or_verify(sources, runs, create=False)
+
+
+def verify_study_demand_import(sources, *, directory, base_dir):
+    """Verify an already loaded cohort from parsed package sources without writing.
+
+    The caller keeps verification and subsequent evidence reads in one transaction.
+    """
+    _reject_development_database()
+    runs = [run for _, _, run in _find_runs(sources)]
+    if not runs or any(run is None for run in runs):
+        raise EIAInputError("study_import_required", "Import the full-study demand and forecast package first.")
+    _, hours, definitions = _verify_replay(sources, runs, directory=Path(directory), base_dir=Path(base_dir).resolve())
+    return runs, hours, definitions
 
 
 def _failure(runs, error):
@@ -339,19 +358,20 @@ def import_study_demand(directory, *, base_dir):
         create = existing == 0
         if create and ImportRun.objects.filter(parser_name=PARSER_NAME, status=ImportRun.Status.PENDING).exists():
             raise EIAInputError("import_not_reusable", "A study demand import is pending; inspect it before starting another.")
-        runs = []
-        for source, (identity, configuration, run) in zip(sources, planned, strict=True):
-            artifact = _retain_provenance(source, directory, base_dir, create=create)
-            if create:
-                run = _save(ImportRun(artifact=artifact, **identity, configuration=configuration, started_at=timezone.now()))
-            runs.append(run)
-        if not create:
-            coverage = _load_or_verify(sources, runs, create=False)
+        if create:
+            runs = []
+            for source, (identity, configuration, _) in zip(sources, planned, strict=True):
+                artifact = _retain_provenance(source, directory, base_dir, create=True)
+                runs.append(_save(ImportRun(artifact=artifact, **identity, configuration=configuration,
+                                            started_at=timezone.now())))
+        else:
+            runs = [run for _, _, run in planned]
+            coverage, _, _ = _verify_replay(sources, runs, directory=directory, base_dir=base_dir)
     if create:
         try:
             with transaction.atomic():
                 _reject_development_database()
-                coverage = _load_or_verify(sources, runs, create=True)
+                coverage, _, _ = _load_or_verify(sources, runs, create=True)
         except Exception as error:
             _failure(runs, error)
     return {
