@@ -291,6 +291,25 @@ After reviewing the report, supply its printed SHA-256, your reviewer name, and 
 
 Application verifies the report against live evidence and writes all 1,848 decisions in one transaction. Keep the original report and arguments for exact replay, which preserves the decision IDs and timestamps. Agent application to the ordinary database requires explicit authorization of the inspected report digest and reviewer details. On macOS or Linux, use `.venv/bin/python` and an explicit new temporary path. [ADR-0049](docs/decisions/pr-phase2-bilateral-interchange-selection/0049-reviewed-bilateral-interchange-selection.md)
 
+## Verify the full-study EIA source package
+
+[ADR-0050](docs/decisions/pr-phase2-full-study-eia-sources/0050-full-study-eia-source-package.md) adds a frozen electricity package for SWPP, MISO, and ERCO. From `prototype/`, after local environment setup, verify the package without the original source files or a prepared database.
+
+```powershell
+.venv/Scripts/python.exe manage.py verify_eia_study
+```
+
+The command verifies hashes, original record locators, and scope. It reports row counts and the 26,280 expected UTC authority-hours for 2025, plus 2,232 December 2024 warm-up hours. Record presence and coverage of usable values are separate measurements. This command ends at package verification. Importing and reviewing full-study electricity and NOAA observations in SQLite are later Phase 2 tasks.
+
+To reproduce the package from the original saved acquisition, put the four official 2025 BALANCE/INTERCHANGE CSVs, three BA workbooks, and their seven matching `<filename>.metadata.json` files in one directory. The [package README](data/study/eia-2025/README.md) and [manifest](data/study/eia-2025/manifest.json) describe the source identities and locator formats. Supply a new output directory for a fresh rebuild.
+
+```powershell
+.venv/Scripts/python.exe manage.py build_eia_study --source-dir /path/to/saved-parents --output-dir /path/to/rebuilt-eia-2025
+.venv/Scripts/python.exe manage.py verify_eia_study --package-dir /path/to/rebuilt-eia-2025
+```
+
+On macOS or Linux, use `.venv/bin/python` for the same commands. A rebuild checks the recorded hashes of the parent files and the saved acquisition sidecars and refuses to replace differing outputs. If EIA supplies a revised parent, retain it for a separate snapshot review. The frozen files remain available for offline verification.
+
 ## Initial electricity selection review
 
 [Approved ADR-0028 and its concrete plan](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md) add a separate development-week review command. The importer continues to create candidates without selecting them. Export the evidence to a new file outside the repository after import and the existing secret setup:

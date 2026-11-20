@@ -1,0 +1,3 @@
+# Preserve the artifact and manifest bytes verified under ADR-0050.
+/*.gz -text
+/manifest.json -text

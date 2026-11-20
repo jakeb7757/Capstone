@@ -1,0 +1,1709 @@
+{
+  "schema_version": "gridforecast-eia-study-2025-v1",
+  "scope": {
+    "authorities": [
+      "SWPP",
+      "MISO",
+      "ERCO"
+    ],
+    "target": [
+      "2025-01-01T00:00:00+00:00",
+      "2026-01-01T00:00:00+00:00"
+    ],
+    "time_contract": "utc-hour-ending-v1",
+    "warmup": [
+      "2024-12-01T00:00:00+00:00",
+      "2025-01-01T00:00:00+00:00"
+    ],
+    "workbook_end_exclusive": {
+      "ERCO": "2025-01-01T06:00:00+00:00",
+      "MISO": "2025-01-01T05:00:00+00:00",
+      "SWPP": "2025-01-01T06:00:00+00:00"
+    }
+  },
+  "sources": {
+    "EIA930_BALANCE_2025_Jan_Jun.csv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": null,
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"0dbc9815865dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 14:44:30 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 47565054,
+        "parent_sha256": "fac4bb991dfa1dab3b4b35300ccab54ac99be13a40ce91954db8ddafb2816242",
+        "retrieved_at_utc": "2026-10-27T12:57:06+00:00",
+        "saved_metadata_sha256": "9ad0a2a277887812454ef0ef8f2e03a3d8a31a50e4d90fe8b5a39efa02a36bd2",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_BALANCE_2025_Jan_Jun.csv"
+      },
+      "artifacts": {
+        "EIA930_BALANCE_2025_Jan_Jun.csv.gz": {
+          "byte_size": 629205,
+          "sha256": "1aa302d2d8cbd1a2efa61f3c2a066dab52ede1de32205bff67a3ac306034d497",
+          "uncompressed_byte_size": 2891200,
+          "uncompressed_sha256": "63bdd20c4827e0778e0397add9fc53a35d946b0d35f698146471574c1653264b"
+        },
+        "EIA930_BALANCE_2025_Jan_Jun.locators.csv.gz": {
+          "byte_size": 66229,
+          "sha256": "66a1fbc67b37a999a270aa086ba1c2d1591978d5e93b480c26b46ede07151a05",
+          "uncompressed_byte_size": 327742,
+          "uncompressed_sha256": "93b43eaab320803f0892f7e96512d0d22cb19871b0b8e200f8ea9b42dd7b4e7d"
+        }
+      },
+      "family": "BALANCE",
+      "format": {
+        "contract": "utf8-csv-excel-strict-v1",
+        "header": [
+          "Balancing Authority",
+          "Data Date",
+          "Hour Number",
+          "Local Time at End of Hour",
+          "UTC Time at End of Hour",
+          "Demand Forecast (MW)",
+          "Demand (MW)",
+          "Net Generation (MW)",
+          "Total Interchange (MW)",
+          "Sum(Valid DIBAs) (MW)",
+          "Demand (MW) (Imputed)",
+          "Net Generation (MW) (Imputed)",
+          "Total Interchange (MW) (Imputed)",
+          "Demand (MW) (Adjusted)",
+          "Net Generation (MW) (Adjusted)",
+          "Total Interchange (MW) (Adjusted)",
+          "Net Generation (MW) from Coal",
+          "Net Generation (MW) from Natural Gas",
+          "Net Generation (MW) from Nuclear",
+          "Net Generation (MW) from All Petroleum Products",
+          "Net Generation (MW) from Hydropower Excluding Pumped Storage",
+          "Net Generation (MW) from Pumped Storage",
+          "Net Generation (MW) from Solar without Integrated Battery Storage",
+          "Net Generation (MW) from Solar with Integrated Battery Storage",
+          "Net Generation (MW) from Wind without Integrated Battery Storage",
+          "Net Generation (MW) from Wind with Integrated Battery Storage",
+          "Net Generation (MW) from Battery Storage",
+          "Net Generation (MW) from Other Energy Storage",
+          "Net Generation (MW) from Unknown Energy Storage",
+          "Net Generation (MW) from Geothermal",
+          "Net Generation (MW) from Other Fuel Sources",
+          "Net Generation (MW) from Unknown Fuel Sources",
+          "Net Generation (MW) from Coal (Imputed)",
+          "Net Generation (MW) from Natural Gas (Imputed)",
+          "Net Generation (MW) from Nuclear (Imputed)",
+          "Net Generation (MW) from All Petroleum Products (Imputed)",
+          "Net Generation (MW) from Hydropower Excluding Pumped Storage (Imputed)",
+          "Net Generation (MW) from Pumped Storage (Imputed)",
+          "Net Generation (MW) from Solar without Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Solar with Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Wind without Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Wind with Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Battery Storage (Imputed)",
+          "Net Generation (MW) from Other Energy Storage (Imputed)",
+          "Net Generation (MW) from Unknown Energy Storage (Imputed)",
+          "Net Generation (MW) from Geothermal (Imputed)",
+          "Net Generation (MW) from Other Fuel Sources (Imputed)",
+          "Net Generation (MW) from Unknown Fuel Sources (Imputed)",
+          "Net Generation (MW) from Coal (Adjusted)",
+          "Net Generation (MW) from Natural Gas (Adjusted)",
+          "Net Generation (MW) from Nuclear (Adjusted)",
+          "Net Generation (MW) from All Petroleum Products (Adjusted)",
+          "Net Generation (MW) from Hydropower Excluding Pumped Storage (Adjusted)",
+          "Net Generation (MW) from Pumped Storage  (Adjusted)",
+          "Net Generation (MW) from Solar without Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Solar witho Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Wind without Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Wind with Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Battery Storage (Adjusted)",
+          "Net Generation (MW) from Other Energy Storage (Adjusted)",
+          "Net Generation (MW) from Unknown Energy Storage (Adjusted)",
+          "Net Generation (MW) from Geothermal (Adjusted)",
+          "Net Generation (MW) from Other Fuel Sources (Adjusted)",
+          "Net Generation (MW) from Unknown Fuel Sources (Adjusted)",
+          "Region"
+        ]
+      },
+      "rows": {
+        "target": {
+          "ERCO": 4343,
+          "MISO": 4344,
+          "SWPP": 4343
+        },
+        "warmup": {
+          "ERCO": 0,
+          "MISO": 0,
+          "SWPP": 0
+        }
+      }
+    },
+    "EIA930_BALANCE_2025_Jul_Dec.csv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": null,
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"0625d855865dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 14:44:36 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 48256021,
+        "parent_sha256": "1146158b972439db7c7f4cc7d0491e07644ddbf244d03b8ecb44cb2c833d10f1",
+        "retrieved_at_utc": "2026-10-27T12:57:09+00:00",
+        "saved_metadata_sha256": "8955e238ad0d3782192f4c2dcdf2344a0bf9238d94527fb3b41475f5fdacd46d",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_BALANCE_2025_Jul_Dec.csv"
+      },
+      "artifacts": {
+        "EIA930_BALANCE_2025_Jul_Dec.csv.gz": {
+          "byte_size": 642117,
+          "sha256": "f22961f3077da4a7eec4e96c0e30e409515093c8f853ef23bc8bd1a844e5239c",
+          "uncompressed_byte_size": 2934806,
+          "uncompressed_sha256": "ae3c772bd2aa7695f09832e2490c520971fe8089084643d5c1f0495baadb00f4"
+        },
+        "EIA930_BALANCE_2025_Jul_Dec.locators.csv.gz": {
+          "byte_size": 61902,
+          "sha256": "e6b6bbb6155f667b83e4ea5c3a0e8f660fa81a7d281125aa8092e6362ecfdea5",
+          "uncompressed_byte_size": 333019,
+          "uncompressed_sha256": "f7c26faf744324de2459b3b7938215ee5682b16b3348dbb4cbcae5fd8f2130e1"
+        }
+      },
+      "family": "BALANCE",
+      "format": {
+        "contract": "utf8-csv-excel-strict-v1",
+        "header": [
+          "Balancing Authority",
+          "Data Date",
+          "Hour Number",
+          "Local Time at End of Hour",
+          "UTC Time at End of Hour",
+          "Demand Forecast (MW)",
+          "Demand (MW)",
+          "Net Generation (MW)",
+          "Total Interchange (MW)",
+          "Sum(Valid DIBAs) (MW)",
+          "Demand (MW) (Imputed)",
+          "Net Generation (MW) (Imputed)",
+          "Total Interchange (MW) (Imputed)",
+          "Demand (MW) (Adjusted)",
+          "Net Generation (MW) (Adjusted)",
+          "Total Interchange (MW) (Adjusted)",
+          "Net Generation (MW) from Coal",
+          "Net Generation (MW) from Natural Gas",
+          "Net Generation (MW) from Nuclear",
+          "Net Generation (MW) from All Petroleum Products",
+          "Net Generation (MW) from Hydropower Excluding Pumped Storage",
+          "Net Generation (MW) from Pumped Storage",
+          "Net Generation (MW) from Solar without Integrated Battery Storage",
+          "Net Generation (MW) from Solar with Integrated Battery Storage",
+          "Net Generation (MW) from Wind without Integrated Battery Storage",
+          "Net Generation (MW) from Wind with Integrated Battery Storage",
+          "Net Generation (MW) from Battery Storage",
+          "Net Generation (MW) from Other Energy Storage",
+          "Net Generation (MW) from Unknown Energy Storage",
+          "Net Generation (MW) from Geothermal",
+          "Net Generation (MW) from Other Fuel Sources",
+          "Net Generation (MW) from Unknown Fuel Sources",
+          "Net Generation (MW) from Coal (Imputed)",
+          "Net Generation (MW) from Natural Gas (Imputed)",
+          "Net Generation (MW) from Nuclear (Imputed)",
+          "Net Generation (MW) from All Petroleum Products (Imputed)",
+          "Net Generation (MW) from Hydropower Excluding Pumped Storage (Imputed)",
+          "Net Generation (MW) from Pumped Storage (Imputed)",
+          "Net Generation (MW) from Solar without Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Solar with Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Wind without Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Wind with Integrated Battery Storage (Imputed)",
+          "Net Generation (MW) from Battery Storage (Imputed)",
+          "Net Generation (MW) from Other Energy Storage (Imputed)",
+          "Net Generation (MW) from Unknown Energy Storage (Imputed)",
+          "Net Generation (MW) from Geothermal (Imputed)",
+          "Net Generation (MW) from Other Fuel Sources (Imputed)",
+          "Net Generation (MW) from Unknown Fuel Sources (Imputed)",
+          "Net Generation (MW) from Coal (Adjusted)",
+          "Net Generation (MW) from Natural Gas (Adjusted)",
+          "Net Generation (MW) from Nuclear (Adjusted)",
+          "Net Generation (MW) from All Petroleum Products (Adjusted)",
+          "Net Generation (MW) from Hydropower Excluding Pumped Storage (Adjusted)",
+          "Net Generation (MW) from Pumped Storage  (Adjusted)",
+          "Net Generation (MW) from Solar without Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Solar witho Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Wind without Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Wind with Integrated Battery Storage (Adjusted)",
+          "Net Generation (MW) from Battery Storage (Adjusted)",
+          "Net Generation (MW) from Other Energy Storage (Adjusted)",
+          "Net Generation (MW) from Unknown Energy Storage (Adjusted)",
+          "Net Generation (MW) from Geothermal (Adjusted)",
+          "Net Generation (MW) from Other Fuel Sources (Adjusted)",
+          "Net Generation (MW) from Unknown Fuel Sources (Adjusted)",
+          "Region"
+        ]
+      },
+      "rows": {
+        "target": {
+          "ERCO": 4411,
+          "MISO": 4411,
+          "SWPP": 4411
+        },
+        "warmup": {
+          "ERCO": 0,
+          "MISO": 0,
+          "SWPP": 0
+        }
+      }
+    },
+    "EIA930_INTERCHANGE_2025_Jan_Jun.csv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": null,
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"0dbc9815865dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 14:44:30 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 101202449,
+        "parent_sha256": "26346191ea9b738a166f75eeb3291b16d2863c74c51986c7779e71f194a2c32d",
+        "retrieved_at_utc": "2026-10-27T12:57:06+00:00",
+        "saved_metadata_sha256": "2001f29e5cd1e34e1cc7a3f4cc6bed9885ec434858d2d5eb5ba11bec38cde807",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_INTERCHANGE_2025_Jan_Jun.csv"
+      },
+      "artifacts": {
+        "EIA930_INTERCHANGE_2025_Jan_Jun.csv.gz": {
+          "byte_size": 705175,
+          "sha256": "79589fb3a0a77d51d05d0d9a22c19764bd41ab980d6d0e7e49ee66aff29279f4",
+          "uncompressed_byte_size": 7494949,
+          "uncompressed_sha256": "30fbb2831ebdddcbb3bec213b81a79273832e0a5f6f8c27c5f6334b5b607509e"
+        },
+        "EIA930_INTERCHANGE_2025_Jan_Jun.locators.csv.gz": {
+          "byte_size": 425517,
+          "sha256": "b78e6f29886b35e30214bf69dcf93404ce3d1f5d688306b78de370f429fddf63",
+          "uncompressed_byte_size": 2623015,
+          "uncompressed_sha256": "bb550a3eb01f93e22350116b364f3aee336db97a7f35cccc2794ca3560c01415"
+        }
+      },
+      "family": "INTERCHANGE",
+      "format": {
+        "contract": "utf8-csv-excel-strict-v1",
+        "header": [
+          "Balancing Authority",
+          "Data Date",
+          "Hour Number",
+          "Directly Interconnected Balancing Authority",
+          "Interchange (MW)",
+          "Local Time at End of Hour",
+          "UTC Time at End of Hour",
+          "Region",
+          "DIBA_Region"
+        ]
+      },
+      "rows": {
+        "target": {
+          "ERCO": 8686,
+          "MISO": 39816,
+          "SWPP": 44150
+        },
+        "warmup": {
+          "ERCO": 0,
+          "MISO": 0,
+          "SWPP": 0
+        }
+      }
+    },
+    "EIA930_INTERCHANGE_2025_Jul_Dec.csv": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": null,
+          "Content-Type": "application/octet-stream",
+          "ETag": "\"80f8f5855865dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 14:44:37 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 104382552,
+        "parent_sha256": "6e9a627d9266975a65cf6a14f39a532332288d06c0ec1c228200585beecf13be",
+        "retrieved_at_utc": "2026-10-27T12:57:13+00:00",
+        "saved_metadata_sha256": "5f55876d711fda824a6ddd6af2c71ae29050c79d13da10051a90e2eaf3d07f5c",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_INTERCHANGE_2025_Jul_Dec.csv"
+      },
+      "artifacts": {
+        "EIA930_INTERCHANGE_2025_Jul_Dec.csv.gz": {
+          "byte_size": 741384,
+          "sha256": "59f02dc02d9ba242847baeb26f23d06c4b782ad1a68b9fb4ca21d6319433a174",
+          "uncompressed_byte_size": 8175071,
+          "uncompressed_sha256": "fa2dfcb8ddf04a084e22154c0bbd828c7662a77f2c076b60025a68127aaf79f5"
+        },
+        "EIA930_INTERCHANGE_2025_Jul_Dec.locators.csv.gz": {
+          "byte_size": 483367,
+          "sha256": "819d22ec05b51b392a5053b6fdd8025101585f6359f409e786533b62b2d0fb62",
+          "uncompressed_byte_size": 2875210,
+          "uncompressed_sha256": "3b6ccd886ed0752f2514f9ec55cf69a08c5f5da87c2fb236ab029401131ece87"
+        }
+      },
+      "family": "INTERCHANGE",
+      "format": {
+        "contract": "utf8-csv-excel-strict-v1",
+        "header": [
+          "Balancing Authority",
+          "Data Date",
+          "Hour Number",
+          "Directly Interconnected Balancing Authority",
+          "Interchange (MW)",
+          "Local Time at End of Hour",
+          "UTC Time at End of Hour",
+          "Region",
+          "DIBA_Region"
+        ]
+      },
+      "rows": {
+        "target": {
+          "ERCO": 8822,
+          "MISO": 44110,
+          "SWPP": 48521
+        },
+        "warmup": {
+          "ERCO": 0,
+          "MISO": 0,
+          "SWPP": 0
+        }
+      }
+    },
+    "ERCO.xlsx": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "74985025",
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "ETag": "\"0395c206565dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 16:14:50 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 74985025,
+        "parent_sha256": "d8c3be2dc8b563a8cf36f3b5cef70c172a60efc744a6c769f29b48e08ad3817c",
+        "retrieved_at_utc": "2026-10-27T12:57:17+00:00",
+        "saved_metadata_sha256": "723d377aeb91775621123adf495172e09561da2fc2b24b131ac2c829c3988027",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/knownissues/xls/ERCO.xlsx"
+      },
+      "artifacts": {
+        "ERCO.cells.jsonl.gz": {
+          "byte_size": 193801,
+          "sha256": "715f8c9ca7134f4632624428483f96855b394d8eaf38e80745a491fc45abd016",
+          "uncompressed_byte_size": 636258,
+          "uncompressed_sha256": "19f6bc1769fd7350920d700709d29a5c234c2915e4c450c3fe8aa99b0ec5e288"
+        }
+      },
+      "family": "WORKBOOK",
+      "format": {
+        "columns": [
+          [
+            "A",
+            "BA"
+          ],
+          [
+            "B",
+            "UTC time"
+          ],
+          [
+            "C",
+            "Local date"
+          ],
+          [
+            "D",
+            "Hour"
+          ],
+          [
+            "E",
+            "Local time"
+          ],
+          [
+            "F",
+            "Time zone"
+          ],
+          [
+            "G",
+            "Generation only?"
+          ],
+          [
+            "H",
+            "Demand forecast"
+          ],
+          [
+            "I",
+            "Demand"
+          ],
+          [
+            "J",
+            "Net generation"
+          ],
+          [
+            "K",
+            "Total interchange"
+          ],
+          [
+            "L",
+            "Imputed demand"
+          ],
+          [
+            "M",
+            "Imputed net generation"
+          ],
+          [
+            "N",
+            "Imputed total interchange"
+          ],
+          [
+            "O",
+            "Adjusted demand"
+          ],
+          [
+            "P",
+            "Adjusted net generation"
+          ],
+          [
+            "Q",
+            "Adjusted total interchange"
+          ],
+          [
+            "R",
+            "NG: COL"
+          ],
+          [
+            "S",
+            "NG: NG"
+          ],
+          [
+            "T",
+            "NG: NUC"
+          ],
+          [
+            "U",
+            "NG: OIL"
+          ],
+          [
+            "V",
+            "NG: GEO"
+          ],
+          [
+            "W",
+            "NG: WAT"
+          ],
+          [
+            "X",
+            "NG: PS"
+          ],
+          [
+            "Y",
+            "NG: SUN"
+          ],
+          [
+            "Z",
+            "NG: SNB"
+          ],
+          [
+            "AA",
+            "NG: WND"
+          ],
+          [
+            "AB",
+            "NG: WNB"
+          ],
+          [
+            "AC",
+            "NG: BAT"
+          ],
+          [
+            "AD",
+            "NG: OES"
+          ],
+          [
+            "AE",
+            "NG: UES"
+          ],
+          [
+            "AF",
+            "NG: OTH"
+          ],
+          [
+            "AG",
+            "NG: UNK"
+          ],
+          [
+            "AH",
+            "Imputed COL Gen"
+          ],
+          [
+            "AI",
+            "Imputed NG Gen"
+          ],
+          [
+            "AJ",
+            "Imputed NUC Gen"
+          ],
+          [
+            "AK",
+            "Imputed OIL Gen"
+          ],
+          [
+            "AL",
+            "Imputed GEO Gen"
+          ],
+          [
+            "AM",
+            "Imputed WAT Gen"
+          ],
+          [
+            "AN",
+            "Imputed PS Gen"
+          ],
+          [
+            "AO",
+            "Imputed SUN Gen"
+          ],
+          [
+            "AP",
+            "Imputed SNB Gen"
+          ],
+          [
+            "AQ",
+            "Imputed WND Gen"
+          ],
+          [
+            "AR",
+            "Imputed WNB Gen"
+          ],
+          [
+            "AS",
+            "Imputed BAT Gen"
+          ],
+          [
+            "AT",
+            "Imputed OES Gen"
+          ],
+          [
+            "AU",
+            "Imputed UES Gen"
+          ],
+          [
+            "AV",
+            "Imputed OTH Gen"
+          ],
+          [
+            "AW",
+            "Imputed UNK Gen"
+          ],
+          [
+            "AX",
+            "Adjusted COL Gen"
+          ],
+          [
+            "AY",
+            "Adjusted NG Gen"
+          ],
+          [
+            "AZ",
+            "Adjusted NUC Gen"
+          ],
+          [
+            "BA",
+            "Adjusted OIL Gen"
+          ],
+          [
+            "BB",
+            "Adjusted GEO Gen"
+          ],
+          [
+            "BC",
+            "Adjusted WAT Gen"
+          ],
+          [
+            "BD",
+            "Adjusted PS Gen"
+          ],
+          [
+            "BE",
+            "Adjusted SUN Gen"
+          ],
+          [
+            "BF",
+            "Adjusted SNB Gen"
+          ],
+          [
+            "BG",
+            "Adjusted WND Gen"
+          ],
+          [
+            "BH",
+            "Adjusted WNB Gen"
+          ],
+          [
+            "BI",
+            "Adjusted BAT Gen"
+          ],
+          [
+            "BJ",
+            "Adjusted OES Gen"
+          ],
+          [
+            "BK",
+            "Adjusted UES Gen"
+          ],
+          [
+            "BL",
+            "Adjusted OTH Gen"
+          ],
+          [
+            "BM",
+            "Adjusted UNK Gen"
+          ],
+          [
+            "BN",
+            "CEN"
+          ],
+          [
+            "BO",
+            "CFE"
+          ],
+          [
+            "BP",
+            "SWPP"
+          ],
+          [
+            "BQ",
+            "Subregion COAS"
+          ],
+          [
+            "BR",
+            "Subregion EAST"
+          ],
+          [
+            "BS",
+            "Subregion FWES"
+          ],
+          [
+            "BT",
+            "Subregion NRTH"
+          ],
+          [
+            "BU",
+            "Subregion NCEN"
+          ],
+          [
+            "BV",
+            "Subregion SOUT"
+          ],
+          [
+            "BW",
+            "Subregion SCEN"
+          ],
+          [
+            "BX",
+            "Subregion WEST"
+          ],
+          [
+            "BY",
+            "CO2 Factor: COL"
+          ],
+          [
+            "BZ",
+            "CO2 Factor: NG"
+          ],
+          [
+            "CA",
+            "CO2 Factor: OIL"
+          ],
+          [
+            "CB",
+            "CO2 Emissions: COL"
+          ],
+          [
+            "CC",
+            "CO2 Emissions: NG"
+          ],
+          [
+            "CD",
+            "CO2 Emissions: OIL"
+          ],
+          [
+            "CE",
+            "CO2 Emissions: Other"
+          ],
+          [
+            "CF",
+            "CO2 Emissions Generated"
+          ],
+          [
+            "CG",
+            "CO2 Emissions Imported"
+          ],
+          [
+            "CH",
+            "CO2 Emissions Exported"
+          ],
+          [
+            "CI",
+            "CO2 Emissions Consumed"
+          ],
+          [
+            "CJ",
+            "Positive Generation"
+          ],
+          [
+            "CK",
+            "Consumed Electricity"
+          ],
+          [
+            "CL",
+            "CO2 Emissions Intensity for Generated Electricity"
+          ],
+          [
+            "CM",
+            "CO2 Emissions Intensity for Consumed Electricity"
+          ]
+        ],
+        "contract": "eia930-hourly-worksheet-cells-v1",
+        "epoch": "1900",
+        "sheet": "Published Hourly Data"
+      },
+      "rows": {
+        "target": {
+          "ERCO": 6,
+          "MISO": 0,
+          "SWPP": 0
+        },
+        "warmup": {
+          "ERCO": 744,
+          "MISO": 0,
+          "SWPP": 0
+        }
+      }
+    },
+    "MISO.xlsx": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "100781119",
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "ETag": "\"03752f96565dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 16:20:54 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 100781119,
+        "parent_sha256": "cee0302ce636685f769a2d946620cb0f713f30070cbbdfa968a1ea472aec7609",
+        "retrieved_at_utc": "2026-10-27T12:57:15+00:00",
+        "saved_metadata_sha256": "2c4a8cc1ac9b89359aa9cc23325c9669faa04a8f80034990303fc942a3c20610",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/knownissues/xls/MISO.xlsx"
+      },
+      "artifacts": {
+        "MISO.cells.jsonl.gz": {
+          "byte_size": 213540,
+          "sha256": "7553a5d3c11459df16769a05c7bc5b3d57e04e27012fa330aac41b8d45ab1021",
+          "uncompressed_byte_size": 671100,
+          "uncompressed_sha256": "fdc864f5c50554af0e7feae4cdcca537d30dbc9a7a97acd146744083c7effbe5"
+        }
+      },
+      "family": "WORKBOOK",
+      "format": {
+        "columns": [
+          [
+            "A",
+            "BA"
+          ],
+          [
+            "B",
+            "UTC time"
+          ],
+          [
+            "C",
+            "Local date"
+          ],
+          [
+            "D",
+            "Hour"
+          ],
+          [
+            "E",
+            "Local time"
+          ],
+          [
+            "F",
+            "Time zone"
+          ],
+          [
+            "G",
+            "Generation only?"
+          ],
+          [
+            "H",
+            "Demand forecast"
+          ],
+          [
+            "I",
+            "Demand"
+          ],
+          [
+            "J",
+            "Net generation"
+          ],
+          [
+            "K",
+            "Total interchange"
+          ],
+          [
+            "L",
+            "Imputed demand"
+          ],
+          [
+            "M",
+            "Imputed net generation"
+          ],
+          [
+            "N",
+            "Imputed total interchange"
+          ],
+          [
+            "O",
+            "Adjusted demand"
+          ],
+          [
+            "P",
+            "Adjusted net generation"
+          ],
+          [
+            "Q",
+            "Adjusted total interchange"
+          ],
+          [
+            "R",
+            "NG: COL"
+          ],
+          [
+            "S",
+            "NG: NG"
+          ],
+          [
+            "T",
+            "NG: NUC"
+          ],
+          [
+            "U",
+            "NG: OIL"
+          ],
+          [
+            "V",
+            "NG: GEO"
+          ],
+          [
+            "W",
+            "NG: WAT"
+          ],
+          [
+            "X",
+            "NG: PS"
+          ],
+          [
+            "Y",
+            "NG: SUN"
+          ],
+          [
+            "Z",
+            "NG: SNB"
+          ],
+          [
+            "AA",
+            "NG: WND"
+          ],
+          [
+            "AB",
+            "NG: WNB"
+          ],
+          [
+            "AC",
+            "NG: BAT"
+          ],
+          [
+            "AD",
+            "NG: OES"
+          ],
+          [
+            "AE",
+            "NG: UES"
+          ],
+          [
+            "AF",
+            "NG: OTH"
+          ],
+          [
+            "AG",
+            "NG: UNK"
+          ],
+          [
+            "AH",
+            "Imputed COL Gen"
+          ],
+          [
+            "AI",
+            "Imputed NG Gen"
+          ],
+          [
+            "AJ",
+            "Imputed NUC Gen"
+          ],
+          [
+            "AK",
+            "Imputed OIL Gen"
+          ],
+          [
+            "AL",
+            "Imputed GEO Gen"
+          ],
+          [
+            "AM",
+            "Imputed WAT Gen"
+          ],
+          [
+            "AN",
+            "Imputed PS Gen"
+          ],
+          [
+            "AO",
+            "Imputed SUN Gen"
+          ],
+          [
+            "AP",
+            "Imputed SNB Gen"
+          ],
+          [
+            "AQ",
+            "Imputed WND Gen"
+          ],
+          [
+            "AR",
+            "Imputed WNB Gen"
+          ],
+          [
+            "AS",
+            "Imputed BAT Gen"
+          ],
+          [
+            "AT",
+            "Imputed OES Gen"
+          ],
+          [
+            "AU",
+            "Imputed UES Gen"
+          ],
+          [
+            "AV",
+            "Imputed OTH Gen"
+          ],
+          [
+            "AW",
+            "Imputed UNK Gen"
+          ],
+          [
+            "AX",
+            "Adjusted COL Gen"
+          ],
+          [
+            "AY",
+            "Adjusted NG Gen"
+          ],
+          [
+            "AZ",
+            "Adjusted NUC Gen"
+          ],
+          [
+            "BA",
+            "Adjusted OIL Gen"
+          ],
+          [
+            "BB",
+            "Adjusted GEO Gen"
+          ],
+          [
+            "BC",
+            "Adjusted WAT Gen"
+          ],
+          [
+            "BD",
+            "Adjusted PS Gen"
+          ],
+          [
+            "BE",
+            "Adjusted SUN Gen"
+          ],
+          [
+            "BF",
+            "Adjusted SNB Gen"
+          ],
+          [
+            "BG",
+            "Adjusted WND Gen"
+          ],
+          [
+            "BH",
+            "Adjusted WNB Gen"
+          ],
+          [
+            "BI",
+            "Adjusted BAT Gen"
+          ],
+          [
+            "BJ",
+            "Adjusted OES Gen"
+          ],
+          [
+            "BK",
+            "Adjusted UES Gen"
+          ],
+          [
+            "BL",
+            "Adjusted OTH Gen"
+          ],
+          [
+            "BM",
+            "Adjusted UNK Gen"
+          ],
+          [
+            "BN",
+            "AEC"
+          ],
+          [
+            "BO",
+            "AECI"
+          ],
+          [
+            "BP",
+            "EEI"
+          ],
+          [
+            "BQ",
+            "GLHB"
+          ],
+          [
+            "BR",
+            "IESO"
+          ],
+          [
+            "BS",
+            "LGEE"
+          ],
+          [
+            "BT",
+            "MHEB"
+          ],
+          [
+            "BU",
+            "PJM"
+          ],
+          [
+            "BV",
+            "SIKE"
+          ],
+          [
+            "BW",
+            "SOCO"
+          ],
+          [
+            "BX",
+            "SPA"
+          ],
+          [
+            "BY",
+            "SWPP"
+          ],
+          [
+            "BZ",
+            "TVA"
+          ],
+          [
+            "CA",
+            "WAUE"
+          ],
+          [
+            "CB",
+            "Subregion 0001"
+          ],
+          [
+            "CC",
+            "Subregion 0004"
+          ],
+          [
+            "CD",
+            "Subregion 0006"
+          ],
+          [
+            "CE",
+            "Subregion 0027"
+          ],
+          [
+            "CF",
+            "Subregion 0035"
+          ],
+          [
+            "CG",
+            "Subregion 8910"
+          ],
+          [
+            "CH",
+            "CO2 Factor: COL"
+          ],
+          [
+            "CI",
+            "CO2 Factor: NG"
+          ],
+          [
+            "CJ",
+            "CO2 Factor: OIL"
+          ],
+          [
+            "CK",
+            "CO2 Emissions: COL"
+          ],
+          [
+            "CL",
+            "CO2 Emissions: NG"
+          ],
+          [
+            "CM",
+            "CO2 Emissions: OIL"
+          ],
+          [
+            "CN",
+            "CO2 Emissions: Other"
+          ],
+          [
+            "CO",
+            "CO2 Emissions Generated"
+          ],
+          [
+            "CP",
+            "CO2 Emissions Imported"
+          ],
+          [
+            "CQ",
+            "CO2 Emissions Exported"
+          ],
+          [
+            "CR",
+            "CO2 Emissions Consumed"
+          ],
+          [
+            "CS",
+            "Positive Generation"
+          ],
+          [
+            "CT",
+            "Consumed Electricity"
+          ],
+          [
+            "CU",
+            "CO2 Emissions Intensity for Generated Electricity"
+          ],
+          [
+            "CV",
+            "CO2 Emissions Intensity for Consumed Electricity"
+          ]
+        ],
+        "contract": "eia930-hourly-worksheet-cells-v1",
+        "epoch": "1900",
+        "sheet": "Published Hourly Data"
+      },
+      "rows": {
+        "target": {
+          "ERCO": 0,
+          "MISO": 5,
+          "SWPP": 0
+        },
+        "warmup": {
+          "ERCO": 0,
+          "MISO": 744,
+          "SWPP": 0
+        }
+      }
+    },
+    "SWPP.xlsx": {
+      "acquisition": {
+        "http_headers": {
+          "Content-Length": "107995624",
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "ETag": "\"0c1ce196765dd1:0\"",
+          "Last-Modified": "Mon, 26 Oct 2026 16:28:58 GMT",
+          "Retry-After": null
+        },
+        "http_status": 200,
+        "parent_byte_size": 107995624,
+        "parent_sha256": "dbc138280c47e7a5bbc24a0665db22f55a3a1c6b6f9f4441315556a914318a01",
+        "retrieved_at_utc": "2026-10-27T12:57:19+00:00",
+        "saved_metadata_sha256": "df64a26f34e54f8c55e8376c497db76bd35fb8f28ea871618a53701b7e5b6442",
+        "source_url": "https://www.eia.gov/electricity/gridmonitor/knownissues/xls/SWPP.xlsx"
+      },
+      "artifacts": {
+        "SWPP.cells.jsonl.gz": {
+          "byte_size": 229080,
+          "sha256": "dc232e713a8a699e4c072746c8c65153e5a16aff9fe8308151099fc41322cd9d",
+          "uncompressed_byte_size": 767595,
+          "uncompressed_sha256": "d7de9b2e8c2028cb3a102c8f646ee7a7ccc25da84471663f42c238b0e67559b9"
+        }
+      },
+      "family": "WORKBOOK",
+      "format": {
+        "columns": [
+          [
+            "A",
+            "BA"
+          ],
+          [
+            "B",
+            "UTC time"
+          ],
+          [
+            "C",
+            "Local date"
+          ],
+          [
+            "D",
+            "Hour"
+          ],
+          [
+            "E",
+            "Local time"
+          ],
+          [
+            "F",
+            "Time zone"
+          ],
+          [
+            "G",
+            "Generation only?"
+          ],
+          [
+            "H",
+            "Demand forecast"
+          ],
+          [
+            "I",
+            "Demand"
+          ],
+          [
+            "J",
+            "Net generation"
+          ],
+          [
+            "K",
+            "Total interchange"
+          ],
+          [
+            "L",
+            "Imputed demand"
+          ],
+          [
+            "M",
+            "Imputed net generation"
+          ],
+          [
+            "N",
+            "Imputed total interchange"
+          ],
+          [
+            "O",
+            "Adjusted demand"
+          ],
+          [
+            "P",
+            "Adjusted net generation"
+          ],
+          [
+            "Q",
+            "Adjusted total interchange"
+          ],
+          [
+            "R",
+            "NG: COL"
+          ],
+          [
+            "S",
+            "NG: NG"
+          ],
+          [
+            "T",
+            "NG: NUC"
+          ],
+          [
+            "U",
+            "NG: OIL"
+          ],
+          [
+            "V",
+            "NG: GEO"
+          ],
+          [
+            "W",
+            "NG: WAT"
+          ],
+          [
+            "X",
+            "NG: PS"
+          ],
+          [
+            "Y",
+            "NG: SUN"
+          ],
+          [
+            "Z",
+            "NG: SNB"
+          ],
+          [
+            "AA",
+            "NG: WND"
+          ],
+          [
+            "AB",
+            "NG: WNB"
+          ],
+          [
+            "AC",
+            "NG: BAT"
+          ],
+          [
+            "AD",
+            "NG: OES"
+          ],
+          [
+            "AE",
+            "NG: UES"
+          ],
+          [
+            "AF",
+            "NG: OTH"
+          ],
+          [
+            "AG",
+            "NG: UNK"
+          ],
+          [
+            "AH",
+            "Imputed COL Gen"
+          ],
+          [
+            "AI",
+            "Imputed NG Gen"
+          ],
+          [
+            "AJ",
+            "Imputed NUC Gen"
+          ],
+          [
+            "AK",
+            "Imputed OIL Gen"
+          ],
+          [
+            "AL",
+            "Imputed GEO Gen"
+          ],
+          [
+            "AM",
+            "Imputed WAT Gen"
+          ],
+          [
+            "AN",
+            "Imputed PS Gen"
+          ],
+          [
+            "AO",
+            "Imputed SUN Gen"
+          ],
+          [
+            "AP",
+            "Imputed SNB Gen"
+          ],
+          [
+            "AQ",
+            "Imputed WND Gen"
+          ],
+          [
+            "AR",
+            "Imputed WNB Gen"
+          ],
+          [
+            "AS",
+            "Imputed BAT Gen"
+          ],
+          [
+            "AT",
+            "Imputed OES Gen"
+          ],
+          [
+            "AU",
+            "Imputed UES Gen"
+          ],
+          [
+            "AV",
+            "Imputed OTH Gen"
+          ],
+          [
+            "AW",
+            "Imputed UNK Gen"
+          ],
+          [
+            "AX",
+            "Adjusted COL Gen"
+          ],
+          [
+            "AY",
+            "Adjusted NG Gen"
+          ],
+          [
+            "AZ",
+            "Adjusted NUC Gen"
+          ],
+          [
+            "BA",
+            "Adjusted OIL Gen"
+          ],
+          [
+            "BB",
+            "Adjusted GEO Gen"
+          ],
+          [
+            "BC",
+            "Adjusted WAT Gen"
+          ],
+          [
+            "BD",
+            "Adjusted PS Gen"
+          ],
+          [
+            "BE",
+            "Adjusted SUN Gen"
+          ],
+          [
+            "BF",
+            "Adjusted SNB Gen"
+          ],
+          [
+            "BG",
+            "Adjusted WND Gen"
+          ],
+          [
+            "BH",
+            "Adjusted WNB Gen"
+          ],
+          [
+            "BI",
+            "Adjusted BAT Gen"
+          ],
+          [
+            "BJ",
+            "Adjusted OES Gen"
+          ],
+          [
+            "BK",
+            "Adjusted UES Gen"
+          ],
+          [
+            "BL",
+            "Adjusted OTH Gen"
+          ],
+          [
+            "BM",
+            "Adjusted UNK Gen"
+          ],
+          [
+            "BN",
+            "AECI"
+          ],
+          [
+            "BO",
+            "BHBA"
+          ],
+          [
+            "BP",
+            "EPE"
+          ],
+          [
+            "BQ",
+            "ERCO"
+          ],
+          [
+            "BR",
+            "MISO"
+          ],
+          [
+            "BS",
+            "PNM"
+          ],
+          [
+            "BT",
+            "PSCO"
+          ],
+          [
+            "BU",
+            "SIKE"
+          ],
+          [
+            "BV",
+            "SPA"
+          ],
+          [
+            "BW",
+            "SPC"
+          ],
+          [
+            "BX",
+            "WACM"
+          ],
+          [
+            "BY",
+            "WAUE"
+          ],
+          [
+            "BZ",
+            "WAUW"
+          ],
+          [
+            "CA",
+            "Subregion CSWS"
+          ],
+          [
+            "CB",
+            "Subregion SPRM"
+          ],
+          [
+            "CC",
+            "Subregion EDE"
+          ],
+          [
+            "CD",
+            "Subregion GRDA"
+          ],
+          [
+            "CE",
+            "Subregion INDN"
+          ],
+          [
+            "CF",
+            "Subregion MPS"
+          ],
+          [
+            "CG",
+            "Subregion KACY"
+          ],
+          [
+            "CH",
+            "Subregion KCPL"
+          ],
+          [
+            "CI",
+            "Subregion LES"
+          ],
+          [
+            "CJ",
+            "Subregion NPPD"
+          ],
+          [
+            "CK",
+            "Subregion OKGE"
+          ],
+          [
+            "CL",
+            "Subregion OPPD"
+          ],
+          [
+            "CM",
+            "Subregion SPS"
+          ],
+          [
+            "CN",
+            "Subregion SECI"
+          ],
+          [
+            "CO",
+            "Subregion WR"
+          ],
+          [
+            "CP",
+            "Subregion WAUE"
+          ],
+          [
+            "CQ",
+            "Subregion WFEC"
+          ],
+          [
+            "CR",
+            "CO2 Factor: COL"
+          ],
+          [
+            "CS",
+            "CO2 Factor: NG"
+          ],
+          [
+            "CT",
+            "CO2 Factor: OIL"
+          ],
+          [
+            "CU",
+            "CO2 Emissions: COL"
+          ],
+          [
+            "CV",
+            "CO2 Emissions: NG"
+          ],
+          [
+            "CW",
+            "CO2 Emissions: OIL"
+          ],
+          [
+            "CX",
+            "CO2 Emissions: Other"
+          ],
+          [
+            "CY",
+            "CO2 Emissions Generated"
+          ],
+          [
+            "CZ",
+            "CO2 Emissions Imported"
+          ],
+          [
+            "DA",
+            "CO2 Emissions Exported"
+          ],
+          [
+            "DB",
+            "CO2 Emissions Consumed"
+          ],
+          [
+            "DC",
+            "Positive Generation"
+          ],
+          [
+            "DD",
+            "Consumed Electricity"
+          ],
+          [
+            "DE",
+            "CO2 Emissions Intensity for Generated Electricity"
+          ],
+          [
+            "DF",
+            "CO2 Emissions Intensity for Consumed Electricity"
+          ]
+        ],
+        "contract": "eia930-hourly-worksheet-cells-v1",
+        "epoch": "1900",
+        "sheet": "Published Hourly Data"
+      },
+      "rows": {
+        "target": {
+          "ERCO": 0,
+          "MISO": 0,
+          "SWPP": 6
+        },
+        "warmup": {
+          "ERCO": 0,
+          "MISO": 0,
+          "SWPP": 744
+        }
+      }
+    }
+  }
+}
