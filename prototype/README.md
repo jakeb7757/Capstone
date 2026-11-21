@@ -516,6 +516,21 @@ Under [Approved ADR-0056](docs/decisions/pr-phase2-noaa-study-package-import/005
 
 `build_study_weather_proxies` derives versioned hourly equal-primary proxies for **SWPP** (`KOKC`, `KICT`, `KOMA`, min `2` of `3` -> `9,490/9,504` usable), **MISO** (`KMSP`, `KDTW`, `KMSY`, min `2` of `3` -> `9,483/9,504` usable), and **ERCO** (`KDFW`, `KIAH`, `KSAT`, `KMAF`, min `3` of `4` -> `9,487/9,504` usable, retaining `5` 2-of-4 `insufficient_primaries` `NULL` hours and `NULL`-weight contributors). Backups (`KAMA`, `KIND`, `KAUS`) remain separate station-level selections excluded from composites. Combined cold Phase 2 preparation (`migrate` through `build_study_weather_proxies`) was measured on disposable SQLite at `509.236s` (~8.5 min) producing a `1,191.09 MiB` database with bit-for-bit identical warm replay.
 
+## Evaluate full-study ADR-0009 quality gates and residuals
+
+After preparing the study database with EIA selections (`apply_eia_study_selection`), NOAA selections (`apply_noaa_study_selection`), and 3-authority proxies (`build_study_weather_proxies`), run the read-only full-study audit command from `prototype/`:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py generate_study_quality_report --settings=config.study_settings --output-markdown reports/ingestion_summary.md --overwrite
+```
+
+On macOS or Linux, use `.venv/bin/python`. This command performs zero database writes and verifies:
+
+- Complete 2025 spine (`26,280` expected authority-hours = `8,760` x 3) separated from December 2024 warm-up (`2,232` hours = `744` x 3) with zero join multiplicity across all 83 EIA series and 13 weather stations.
+- Every declared [ADR-0009](docs/decisions/pr-phase0-design/0009-quality-gates.md) annual and monthly threshold, retaining failed gates transparently in [reports/ingestion_summary.md](reports/ingestion_summary.md) (`all_gates_passed: false` across `16` disclosed failures: `ERCO` Dec 2025 `D`/`DF` at `93.55%`, `ERCO` `FUEL_UES` at `94.86%`, all `11` `SWPP` bilateral series including the `738h` Dec outage, `MISO-SIKE` at `24/5,136 = 0.47%`, and `KMAF` Oct 2025 at `83.47%`; the conditional regression sample `>= 90%` monthly gate is deferred to Phase 4).
+- All `65` contiguous missing-data gaps strictly exceeding 24 UTC hours (`> 24h`), distinguishing structurally non-reporting all-blank fuels (`23` series) and pre-June `SIKE` source-absent windows from missing observations.
+- Balance accounting residuals `D - (NG - TI)` (where EIA-930 `TI` represents net exports), partial component sums (`sum(fuel) - NG`, `sum(bilateral) - TI`) without zero-fill, and read-only backup-station sensitivity (`KAMA`, `KIND`, `KAUS`).
+
 ## Review weather station-hour choices (W3 increment A)
 
 After importing the EIA/NOAA development packages, export weather evidence without selecting it:
