@@ -14,7 +14,7 @@ from gridforecast.models import (
     PublishedForecastObservation,
     QualityIssue, SelectionDecision, SeriesDefinition, TotalInterchangeObservation,
     WeatherObservation, WeatherStation, WeatherSelectionDecision,
-    AnalysisRun, AuthorityWeatherHour, StationHour, WeatherContributor, WeatherProxyDefinition,
+    AnalysisHour, AnalysisRun, AuthorityWeatherHour, StationHour, WeatherContributor, WeatherProxyDefinition,
     WeatherProxyMembership, WeatherProxyRun,
 )
 
@@ -43,7 +43,7 @@ class AuthoritySpineTests(TestCase):
              WeatherStation, WeatherObservation,
              WeatherSelectionDecision,
              WeatherProxyDefinition, WeatherProxyMembership, WeatherProxyRun, StationHour,
-             AuthorityWeatherHour, WeatherContributor, AnalysisRun},
+             AuthorityWeatherHour, WeatherContributor, AnalysisRun, AnalysisHour},
         )
 
     def test_duplicate_authority_code_is_rejected_by_database(self):

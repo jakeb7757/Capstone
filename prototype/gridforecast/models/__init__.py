@@ -13,7 +13,7 @@ from .weather_proxies import (
     AuthorityWeatherHour, StationHour, WeatherContributor, WeatherProxyDefinition,
     WeatherProxyMembership, WeatherProxyRun,
 )
-from .analysis import AnalysisRun
+from .analysis import AnalysisHour, AnalysisRun
 
 __all__ = [
     "Authority", "AuthorityHour", "SourceArtifact", "SourceRetrieval", "ImportRun",
@@ -22,5 +22,5 @@ __all__ = [
     "BilateralInterchangeObservation",
     "QualityIssue", "SelectionDecision", "WeatherStation", "WeatherObservation", "WeatherSelectionDecision",
     "WeatherProxyDefinition", "WeatherProxyMembership", "WeatherProxyRun", "StationHour",
-    "AuthorityWeatherHour", "WeatherContributor", "AnalysisRun",
+    "AuthorityWeatherHour", "WeatherContributor", "AnalysisRun", "AnalysisHour",
 ]

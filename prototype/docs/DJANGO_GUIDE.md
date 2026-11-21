@@ -22,7 +22,8 @@ Paths below are relative to `prototype/`. The Django **project** configures the 
 | [gridforecast/weather_selection.py](../gridforecast/weather_selection.py) | Weather quality, complete evidence snapshots and explicit station-hour review. |
 | [gridforecast/weather_proxies.py](../gridforecast/weather_proxies.py) | Versioned mappings, exact hourly proxy derivation/reuse and current-run verification. |
 | [gridforecast/quality.py](../gridforecast/quality.py) | Read-only ADR-0009 full-study coverage gates, `>24h` gap detector, `D - (NG - TI)` accounting residuals, partial component sums, and backup-station sensitivity. |
-| [gridforecast/reliability.py](../gridforecast/reliability.py) | Explicit exact analysis preparation and verified current-run reads. |
+| [gridforecast/reliability.py](../gridforecast/reliability.py) | Explicit exact Phase 1 analysis preparation and verified current-run reads. |
+| [gridforecast/study_reliability.py](../gridforecast/study_reliability.py) | Full-study 2025 three-authority reliability persistence (`AnalysisRun` + `AnalysisHour`), fast watermarked reads, and available vs. common-hour SQL filtering. |
 | [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read saved results/provenance into page context; return the rendered response. |
 | [gridforecast/templates/gridforecast/reliability.html](../gridforecast/templates/gridforecast/reliability.html) | Summary, hourly comparisons, expandable source evidence and unavailable-state HTML. |
 | [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom Django management command wrappers (import, review, proxy, quality report, and analysis). |
@@ -36,7 +37,7 @@ The SQLite file `db.sqlite3` is generated locally and ignored by Git. Applicatio
 
 `python manage.py check` calls `main()` in `manage.py`. It defaults `DJANGO_SETTINGS_MODULE` to `config.settings`, then passes arguments to Django's `execute_from_command_line()`. Django loads settings, registers applications and executes the chosen command.
 
-`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty-five model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
+`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty-six model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
 
 In settings:
 
@@ -61,7 +62,7 @@ A Django model class describes a table; fields describe columns and relationship
 | [WeatherSelectionDecision](../gridforecast/models/weather_review.py) | Immutable per-station/hour reviewed quality evidence and selected/excluded/unresolved history. |
 | [WeatherProxyDefinition, WeatherProxyMembership](../gridforecast/models/weather_proxies.py) | Versioned authority/station mapping, fixed weights and original HOMR evidence. |
 | `WeatherProxyRun`, `StationHour`, `AuthorityWeatherHour`, `WeatherContributor` | One completed input snapshot, explicit reviewed station/hour slots, authority-hour results and protected contributor links within that run. |
-| [AnalysisRun](../gridforecast/models/analysis.py) | One immutable configuration/input/result snapshot with hourly errors, separate paired/weather-matched summaries, exclusions and source references. |
+| [AnalysisRun, AnalysisHour](../gridforecast/models/analysis.py) | Immutable run metadata (`AnalysisRun`) and normalized indexed hourly rows (`AnalysisHour`) storing exact errors, operating-clock folds, seasons, `temp_regime`, and protected FKs for SQL filtering. |
 
 UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fixed UTC−05. `Authority.operating_timezone` provides those clocks for interpretation. Repeated local fall-back hours remain distinct UTC instants; see [time tests](../gridforecast/tests/test_authority_spine.py).
 
@@ -77,7 +78,7 @@ UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fix
 
 [0007_weather_proxies.py](../gridforecast/migrations/0007_weather_proxies.py) adds the six mapping/derived tables and their keys/constraints. It creates no proxy data; the separate build command populates them after authentic import and review.
 
-[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist.
+[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist. Migrations `0009`–`0017` add aggregate/fuel generation, total/bilateral interchange, their selection pointers, and 4-primary ERCO weather proxy bounds; [0018_analysis_hour.py](../gridforecast/migrations/0018_analysis_hour.py) adds the normalized immutable `AnalysisHour` table and its five composite SQLite indexes without populating data.
 
 `makemigrations` generates schema operations from model changes. `sqlmigrate gridforecast 0001` shows SQL for inspection. `migrate` applies pending migrations and records their state; `showmigrations gridforecast` helps diagnose missing tables. Normal launches reuse the database.
 
@@ -137,6 +138,7 @@ Django discovers each `Command(BaseCommand)` in the installed app's `management/
 | [apply_noaa_study_selection](../gridforecast/management/commands/apply_noaa_study_selection.py) | Calls `inspect_noaa_study_selection()`, `export_noaa_study_selection_summary()`, or `apply_noaa_study_selection_approval()` in [weather_selection.py](../gridforecast/weather_selection.py) to compute the 13-station streaming SHA-256 digest and batch-apply `"noaa_weather"` selections in `data/study/review_approvals.json`. |
 | [build_study_weather_proxies](../gridforecast/management/commands/build_study_weather_proxies.py) | Calls `build_study_weather_proxies()` in [weather_proxies.py](../gridforecast/weather_proxies.py). Builds or verifies idempotent reuse of the 3-authority full-study weather proxy graphs (`SWPP`, `MISO`, `ERCO`) while keeping backups (`KAMA`, `KIND`, `KAUS`) separate. |
 | [generate_study_quality_report](../gridforecast/management/commands/generate_study_quality_report.py) | Calls `evaluate_study_quality()` and `render_ingestion_summary_markdown()` in [quality.py](../gridforecast/quality.py). Runs read-only ADR-0009 coverage checks across all 6 EIA families and 13 weather stations, inventories `>24h` gaps, calculates `D - (NG - TI)` accounting residuals and partial fuel/bilateral sums, and reports `KAMA`/`KIND`/`KAUS` backup sensitivity. |
+| [analyze_study_reliability](../gridforecast/management/commands/analyze_study_reliability.py) | Calls `build_study_reliability()` or `current_study_reliability_runs(..., verify_live_inputs=True)` (`--verify-only`) in [study_reliability.py](../gridforecast/study_reliability.py) to persist or verify full-year 2025 three-authority reliability runs and `26,280` `AnalysisHour` rows. |
 | [review_eia_study_generation_selection](../gridforecast/management/commands/review_eia_study_generation_selection.py) | Calls `export_generation_review()` or `apply_generation_review()` in [study_demand_selection.py](../gridforecast/study_demand_selection.py). Reviews each expected NG hour and applies the approved numeric selections through the ledger. |
 | [import_eia_generation_slice](../gridforecast/management/commands/import_eia_generation_slice.py) | Calls `import_generation_slice()` in [eia_import.py](../gridforecast/ingestion/eia_import.py). Reads the same package and reuses the expected hours. Stores reported aggregate generation candidates under their own import run. |
 | [import_eia_fuel_generation_slice](../gridforecast/management/commands/import_eia_fuel_generation_slice.py) | Calls `import_fuel_generation_slice()` in [eia_import.py](../gridforecast/ingestion/eia_import.py). Verifies the 16 reported fuel columns and stores fuel candidates and field diagnostics under one fuel import run. |

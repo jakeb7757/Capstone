@@ -73,7 +73,7 @@ Open `http://127.0.0.1:8000/` while the server runs. A prepared current developm
 
 `DJANGO_SECRET_KEY` is required and must not be blank. Set it again in a new shell. The [.env.example](.env.example) file describes variables only; neither it nor a copied `.env` is automatically loaded. There is no dotenv dependency. `DEBUG` defaults to false. To opt into local diagnostic pages, set `$env:DJANGO_DEBUG = '1'` in PowerShell or `export DJANGO_DEBUG=1` in a POSIX shell before starting the server. Only the exact value `1` enables it.
 
-`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0016_bilateral_interchange_selection` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
+`check` should report no issues. On a clean database, `migrate --noinput` applies the GridForecast migrations from `0001_initial` through `0018_analysis_hour` and creates Django's migration bookkeeping. Subsequent runs report no migrations to apply. The migrations insert no source, authority, hour, weather or selection records. SQLite is the ignored local `db.sqlite3`; no admin account/session/auth tables are created. Templates retain Django's default autoescaping.
 
 The local `.venv`, SQLite files/journals, `.env` files, and Python/test caches are ignored. `.env.example` remains tracked. Do not commit a prebuilt database or generated environment.
 
@@ -530,6 +530,21 @@ On macOS or Linux, use `.venv/bin/python`. This command performs zero database w
 - Every declared [ADR-0009](docs/decisions/pr-phase0-design/0009-quality-gates.md) annual and monthly threshold, retaining failed gates transparently in [reports/ingestion_summary.md](reports/ingestion_summary.md) (`all_gates_passed: false` across `16` disclosed failures: `ERCO` Dec 2025 `D`/`DF` at `93.55%`, `ERCO` `FUEL_UES` at `94.86%`, all `11` `SWPP` bilateral series including the `738h` Dec outage, `MISO-SIKE` at `24/5,136 = 0.47%`, and `KMAF` Oct 2025 at `83.47%`; the conditional regression sample `>= 90%` monthly gate is deferred to Phase 4).
 - All `65` contiguous missing-data gaps strictly exceeding 24 UTC hours (`> 24h`), distinguishing structurally non-reporting all-blank fuels (`23` series) and pre-June `SIKE` source-absent windows from missing observations.
 - Balance accounting residuals `D - (NG - TI)` (where EIA-930 `TI` represents net exports), partial component sums (`sum(fuel) - NG`, `sum(bilateral) - TI`) without zero-fill, and read-only backup-station sensitivity (`KAMA`, `KIND`, `KAUS`).
+
+## Prepare full-study 3-authority reliability analysis
+
+Under [Approved ADR-0057](docs/decisions/pr-phase3-study-reliability-engine/0057-full-study-reliability-analysis-and-dashboard.md) and migration `0018_analysis_hour`, apply migrations and prepare or verify the persisted full-year 2025 three-authority reliability engine (`AnalysisRun` + `26,280` normalized immutable `AnalysisHour` rows) against the prepared study database (`config.study_settings`):
+
+```powershell
+.\.venv\Scripts\python.exe manage.py migrate --settings=config.study_settings --noinput
+.\.venv\Scripts\python.exe manage.py analyze_study_reliability --settings=config.study_settings
+.\.venv\Scripts\python.exe manage.py analyze_study_reliability --settings=config.study_settings
+.\.venv\Scripts\python.exe manage.py analyze_study_reliability --verify-only --settings=config.study_settings
+```
+
+On macOS or Linux, use `.venv/bin/python`. Optional `--authority {all,SWPP,MISO,ERCO}` targets a single authority cohort. The cold run verifies all 2025 `D`/`DF` selections, raw payloads, and 3-authority `WeatherProxyRun` / `WeatherSelectionDecision` graphs via streaming SHA-256 digests and persists exact rational metrics (`MAE`, signed bias `DF - D`, `WAPE` returning `None` on zero actual denominator), ADR-0007 operating-clock dimensions (`local_date`, `local_hour`, `local_fold`), seasons, and exact `0°C`/`18°C`-anchored `temp_regime` bins (`freezing`, `cool`, `mild`, `warm`, `hot`, `missing`). Missing weather never excludes an eligible `D+DF` pair, and failed ADR-0009 gates (`ERCO` Dec 2025 `D`/`DF` at `93.55%`, `KMAF` Oct 2025 at `83.47%`) stay explicitly surfaced.
+
+Measured disposable full-study benchmark (`1,261,846,528` bytes / `1,203.39 MiB` SQLite, `+8.00 MiB` added): cold build **`19.448s`** (`174.06 MiB` inner-child peak RSS), warm replay **`15.218s`** (`166.95 MiB` RSS, `reused: true`, bit-for-bit identical SQLite), `--verify-only` **`14.217s`** (`166.65 MiB` RSS, `verified: true`), fast HTTP read check **`429.75 ms`**, unfiltered 26,280-row query **`802.92 ms`**, and filtered query (`season=summer`, `local_hour=17`, `temp_regime=hot`) **`16.69 ms`**. Available 2025 paired reliability vs. matched cross-authority UTC common-hour intersection (`8,641` paired / `8,619` weather-matched hours): `SWPP` `8,736` (`MAE 2,633.40`, `Bias +2,133.36 MW`, `WAPE 7.71%` -> common `2,604.32`, `+2,098.79 MW`, `7.63%`), `MISO` `8,737` (`1,787.79`, `+1,469.24 MW`, `2.36%` -> common `1,784.59`, `+1,463.03 MW`, `2.36%`), `ERCO` `8,688` (`1,367.13`, `+662.80 MW`, `2.45%` -> common `1,367.63`, `+665.63 MW`, `2.46%`).
 
 ## Review weather station-hour choices (W3 increment A)
 

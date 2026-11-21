@@ -360,6 +360,11 @@ def validate_analysis_evidence(run):
     Aggregate sufficient statistics are recalculated only by explicit build/reuse.
     A digest is an integrity check, not a signature against arbitrary SQL changes.
     """
+    if run.algorithm_version == "study-2025-paired-errors-v1":
+        from gridforecast.study_reliability import validate_study_analysis_evidence
+
+        validate_study_analysis_evidence(run)
+        return
     try:
         _require(run.start_utc == START and run.end_utc == END and run.algorithm_version == ALGORITHM
                  and _same(run.configuration, analysis_configuration()), "Unsupported analysis configuration/scope.")
