@@ -320,7 +320,7 @@ class WeatherProxyTests(ProxyFixtures,TransactionTestCase):
         excluded=StationHour.objects.filter(outcome='excluded').first()
         with self.assertRaises(IntegrityError),transaction.atomic():StationHour.objects.filter(pk=excluded.pk).update(outcome='selected')
         value=AuthorityWeatherHour.objects.filter(contributor_count=3).get()
-        for changes in ({'temperature_denominator':None},{'contributor_count':4},{'temperature_denominator':0}):
+        for changes in ({'temperature_denominator':None},{'contributor_count':5},{'temperature_denominator':0}):
             with self.assertRaises(IntegrityError),transaction.atomic():AuthorityWeatherHour.objects.filter(pk=value.pk).update(**changes)
         contribution=WeatherContributor.objects.first()
         with self.assertRaises(IntegrityError),transaction.atomic():WeatherContributor.objects.filter(pk=contribution.pk).update(effective_weight_numerator=None)

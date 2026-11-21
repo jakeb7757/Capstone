@@ -674,7 +674,9 @@ def _parse_approval_manifest(approval_path, *, cohorts):
         manifest = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise StudyDemandSelectionError("Cannot read a valid JSON approval manifest.") from error
-    if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "eia_manifest_sha256", "cohorts"}:
+    required_top = {"schema_version", "eia_manifest_sha256", "cohorts"}
+    allowed_top = required_top | {"noaa_weather"}
+    if not isinstance(manifest, dict) or not required_top <= set(manifest) or not set(manifest) <= allowed_top:
         raise StudyDemandSelectionError("Approval manifest fields do not match the declared schema.")
     if manifest["schema_version"] != APPROVAL_MANIFEST_SCHEMA:
         raise StudyDemandSelectionError("Unsupported approval manifest schema_version.")

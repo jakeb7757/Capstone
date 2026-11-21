@@ -14,8 +14,31 @@ Read this file before changing the repository. These instructions apply to Codex
    - `prototype/docs/IMPLEMENTATION_PLAN.md`
    - `prototype/docs/PHASE0_DESIGN.md`
    - Relevant approved ADRs in `prototype/docs/decisions/`
+   - `prototype/docs/PR_PLAN.md`
 
    Read subsequent instructor instructions in `feedback/` without modifying those files. Report conflicting requirements rather than silently resolving them.
+
+### Active PR Roadmap and Deadline Priorities
+
+`prototype/docs/PR_PLAN.md` is the authoritative execution roadmap for the remaining GridForecast development work.
+
+Before beginning any implementation task, Codex must:
+
+1. Read `prototype/docs/PR_PLAN.md` alongside the relevant sections of `prototype/docs/IMPLEMENTATION_PLAN.md` and governing approved ADRs.
+2. Identify the current PR milestone, its approved scope, acceptance criteria, dependencies, and expected deliverables.
+3. Confirm that the proposed work fits the current milestone rather than creating a new PR or expanding scope unnecessarily.
+4. Follow the consolidated capability-based PR boundaries and critical-path schedule defined in `PR_PLAN.md`.
+5. Prioritize the minimum complete implementation of approved requirements over optional refinements.
+6. Identify any dependencies, blockers, or deadline risks that could affect subsequent milestones.
+7. Update the milestone status in `PR_PLAN.md` when a PR is completed and merged, using verified Git history rather than assumptions.
+
+Do not independently reorganize the PR roadmap, split approved capability PRs into additional PRs, introduce new architectural work, or change milestone priorities without explicit developer approval.
+
+`PR_PLAN.md` governs implementation sequence and PR organization. `IMPLEMENTATION_PLAN.md`, instructor requirements, and approved ADRs govern project scope, technical decisions, and acceptance criteria.
+
+If these documents conflict, report the conflict and request developer direction rather than silently overriding an approved requirement.
+
+Keep `PR_PLAN.md` concise and current. Record detailed implementation activity, test results, and developer involvement in `AI_LOG.md` rather than duplicating them in the roadmap.
 
 2. **Instructor approval has been received.** The professor approved the revised GridForecast proposal in November 2026. The approved scope covers retrospective forecast reliability across SPP, MISO, and ERCOT using 2025 electricity and weather data. The developer approved the original Phase 0 ADRs on November 11, 2026. New substantive technical decisions require separate approval.
 

@@ -500,7 +500,21 @@ On macOS or Linux, use `.venv/bin/python`. `import_noaa_study` writes all 26 sta
 .\.venv\Scripts\python.exe manage.py build_noaa_study --psv-dir "<saved-26-psv-dir>" --homr-dir "<swpp-homr-dir>" --homr-dir "<remaining-10-homr-dir>" --output-dir "<new-output-dir>"
 ```
 
-CC0-1.0 attribution, acquisition timestamps, and coverage/airport-proxy caveats stay documented in [data/study/noaa-2025/README.md](data/study/noaa-2025/README.md). Annual weather selection, ERCO 4-primary/min-3 migration, and 3-authority proxy construction remain subsequent work under [ADR-0056](docs/decisions/pr-phase2-noaa-study-package-import/0056-full-study-noaa-package-selection-and-proxies.md).
+CC0-1.0 attribution, acquisition timestamps, and coverage/airport-proxy caveats stay documented in [data/study/noaa-2025/README.md](data/study/noaa-2025/README.md).
+
+## Select annual NOAA weather and build 3-authority study proxies
+
+Under [Approved ADR-0056](docs/decisions/pr-phase2-noaa-study-package-import/0056-full-study-noaa-package-selection-and-proxies.md) and migration `0017`, annual weather review and 3-authority hourly temperature proxies run against the study database (`config.study_settings`) after importing the full EIA demand/spine and `noaa-2025` weather cohorts:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py apply_noaa_study_selection --inspect --settings=config.study_settings
+.\.venv\Scripts\python.exe manage.py apply_noaa_study_selection --apply-approval=data/study/review_approvals.json --settings=config.study_settings
+.\.venv\Scripts\python.exe manage.py build_study_weather_proxies --settings=config.study_settings
+```
+
+`apply_noaa_study_selection` verifies all 184,807 source rows, computes the deterministic streaming digest (`6663a63b...`), and persists or verifies replay of all `123,552` compact `WeatherSelectionDecision` rows (`122,904` selected, `470` excluded with no reports, `178` excluded after QC rejection, `0` blocked) bound to `"noaa_weather"` in [review_approvals.json](data/study/review_approvals.json).
+
+`build_study_weather_proxies` derives versioned hourly equal-primary proxies for **SWPP** (`KOKC`, `KICT`, `KOMA`, min `2` of `3` -> `9,490/9,504` usable), **MISO** (`KMSP`, `KDTW`, `KMSY`, min `2` of `3` -> `9,483/9,504` usable), and **ERCO** (`KDFW`, `KIAH`, `KSAT`, `KMAF`, min `3` of `4` -> `9,487/9,504` usable, retaining `5` 2-of-4 `insufficient_primaries` `NULL` hours and `NULL`-weight contributors). Backups (`KAMA`, `KIND`, `KAUS`) remain separate station-level selections excluded from composites. Combined cold Phase 2 preparation (`migrate` through `build_study_weather_proxies`) was measured on disposable SQLite at `509.236s` (~8.5 min) producing a `1,191.09 MiB` database with bit-for-bit identical warm replay.
 
 ## Review weather station-hour choices (W3 increment A)
 

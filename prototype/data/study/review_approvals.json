@@ -87,5 +87,26 @@
     }
   },
   "eia_manifest_sha256": "e5d70dab57853c62fba220e33915c5b5346f9d3833bd93b804b8c7ee7ea40adb",
+  "noaa_weather": {
+    "approved_at_utc": "2026-11-21T03:14:42+00:00",
+    "counts": {
+      "blocked": 0,
+      "excluded_no_reports": 470,
+      "excluded_rejected_only": 178,
+      "expected_station_hours": 123552,
+      "selected": 122904
+    },
+    "evidence_sha256": "6663a63bec2c6e96d8f5cde9849f3fd6e9d211c52e984a4df47f55c804e3de0b",
+    "noaa_manifest_sha256": "ee29df191b59d90081551fc14479db5120b2597366715bdf4ad2990bca835a37",
+    "policy_version": "adr0008-weather-qc-ranking-v1",
+    "reason": "Developer-approved frozen 2024-2025 13-station NOAA study weather selection after inspecting verified 4-state counts, rejection reasons, 3-authority proxy coverage, and streaming evidence digest under ADR-0056.",
+    "rejection_reasons": {
+      "numeric_missing": 660,
+      "physical_range": 1,
+      "quality_code": 156,
+      "report_type": 37626
+    },
+    "reviewer": "Jake Burleson"
+  },
   "schema_version": "gridforecast-study-selection-approval-v1"
 }

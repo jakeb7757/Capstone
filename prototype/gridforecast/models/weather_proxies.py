@@ -227,11 +227,11 @@ class AuthorityWeatherHour(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["run", "authority_hour"], name="authority_weather_run_unique"),
-            models.CheckConstraint(condition=models.Q(contributor_count__lte=3), name="proxy_contributor_count_max"),
+            models.CheckConstraint(condition=models.Q(contributor_count__lte=4), name="proxy_contributor_count_max"),
             models.CheckConstraint(condition=(
                 models.Q(contributor_count__gte=2, temperature_numerator__isnull=False,
                          temperature_denominator__isnull=False, temperature_denominator__gt=0, exclusion_reason="")
-                | models.Q(contributor_count__lt=2, temperature_numerator__isnull=True,
+                | models.Q(contributor_count__lte=3, temperature_numerator__isnull=True,
                            temperature_denominator__isnull=True, exclusion_reason="insufficient_primaries")
             ), name="authority_weather_value_shape"),
         ]
@@ -239,8 +239,27 @@ class AuthorityWeatherHour(models.Model):
     def clean(self):
         super().clean()
         errors = {}
-        _slot_scope(_related(self, "run"), _related(self, "authority_hour"), errors)
-        if type(self.contributor_count) is int and self.contributor_count >= 2:
+        run = _related(self, "run")
+        _slot_scope(run, _related(self, "authority_hour"), errors)
+        definition = _related(run, "definition") if run is not None else None
+        if definition is not None and type(self.contributor_count) is int:
+            if self.contributor_count > definition.primary_count:
+                errors["contributor_count"] = (
+                    f"Contributor count exceeds primary station count ({definition.primary_count})."
+                )
+            elif self.contributor_count >= definition.minimum_stations:
+                if self.temperature_numerator is None or self.temperature_denominator != 10 * self.contributor_count:
+                    errors["temperature_denominator"] = (
+                        "Celsius denominator must be ten times the contributor count."
+                    )
+                if self.exclusion_reason != "":
+                    errors["exclusion_reason"] = "Valid proxy hours must have an empty exclusion reason."
+            else:
+                if self.temperature_numerator is not None or self.temperature_denominator is not None:
+                    errors["temperature_denominator"] = "Insufficient primaries cannot store a numeric proxy value."
+                if self.exclusion_reason != "insufficient_primaries":
+                    errors["exclusion_reason"] = "Insufficient primaries must record exclusion_reason='insufficient_primaries'."
+        elif type(self.contributor_count) is int and self.temperature_numerator is not None:
             if self.temperature_denominator != 10 * self.contributor_count:
                 errors["temperature_denominator"] = "Celsius denominator must be ten times the contributor count."
         _reject_evidence_changes(self, ("run_id", "authority_hour_id", "contributor_count", "temperature_numerator",
