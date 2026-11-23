@@ -10,7 +10,8 @@ from urllib.parse import urlencode
 from django.db import transaction
 from django.urls import reverse
 
-from gridforecast import reliability, study_reliability
+from gridforecast import modeling, reliability, study_reliability
+from gridforecast.availability import FEATURE_NAMES
 from gridforecast.charts import ALLOWED_CHARTS
 from gridforecast.ingestion.eia_csv import SCOPE
 from gridforecast.ingestion.eia_study import AUTHORITIES
@@ -859,4 +860,226 @@ def hour_trace_page(authority_code, utc_hour_str):
         "imports": [imports_map[pk] for pk in sorted(imports_map)],
         "artifacts": [{"artifact": art, "retrievals": retrievals_by_artifact[art.pk]} for art in artifacts],
         "caveats": list(study_reliability.STUDY_CAVEATS),
+    }
+
+
+def _fmt_decimal_str(value_str, *, places=2):
+    if value_str is None:
+        return None
+    quant = Decimal(10) ** (-places)
+    rounded = Decimal(value_str).quantize(quant, rounding=ROUND_HALF_UP)
+    if rounded == 0:
+        rounded = Decimal(0).quantize(quant)
+    return format(rounded, f",.{places}f")
+
+
+def _study_models_unavailable(statuses):
+    reason = "not_built"
+    authority_statuses = []
+    for code in AUTHORITIES:
+        if code not in statuses:
+            continue
+        run_obj, code_status = statuses[code]
+        if code_status != "verified" and reason == "not_built":
+            reason = code_status
+        authority_statuses.append({
+            "authority": code,
+            "status": code_status,
+            "run_id": run_obj.pk if run_obj is not None else None,
+        })
+    if reason == "not_built":
+        message = "Phase 4 modeling runs have not been prepared."
+        action = "Prepare full-study EIA/NOAA data and run run_study_modeling --settings=config.study_settings."
+    elif reason == "stale_run":
+        message = "Saved Phase 4 modeling runs do not match current reviewed inputs."
+        action = "Inspect changed inputs/reviews before re-running run_study_modeling --settings=config.study_settings."
+    elif reason == "corrupt_run":
+        message = "Saved ModelRun, AvailabilityCheck, or Prediction rows failed verification."
+        action = "Inspect retained modeling tables; HTTP views never repair corrupt runs."
+    elif reason == "development_database":
+        message = "Development slice database detected instead of the full-study database."
+        action = "Launch Django with --settings=config.study_settings against db.study.sqlite3."
+    else:
+        message = "A required Phase 4 modeling prerequisite is unavailable or unverifiable."
+        action = "Verify study inputs and run run_study_modeling --settings=config.study_settings."
+
+    return {
+        "status": 503,
+        "available": False,
+        "reason": reason,
+        "authority_statuses": authority_statuses,
+        "message": message,
+        "action": action,
+        "experiment_label": modeling.EXPERIMENT_DISPLAY_LABEL,
+        "caveats": list(modeling.MODELING_CAVEATS),
+    }
+
+
+@transaction.atomic
+def study_models_page():
+    """Read-only selector for persisted Phase 4 OLS vs. seasonal-naive evaluation (/models/)."""
+    statuses = modeling.current_study_modeling_runs(verify_live_inputs=False)
+    if any(run is None for run, _ in statuses.values()):
+        return _study_models_unavailable(statuses)
+
+    runs_by_auth = {code: statuses[code][0] for code in AUTHORITIES}
+    headline_rows = []
+    three_way_rows = []
+    funnel_rows = []
+    failed_gates = []
+    provenance_runs = []
+
+    for code in AUTHORITIES:
+        run = runs_by_auth[code]
+        res = run.results
+        provenance_runs.append({
+            "authority": code,
+            "authority_label": AUTHORITY_LABELS[code],
+            "run_id": run.pk,
+            "algorithm_version": run.algorithm_version,
+            "experiment_label": run.experiment_label,
+            "fit_cutoff_utc": run.fit_cutoff_utc,
+            "configuration_sha256": run.configuration_sha256,
+            "input_sha256": run.input_sha256,
+            "result_sha256": run.result_sha256,
+            "availability_check_count": res["availability_check_count"],
+            "prediction_row_count": res["prediction_row_count"],
+            "training_fit_count": res["training_fit"]["ols_lagged"]["count"],
+            "training_ols_mae": _fmt_decimal_str(res["training_fit"]["ols_lagged"]["mae_mw"]),
+            "training_naive_mae": _fmt_decimal_str(res["training_fit"]["seasonal_naive_168h"]["mae_mw"]),
+        })
+
+        for part in ("validation", "holdout"):
+            pdata = res["partitions"][part]
+            ols = pdata["hourly_common_sample"]["ols_lagged"]
+            naive = pdata["hourly_common_sample"]["seasonal_naive_168h"]
+            beats = pdata["ols_beats_seasonal_naive_hourly_mae"]
+            outcome = (
+                "OLS lower MAE" if beats is True
+                else "Seasonal-naive lower MAE (OLS lost)" if beats is False
+                else "Tie / Unavailable"
+            )
+            pk = pdata["complete_local_day_peaks"]
+            ols_pk = pk["comparators"]["ols_lagged"]
+            naive_pk = pk["comparators"]["seasonal_naive_168h"]
+            headline_rows.append({
+                "authority": code,
+                "authority_label": AUTHORITY_LABELS[code],
+                "partition": part.title(),
+                "common_count": ols["count"],
+                "ols_mae": _fmt_decimal_str(ols["mae_mw"]),
+                "ols_bias": _fmt_decimal_str(ols["bias_mw"]),
+                "ols_wape": _fmt_decimal_str(ols["wape_percent"]),
+                "ols_wape_reason": ols["wape_reason"],
+                "naive_mae": _fmt_decimal_str(naive["mae_mw"]),
+                "naive_bias": _fmt_decimal_str(naive["bias_mw"]),
+                "naive_wape": _fmt_decimal_str(naive["wape_percent"]),
+                "ols_minus_naive_mae": _fmt_decimal_str(pdata["ols_minus_naive_mae_mw"]),
+                "ols_beats_naive": beats,
+                "outcome": outcome,
+                "peak_expected_days": pk["expected_local_days"],
+                "peak_eligible_days": pk["eligible_days"],
+                "peak_excluded_days": pk["excluded_days"],
+                "ols_peak_mag_mae": _fmt_decimal_str(ols_pk["mean_peak_magnitude_error_mw"]),
+                "naive_peak_mag_mae": _fmt_decimal_str(naive_pk["mean_peak_magnitude_error_mw"]),
+                "ols_at_peak_err": _fmt_decimal_str(ols_pk["mean_error_at_actual_peak_mw"]),
+                "naive_at_peak_err": _fmt_decimal_str(naive_pk["mean_error_at_actual_peak_mw"]),
+                "ols_timing_err": _fmt_decimal_str(ols_pk["mean_peak_timing_error_hours"]),
+                "naive_timing_err": _fmt_decimal_str(naive_pk["mean_peak_timing_error_hours"]),
+            })
+
+            tw = pdata["archived_df_three_way_intersection"]
+            h3 = tw["hourly"]
+            three_way_rows.append({
+                "authority": code,
+                "partition": part.title(),
+                "count": h3["ols_lagged"]["count"],
+                "dropped_missing_df": tw["dropped_common_hours_missing_df"],
+                "ols_mae": _fmt_decimal_str(h3["ols_lagged"]["mae_mw"]),
+                "naive_mae": _fmt_decimal_str(h3["seasonal_naive_168h"]["mae_mw"]),
+                "df_mae": _fmt_decimal_str(h3["archived_df"]["mae_mw"]),
+                "ols_wape": _fmt_decimal_str(h3["ols_lagged"]["wape_percent"]),
+                "naive_wape": _fmt_decimal_str(h3["seasonal_naive_168h"]["wape_percent"]),
+                "df_wape": _fmt_decimal_str(h3["archived_df"]["wape_percent"]),
+            })
+
+        loss_by_part = res["sample_loss_summary"]["by_partition"]
+        for part in ("train", "validation", "holdout"):
+            row = loss_by_part[part]
+            funnel_rows.append({
+                "authority": code,
+                "partition": part.title(),
+                "expected": row["expected"],
+                "structural_eligible": row["structural_eligible"],
+                "common_eligible": row["common_eligible"],
+                "excluded": row["expected"] - row["common_eligible"],
+                "reasons": [
+                    {"code": k, "count": v} for k, v in sorted(row["reasons"].items())
+                ],
+            })
+
+        for m in res["adr0009_conditional_monthly_gates"]["months"]:
+            if not m["passed"]:
+                failed_gates.append({
+                    "authority": code,
+                    "month": m["month"],
+                    "common_eligible": m["common_eligible"],
+                    "expected": m["expected"],
+                    "coverage_percent": _fmt_decimal_str(m["coverage_percent"]),
+                    "threshold_pct": m["threshold_pct"],
+                })
+
+    months_order = [
+        m["month"]
+        for m in runs_by_auth[AUTHORITIES[0]].results["adr0009_conditional_monthly_gates"]["months"]
+    ]
+    by_auth_month = {
+        code: {
+            m["month"]: m
+            for m in runs_by_auth[code].results["adr0009_conditional_monthly_gates"]["months"]
+        }
+        for code in AUTHORITIES
+    }
+    monthly_gate_rows = []
+    for mkey in months_order:
+        monthly_gate_rows.append({
+            "month": mkey,
+            "cells": [
+                {
+                    "authority": code,
+                    "common_eligible": by_auth_month[code][mkey]["common_eligible"],
+                    "expected": by_auth_month[code][mkey]["expected"],
+                    "coverage_percent": _fmt_decimal_str(by_auth_month[code][mkey]["coverage_percent"]),
+                    "passed": by_auth_month[code][mkey]["passed"],
+                }
+                for code in AUTHORITIES
+            ],
+        })
+
+    coefficient_rows = [
+        {
+            "name": "(Intercept)",
+            "values": [runs_by_auth[c].coefficients["original_unit_intercept"] for c in AUTHORITIES],
+            "std_values": [runs_by_auth[c].coefficients["standardized_intercept"] for c in AUTHORITIES],
+        }
+    ]
+    for feat in FEATURE_NAMES:
+        coefficient_rows.append({
+            "name": feat,
+            "values": [runs_by_auth[c].coefficients["original_unit_coefficients"][feat] for c in AUTHORITIES],
+            "std_values": [runs_by_auth[c].coefficients["standardized_coefficients"][feat] for c in AUTHORITIES],
+        })
+
+    return {
+        "status": 200,
+        "available": True,
+        "experiment_label": modeling.EXPERIMENT_DISPLAY_LABEL,
+        "headline_rows": headline_rows,
+        "three_way_rows": three_way_rows,
+        "funnel_rows": funnel_rows,
+        "monthly_gate_rows": monthly_gate_rows,
+        "failed_gates": failed_gates,
+        "coefficient_rows": coefficient_rows,
+        "provenance_runs": provenance_runs,
+        "caveats": list(modeling.MODELING_CAVEATS),
     }

@@ -73,6 +73,7 @@
     <nav aria-label="Primary navigation">
       <a href="{% url 'reliability-results' %}">Dashboard</a>
       <a href="{% url 'hour-trace-lookup' %}">Inspect single-hour source trace</a>
+      <a href="{% url 'study-models' %}">Regression &amp; baseline models</a>
       {% if available and valid_filters %}
       <a href="#gates-caveats">Gates &amp; caveats</a>
       <a href="#kpi-cards">Authority KPIs</a>

@@ -1,0 +1,1339 @@
+"""Single-fit lagged OLS regression, 168h seasonal-naive baseline, peak evaluation, and report (ADR-0058)."""
+
+from collections import Counter, defaultdict
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+import hashlib
+from itertools import batched
+import json
+import math
+
+import numpy as np
+from django.db import connection, transaction
+from django.db.models import Count, Max
+from django.db.models.functions import Coalesce
+from django.utils import timezone
+from django.utils.timezone import is_naive
+from sklearn.linear_model import LinearRegression
+from sklearn.preprocessing import StandardScaler
+
+from gridforecast.availability import (
+    AvailabilityError,
+    DEVELOPMENT_PARSERS,
+    FEATURE_NAMES,
+    FIT_CUTOFF_UTC,
+    HOLDOUT_START,
+    STUDY_MODELING_REQUIRED_PARSERS,
+    VALIDATION_START,
+    compute_modeling_live_watermarks,
+    feature_vector_tuple,
+    prepare_authority_availability_and_features,
+)
+from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START
+from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
+from gridforecast.ingestion.identity import configuration_identity
+from gridforecast.models import (
+    Authority,
+    AuthorityHour,
+    AvailabilityCheck,
+    ImportRun,
+    ModelRun,
+    Prediction,
+    PublishedForecastObservation,
+    QualityIssue,
+    SelectionDecision,
+    SeriesDefinition,
+    WeatherProxyMembership,
+    WeatherProxyRun,
+)
+from gridforecast.models.modeling import (
+    EXPERIMENT_LABEL,
+    GRID_DELAY_HOURS,
+    MODEL_COMPARATORS,
+    WEATHER_DELAY_HOURS,
+)
+from gridforecast.models.revisions import _valid_evidence_snapshot
+from gridforecast.weather_proxies import STUDY_PROXY_SPECS
+
+
+STUDY_MODEL_ALGORITHM = "study-2025-ols-seasonal-naive-v1"
+MODEL_CONFIG_SCHEMA = "gridforecast-study-modeling-config-v1"
+MODEL_RESULT_SCHEMA = "gridforecast-study-modeling-result-v1"
+STUDY_BATCH_SIZE = 5000
+ADR0009_CONDITIONAL_MONTHLY_THRESHOLD_PCT = 90
+EXPERIMENT_DISPLAY_LABEL = "Retrospective under availability assumptions"
+
+MODELING_CAVEATS = (
+    "Retrospective under availability assumptions: 48h grid and 24h weather reporting delays are design assumptions, not verified historical release timestamps.",
+    "Each authority fits StandardScaler and OLS once as of 2025-08-31T17:00:00Z with a 55-hour training embargo [2025-08-29T17:00Z, 2025-09-01T00:00Z) and zero validation tuning or refitting.",
+    "Published EIA-930 Demand Forecast (DF) is strictly excluded from regression predictors and shown separately on the 3-way intersection as a currently archived comparator with unverified issue times.",
+    "FUEL_WNB is 100% structurally non-reporting across SWPP, MISO, and ERCO; wind generation share uses active FUEL_WND / positive aggregate NG without zero-filling.",
+    "Failed ADR-0009 monthly >=90% conditional regression sample gates (including ERCO December 2025) and disappointing OLS-vs-baseline results are retained honestly without threshold waivers.",
+)
+
+
+class ModelingError(ValueError):
+    """Raised when Phase 4 modeling prerequisites, fits, or persisted evidence fail verification."""
+
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(message)
+
+
+def _require(condition, message, code="invalid_modeling_state"):
+    if not condition:
+        raise ModelingError(code, message)
+
+
+def _iso_z(instant):
+    return instant.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _dec_str(value, *, places=6):
+    """Serialize a finite float or int as an exact canonical decimal string for ADR-0023 JSON."""
+    _require(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)),
+        "Non-finite numeric value cannot be serialized.",
+        "non_finite_metric",
+    )
+    quant = Decimal(10) ** (-places)
+    dec = Decimal(str(float(value))).quantize(quant, rounding=ROUND_HALF_UP)
+    if dec == 0:
+        dec = Decimal(0).quantize(quant)
+    return format(dec, f".{places}f")
+
+
+def _hash_canonical(hasher, payload):
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False,
+    ).encode("ascii")
+    hasher.update(encoded)
+    hasher.update(b"\n")
+
+
+def _resolve_authorities(authorities):
+    if authorities is None or authorities == "all":
+        return AUTHORITIES
+    if isinstance(authorities, str):
+        authorities = (authorities,)
+    resolved = tuple(authorities)
+    unknown = [a for a in resolved if a not in AUTHORITIES]
+    _require(bool(resolved) and not unknown, f"Unsupported authority selection: {', '.join(unknown) or 'none'}.", "invalid_authority")
+    return tuple(a for a in AUTHORITIES if a in set(resolved))
+
+
+def study_modeling_configuration(
+    authority_code,
+    *,
+    target_start=TARGET_START,
+    target_end=TARGET_END,
+    fit_cutoff_utc=FIT_CUTOFF_UTC,
+    validation_start=VALIDATION_START,
+    holdout_start=HOLDOUT_START,
+    enforce_full_year=True,
+):
+    """Return canonical ADR-0023 float-free modeling configuration."""
+    _require(authority_code in AUTHORITIES, f"Unsupported authority: {authority_code}.", "invalid_authority")
+    operating_clock = (
+        Authority.OperatingClock.FIXED_EST if authority_code == "MISO" else Authority.OperatingClock.CENTRAL
+    )
+    return {
+        "schema_version": MODEL_CONFIG_SCHEMA,
+        "scope": {
+            "authority": authority_code,
+            "start_utc": _iso_z(target_start),
+            "end_exclusive_utc": _iso_z(target_end),
+            "fit_cutoff_utc": _iso_z(fit_cutoff_utc),
+            "validation_start_utc": _iso_z(validation_start),
+            "holdout_start_utc": _iso_z(holdout_start),
+        },
+        "enforce_full_year": bool(enforce_full_year),
+        "operating_clock": operating_clock,
+        "algorithm_version": STUDY_MODEL_ALGORITHM,
+        "experiment_label": EXPERIMENT_LABEL,
+        "result_schema": MODEL_RESULT_SCHEMA,
+        "grid_delay_hours": GRID_DELAY_HOURS,
+        "weather_delay_hours": WEATHER_DELAY_HOURS,
+        "features": list(FEATURE_NAMES),
+        "comparators": list(MODEL_COMPARATORS),
+        "scaler": "StandardScaler(training_only)",
+        "estimator": "LinearRegression(fit_intercept=True)",
+        "baseline": "seasonal_naive_elapsed_168h",
+        "peak_tie_rule": "earliest_utc_interval_start",
+        "df_excluded_from_predictors": True,
+    }
+
+
+def fit_authority_ols(train_checks):
+    """Fit training-only StandardScaler + LinearRegression once on retained common_eligible train rows."""
+    eligible_train = [
+        item for item in train_checks
+        if item["partition"] == "train" and item["common_eligible"] is True
+    ]
+    _require(
+        len(eligible_train) >= 2,
+        f"Need at least 2 common-eligible training rows to fit OLS; found {len(eligible_train)}.",
+        "insufficient_training_rows",
+    )
+
+    x_train = np.array(
+        [feature_vector_tuple(item["feature_values"]) for item in eligible_train],
+        dtype=np.float64,
+    )
+    y_train = np.array(
+        [float(item["target_demand_mw"]) for item in eligible_train],
+        dtype=np.float64,
+    )
+
+    scaler = StandardScaler()
+    x_scaled = scaler.fit_transform(x_train)
+    model = LinearRegression(fit_intercept=True)
+    model.fit(x_scaled, y_train)
+
+    raw_coefs = [
+        0.0 if float(scaler.var_[idx]) == 0.0 else float(model.coef_[idx]) / float(scaler.scale_[idx])
+        for idx in range(len(FEATURE_NAMES))
+    ]
+    raw_intercept = float(model.intercept_) - sum(
+        raw_coefs[idx] * float(scaler.mean_[idx]) for idx in range(len(FEATURE_NAMES))
+    )
+
+    preprocessing_json = {
+        "schema_version": "gridforecast-standard-scaler-v1",
+        "fit_partition": "train",
+        "fit_row_count": len(eligible_train),
+        "feature_names": list(FEATURE_NAMES),
+        "means": {name: _dec_str(float(scaler.mean_[idx]), places=10) for idx, name in enumerate(FEATURE_NAMES)},
+        "scales": {name: _dec_str(float(scaler.scale_[idx]), places=10) for idx, name in enumerate(FEATURE_NAMES)},
+    }
+    coefficients_json = {
+        "schema_version": "gridforecast-ols-coefficients-v1",
+        "fit_partition": "train",
+        "fit_row_count": len(eligible_train),
+        "feature_names": list(FEATURE_NAMES),
+        "standardized_intercept": _dec_str(float(model.intercept_), places=10),
+        "standardized_coefficients": {
+            name: _dec_str(float(model.coef_[idx]), places=10) for idx, name in enumerate(FEATURE_NAMES)
+        },
+        "original_unit_intercept": _dec_str(raw_intercept, places=10),
+        "original_unit_coefficients": {
+            name: _dec_str(raw_coefs[idx], places=10) for idx, name in enumerate(FEATURE_NAMES)
+        },
+    }
+    configuration_identity(preprocessing_json)
+    configuration_identity(coefficients_json)
+    return scaler, model, preprocessing_json, coefficients_json
+
+
+def summarize_hourly_predictions(pairs):
+    """Compute hourly MAE, signed bias (predicted - actual), and WAPE (None on zero denominator)."""
+    count = len(pairs)
+    if count == 0:
+        return {
+            "count": 0,
+            "mae_mw": None,
+            "bias_mw": None,
+            "wape_percent": None,
+            "sum_abs_actual_mw": 0,
+            "metric_reason": "no_eligible_rows",
+            "wape_reason": "no_eligible_rows",
+        }
+
+    sum_err = 0.0
+    sum_abs_err = 0.0
+    sum_abs_actual = 0
+    for actual_mw, pred_mw in pairs:
+        err = float(pred_mw) - float(actual_mw)
+        sum_err += err
+        sum_abs_err += abs(err)
+        sum_abs_actual += abs(int(actual_mw))
+
+    mae = sum_abs_err / float(count)
+    bias = sum_err / float(count)
+    if sum_abs_actual == 0:
+        wape = None
+        wape_reason = "zero_actual_denominator"
+    else:
+        wape = _dec_str((100.0 * sum_abs_err) / float(sum_abs_actual), places=6)
+        wape_reason = ""
+
+    return {
+        "count": count,
+        "mae_mw": _dec_str(mae, places=6),
+        "bias_mw": _dec_str(bias, places=6),
+        "wape_percent": wape,
+        "sum_abs_actual_mw": sum_abs_actual,
+        "metric_reason": "",
+        "wape_reason": wape_reason,
+    }
+
+
+def expected_local_day_utc_hours(local_date, authority):
+    """Return exact expected UTC interval starts for one operating local calendar day (23/24/25h)."""
+    tz = authority.operating_timezone
+    next_date = local_date + timedelta(days=1)
+    start_utc = datetime(local_date.year, local_date.month, local_date.day, 0, 0, tzinfo=tz).astimezone(UTC)
+    end_utc = datetime(next_date.year, next_date.month, next_date.day, 0, 0, tzinfo=tz).astimezone(UTC)
+    total_hours = int((end_utc - start_utc).total_seconds() // 3600)
+    return [start_utc + timedelta(hours=h) for h in range(total_hours)]
+
+
+def evaluate_complete_local_day_peaks(
+    partition_checks_by_utc,
+    pred_maps_by_utc,
+    authority,
+    *,
+    partition_start_utc,
+    partition_end_utc,
+    comparators,
+):
+    """Evaluate complete-local-day peak magnitude, at-peak, and earliest-tie UTC timing errors."""
+    local_dates = sorted({item["local_date"] for item in partition_checks_by_utc.values()})
+    exclusion_counts = Counter()
+    per_comp_totals = {comp: [0.0, 0.0, 0.0] for comp in comparators}
+    eligible_days = 0
+
+    for local_date in local_dates:
+        expected_hours = expected_local_day_utc_hours(local_date, authority)
+        if any(hr < partition_start_utc for hr in expected_hours):
+            exclusion_counts["incomplete_local_day_leading_boundary"] += 1
+            continue
+        if any(hr >= partition_end_utc for hr in expected_hours):
+            exclusion_counts["incomplete_local_day_trailing_boundary"] += 1
+            continue
+        if any(
+            (hr not in partition_checks_by_utc)
+            or (not partition_checks_by_utc[hr]["common_eligible"])
+            or any(hr not in pred_maps_by_utc[comp] for comp in comparators)
+            for hr in expected_hours
+        ):
+            exclusion_counts["incomplete_local_day_ineligible_hours"] += 1
+            continue
+
+        eligible_days += 1
+        actual_by_hr = {hr: int(partition_checks_by_utc[hr]["target_demand_mw"]) for hr in expected_hours}
+        max_actual = max(actual_by_hr.values())
+        t_actual_peak = next(hr for hr in expected_hours if actual_by_hr[hr] == max_actual)
+
+        for comp in comparators:
+            pred_map = pred_maps_by_utc[comp]
+            max_pred = max(pred_map[hr] for hr in expected_hours)
+            t_pred_peak = next(hr for hr in expected_hours if pred_map[hr] == max_pred)
+            mag_err = abs(float(max_pred) - float(max_actual))
+            at_actual_err = abs(float(pred_map[t_actual_peak]) - float(max_actual))
+            timing_err = abs((t_pred_peak - t_actual_peak).total_seconds()) / 3600.0
+            per_comp_totals[comp][0] += mag_err
+            per_comp_totals[comp][1] += at_actual_err
+            per_comp_totals[comp][2] += timing_err
+
+    metrics_by_comp = {}
+    for comp in comparators:
+        if eligible_days == 0:
+            metrics_by_comp[comp] = {
+                "eligible_days": 0,
+                "mean_peak_magnitude_error_mw": None,
+                "mean_error_at_actual_peak_mw": None,
+                "mean_peak_timing_error_hours": None,
+                "metric_reason": "no_complete_local_days",
+            }
+        else:
+            mag_sum, at_sum, tim_sum = per_comp_totals[comp]
+            metrics_by_comp[comp] = {
+                "eligible_days": eligible_days,
+                "mean_peak_magnitude_error_mw": _dec_str(mag_sum / float(eligible_days), places=6),
+                "mean_error_at_actual_peak_mw": _dec_str(at_sum / float(eligible_days), places=6),
+                "mean_peak_timing_error_hours": _dec_str(tim_sum / float(eligible_days), places=6),
+                "metric_reason": "",
+            }
+
+    return {
+        "expected_local_days": len(local_dates),
+        "eligible_days": eligible_days,
+        "excluded_days": len(local_dates) - eligible_days,
+        "exclusion_reason_counts": dict(sorted(exclusion_counts.items())),
+        "comparators": metrics_by_comp,
+    }
+
+
+def _load_archived_df_for_comparison(authority, start_utc, end_utc):
+    """Load currently archived DF strictly for post-fit 3-way evaluation (never a model input)."""
+    df_series = SeriesDefinition.objects.filter(
+        authority=authority,
+        family=SeriesDefinition.Family.PUBLISHED_FORECAST,
+        product="DF",
+        counterparty_code="",
+        units="MW",
+    ).first()
+    if df_series is None:
+        return {}, hashlib.sha256(b"gridforecast-modeling-df-empty-v1\n").hexdigest(), {
+            "df_series_id": None,
+            "df_observations": {"count": 0, "max_id": 0},
+            "df_decisions": {"count": 0, "max_id": 0},
+            "df_issues": {"count": 0, "max_id": 0},
+        }
+
+    hours = dict(
+        AuthorityHour.objects.filter(
+            authority=authority,
+            interval_start_utc__gte=start_utc,
+            interval_start_utc__lt=end_utc,
+        ).values_list("pk", "interval_start_utc")
+    )
+    cands = defaultdict(dict)
+    cand_cnt = 0
+    cand_max = 0
+    c_qs = (
+        PublishedForecastObservation.objects.filter(
+            series=df_series,
+            authority_hour__interval_start_utc__gte=start_utc,
+            authority_hour__interval_start_utc__lt=end_utc,
+        )
+        .order_by("id")
+        .values_list(
+            "id", "authority_hour_id", "source_record_id", "source_value_field",
+            "value_mw", "source_record__import_run_id", "source_record__import_run__status",
+            "source_record__raw_payload",
+        )
+        .iterator(chunk_size=STUDY_BATCH_SIZE)
+    )
+    for cand_id, hr_id, rec_id, field, val_mw, imp_id, imp_status, raw_payload in c_qs:
+        cand_cnt += 1
+        if cand_id > cand_max:
+            cand_max = cand_id
+        try:
+            _require(
+                isinstance(raw_payload, dict)
+                and isinstance(field, str) and field in raw_payload
+                and val_mw == parse_whole_mw(raw_payload[field]),
+                "Archived DF candidate disagrees with raw source.",
+                "invalid_df_evidence",
+            )
+        except MWValueError as error:
+            raise ModelingError("invalid_df_evidence", "Archived DF raw source is invalid.") from error
+        cands[hr_id][cand_id] = (rec_id, imp_status, val_mw)
+
+    issues = defaultdict(list)
+    iss_cnt = 0
+    iss_max = 0
+    i_qs = (
+        QualityIssue.objects.filter(
+            series=df_series,
+            authority_hour__interval_start_utc__gte=start_utc,
+            authority_hour__interval_start_utc__lt=end_utc,
+        )
+        .order_by("id")
+        .values_list("id", "authority_hour_id", "source_record_id", "code")
+        .iterator(chunk_size=STUDY_BATCH_SIZE)
+    )
+    for q_id, hr_id, rec_id, code in i_qs:
+        iss_cnt += 1
+        if q_id > iss_max:
+            iss_max = q_id
+        issues[hr_id].append((q_id, rec_id, code))
+
+    decisions = {}
+    dec_cnt = 0
+    dec_max = 0
+    d_qs = (
+        SelectionDecision.objects.filter(
+            series=df_series,
+            authority_hour__interval_start_utc__gte=start_utc,
+            authority_hour__interval_start_utc__lt=end_utc,
+        )
+        .order_by("authority_hour_id", "sequence")
+        .values_list("id", "authority_hour_id", "outcome", "forecast_candidate_id", "reviewed_evidence")
+        .iterator(chunk_size=STUDY_BATCH_SIZE)
+    )
+    for dec_id, hr_id, outcome, cand_id, rev_ev in d_qs:
+        dec_cnt += 1
+        if dec_id > dec_max:
+            dec_max = dec_id
+        _require(_valid_evidence_snapshot(rev_ev), "Malformed archived DF SelectionDecision.", "invalid_df_evidence")
+        decisions[hr_id] = (dec_id, outcome, cand_id, rev_ev)
+
+    df_by_utc = {}
+    df_hasher = hashlib.sha256(b"gridforecast-modeling-archived-df-v1\n")
+    for hr_id, iv in sorted(hours.items(), key=lambda pair: pair[1]):
+        utc_dt = iv.astimezone(UTC)
+        dec = decisions.get(hr_id)
+        hr_cands = cands.get(hr_id, {})
+        hr_issues = issues.get(hr_id, [])
+        if dec is None:
+            _hash_canonical(df_hasher, [_iso_z(utc_dt), None])
+            continue
+        dec_id, outcome, chosen_id, rev_ev = dec
+        current_ev = {
+            "candidate_ids": sorted(hr_cands),
+            "quality_issue_ids": sorted(q[0] for q in hr_issues),
+        }
+        if (
+            rev_ev != current_ev
+            or outcome != SelectionDecision.Outcome.SELECTED
+            or chosen_id not in hr_cands
+        ):
+            _hash_canonical(df_hasher, [_iso_z(utc_dt), dec_id, "ineligible"])
+            continue
+        rec_id, imp_status, val_mw = hr_cands[chosen_id]
+        issue_blocked = any(
+            code == QualityIssue.Code.CONFLICT
+            or (q_rec_id is None and code != QualityIssue.Code.MISSING)
+            or (q_rec_id == rec_id and code != QualityIssue.Code.MISSING)
+            for _, q_rec_id, code in hr_issues
+        )
+        if imp_status != ImportRun.Status.SUCCEEDED or issue_blocked:
+            _hash_canonical(df_hasher, [_iso_z(utc_dt), dec_id, "blocked"])
+            continue
+        df_by_utc[utc_dt] = val_mw
+        _hash_canonical(df_hasher, [_iso_z(utc_dt), dec_id, chosen_id, val_mw])
+
+    watermarks = {
+        "df_series_id": df_series.pk,
+        "df_observations": {"count": cand_cnt, "max_id": cand_max},
+        "df_decisions": {"count": dec_cnt, "max_id": dec_max},
+        "df_issues": {"count": iss_cnt, "max_id": iss_max},
+    }
+    return df_by_utc, df_hasher.hexdigest(), watermarks
+
+
+def _evaluate_monthly_conditional_gates(checks):
+    """Evaluate ADR-0009 >=90% monthly conditional regression sample coverage per UTC month."""
+    by_month = defaultdict(lambda: {"expected": 0, "common_eligible": 0, "pre_boundary_eligible": 0})
+    for item in checks:
+        utc_dt = item["interval_start_utc"]
+        mkey = f"{utc_dt.year:04d}-{utc_dt.month:02d}"
+        by_month[mkey]["expected"] += 1
+        if item["common_eligible"]:
+            by_month[mkey]["common_eligible"] += 1
+        if item["target_demand_present"] and item["ols_feature_eligible"]:
+            by_month[mkey]["pre_boundary_eligible"] += 1
+
+    gates = []
+    failed_months = []
+    for mkey in sorted(by_month):
+        row = by_month[mkey]
+        exp = row["expected"]
+        obs = row["common_eligible"]
+        passed = (obs * 100) >= (ADR0009_CONDITIONAL_MONTHLY_THRESHOLD_PCT * exp) if exp > 0 else False
+        pct = _dec_str((100.0 * obs) / float(exp), places=2) if exp > 0 else None
+        if not passed:
+            failed_months.append(mkey)
+        gates.append({
+            "month": mkey,
+            "expected": exp,
+            "common_eligible": obs,
+            "pre_boundary_eligible": row["pre_boundary_eligible"],
+            "coverage_percent": pct,
+            "threshold_pct": ADR0009_CONDITIONAL_MONTHLY_THRESHOLD_PCT,
+            "passed": passed,
+        })
+    return {
+        "threshold_pct": ADR0009_CONDITIONAL_MONTHLY_THRESHOLD_PCT,
+        "all_passed": len(failed_months) == 0,
+        "failed_months": failed_months,
+        "months": gates,
+    }
+
+
+def _partition_window_bounds(partition, start_utc, end_utc, validation_start, holdout_start):
+    if partition == "train":
+        return start_utc, min(end_utc, validation_start)
+    if partition == "validation":
+        return max(start_utc, validation_start), min(end_utc, holdout_start)
+    return max(start_utc, holdout_start), end_utc
+
+
+def _verify_stored_rows_hashes(run):
+    """Recompute availability_checks_sha256 and predictions_sha256 from stored SQLite rows."""
+    ac_hasher = hashlib.sha256(b"gridforecast-modeling-availability-rows-v1\n")
+    ac_rows = (
+        AvailabilityCheck.objects.filter(run=run)
+        .order_by("interval_start_utc")
+        .values_list(
+            "authority_hour_id", "interval_start_utc", "partition", "local_date",
+            "local_hour", "local_fold", "origin_utc", "structural_eligible",
+            "target_demand_present", "baseline_eligible", "ols_feature_eligible",
+            "common_eligible", "rejection_reasons",
+        )
+        .iterator(chunk_size=STUDY_BATCH_SIZE)
+    )
+    ac_count = 0
+    for (
+        hr_id, iv, part, ldate, lhour, lfold, origin, s_el, t_el, b_el, o_el, c_el, reasons,
+    ) in ac_rows:
+        ac_count += 1
+        _hash_canonical(ac_hasher, [
+            hr_id, _iso_z(iv), part, ldate.isoformat(), lhour, lfold, _iso_z(origin),
+            s_el, t_el, b_el, o_el, c_el, reasons,
+        ])
+
+    pred_hasher = hashlib.sha256(b"gridforecast-modeling-prediction-rows-v1\n")
+    p_rows = (
+        Prediction.objects.filter(run=run)
+        .order_by("interval_start_utc", "comparator")
+        .values_list(
+            "authority_hour_id", "comparator", "interval_start_utc", "partition",
+            "local_date", "actual_mw", "predicted_mw",
+        )
+        .iterator(chunk_size=STUDY_BATCH_SIZE)
+    )
+    p_count = 0
+    for hr_id, comp, iv, part, ldate, act_mw, pred_mw in p_rows:
+        p_count += 1
+        _hash_canonical(pred_hasher, [
+            hr_id, comp, _iso_z(iv), part, ldate.isoformat(), act_mw, _dec_str(pred_mw, places=6),
+        ])
+
+    return ac_count, ac_hasher.hexdigest(), p_count, pred_hasher.hexdigest()
+
+
+def _build_or_reuse_single_authority(
+    authority_code,
+    *,
+    target_start,
+    target_end,
+    fit_cutoff_utc,
+    validation_start,
+    holdout_start,
+    enforce_full_year,
+    verify_study_runs,
+):
+    try:
+        prep = prepare_authority_availability_and_features(
+            authority_code,
+            target_start=target_start,
+            target_end=target_end,
+            fit_cutoff_utc=fit_cutoff_utc,
+            validation_start=validation_start,
+            holdout_start=holdout_start,
+            enforce_full_year=enforce_full_year,
+            verify_study_runs=verify_study_runs,
+        )
+    except AvailabilityError as error:
+        raise ModelingError(error.code, str(error)) from error
+
+    authority = prep["authority"]
+    weather_run = prep["weather_proxy_run"]
+    checks = prep["checks"]
+
+    df_by_utc, df_sha256, df_watermarks = _load_archived_df_for_comparison(authority, target_start, target_end)
+
+    config = study_modeling_configuration(
+        authority_code,
+        target_start=target_start,
+        target_end=target_end,
+        fit_cutoff_utc=fit_cutoff_utc,
+        validation_start=validation_start,
+        holdout_start=holdout_start,
+        enforce_full_year=enforce_full_year,
+    )
+    _, config_sha256 = configuration_identity(config)
+
+    input_evidence = {
+        **prep["input_evidence"],
+        "archived_df_sha256": df_sha256,
+        "df_watermarks": df_watermarks,
+    }
+    _, input_sha256 = configuration_identity(input_evidence)
+
+    existing = ModelRun.objects.filter(
+        configuration_sha256=config_sha256,
+        input_sha256=input_sha256,
+    ).first()
+    if existing is not None:
+        existing.full_clean()
+        ac_cnt, ac_sha, p_cnt, p_sha = _verify_stored_rows_hashes(existing)
+        _require(
+            existing.authority_id == authority.pk
+            and existing.weather_proxy_run_id == weather_run.pk
+            and existing.configuration == config
+            and existing.input_evidence == input_evidence
+            and ac_cnt == len(checks)
+            and ac_sha == existing.results.get("availability_checks_sha256")
+            and p_cnt == existing.results.get("prediction_row_count")
+            and p_sha == existing.results.get("predictions_sha256"),
+            f"Existing ModelRun for {authority_code} disagrees with live evidence or hashed rows.",
+            "corrupt_run",
+        )
+        return {
+            "authority": authority_code,
+            "run_id": existing.pk,
+            "reused": True,
+            "configuration_sha256": existing.configuration_sha256,
+            "input_sha256": existing.input_sha256,
+            "result_sha256": existing.result_sha256,
+            "availability_check_count": ac_cnt,
+            "prediction_count": p_cnt,
+        }
+
+    # Fit StandardScaler + OLS strictly on retained training rows.
+    scaler, model, preprocessing_json, coefficients_json = fit_authority_ols(checks)
+
+    # In-sample training fit diagnostics (not stored in out-of-sample Prediction table).
+    train_eligible = [c for c in checks if c["partition"] == "train" and c["common_eligible"]]
+    x_train = np.array([feature_vector_tuple(c["feature_values"]) for c in train_eligible], dtype=np.float64)
+    y_train_preds = model.predict(scaler.transform(x_train))
+    train_pairs = [(c["target_demand_mw"], float(pred)) for c, pred in zip(train_eligible, y_train_preds)]
+    train_naive_pairs = [(c["target_demand_mw"], float(c["demand_lag_168h_mw"])) for c in train_eligible]
+
+    # Score out-of-sample validation & holdout predictions on identical common_eligible rows.
+    eval_checks = [c for c in checks if c["partition"] in ("validation", "holdout") and c["common_eligible"]]
+    if eval_checks:
+        x_eval = np.array([feature_vector_tuple(c["feature_values"]) for c in eval_checks], dtype=np.float64)
+        ols_eval_preds = model.predict(scaler.transform(x_eval))
+        for val in ols_eval_preds:
+            _require(math.isfinite(float(val)), f"Non-finite OLS prediction for {authority_code}.", "non_finite_prediction")
+    else:
+        ols_eval_preds = []
+
+    eval_pred_maps = {
+        part: {comp: {} for comp in MODEL_COMPARATORS}
+        for part in ("validation", "holdout")
+    }
+    eval_checks_by_part = {"validation": {}, "holdout": {}}
+    prediction_specs = []
+
+    for c in checks:
+        if c["partition"] in ("validation", "holdout"):
+            eval_checks_by_part[c["partition"]][c["interval_start_utc"]] = c
+
+    for c, ols_pred_val in zip(eval_checks, ols_eval_preds):
+        part = c["partition"]
+        utc_dt = c["interval_start_utc"]
+        act = int(c["target_demand_mw"])
+        naive_pred_val = float(c["demand_lag_168h_mw"])
+        ols_pred_f = float(ols_pred_val)
+        eval_pred_maps[part]["ols_lagged"][utc_dt] = ols_pred_f
+        eval_pred_maps[part]["seasonal_naive_168h"][utc_dt] = naive_pred_val
+
+        for comp, pred_f in (("ols_lagged", ols_pred_f), ("seasonal_naive_168h", naive_pred_val)):
+            err_f = pred_f - float(act)
+            prediction_specs.append({
+                "authority_hour_id": c["authority_hour_id"],
+                "comparator": comp,
+                "interval_start_utc": utc_dt,
+                "partition": part,
+                "local_date": c["local_date"],
+                "actual_mw": act,
+                "predicted_mw": pred_f,
+                "error_mw": err_f,
+                "absolute_error_mw": abs(err_f),
+            })
+
+    # Build hourly + complete-local-day peak summaries and 3-way archived DF intersections.
+    partition_summaries = {}
+    for part in ("validation", "holdout"):
+        p_start, p_end = _partition_window_bounds(part, target_start, target_end, validation_start, holdout_start)
+        part_checks = eval_checks_by_part[part]
+        part_eligible = [c for c in part_checks.values() if c["common_eligible"]]
+
+        hourly_2way = {
+            comp: summarize_hourly_predictions([
+                (c["target_demand_mw"], eval_pred_maps[part][comp][c["interval_start_utc"]])
+                for c in part_eligible
+            ])
+            for comp in MODEL_COMPARATORS
+        }
+        peaks_2way = evaluate_complete_local_day_peaks(
+            part_checks,
+            eval_pred_maps[part],
+            authority,
+            partition_start_utc=p_start,
+            partition_end_utc=p_end,
+            comparators=MODEL_COMPARATORS,
+        )
+
+        # Separately qualified 3-way intersection including currently archived DF.
+        part_3way_checks = {}
+        part_3way_preds = {"ols_lagged": {}, "seasonal_naive_168h": {}, "archived_df": {}}
+        dropped_for_missing_df = 0
+        for utc_dt, c in part_checks.items():
+            df_val = df_by_utc.get(utc_dt)
+            if c["common_eligible"] and df_val is not None:
+                part_3way_checks[utc_dt] = c
+                part_3way_preds["ols_lagged"][utc_dt] = eval_pred_maps[part]["ols_lagged"][utc_dt]
+                part_3way_preds["seasonal_naive_168h"][utc_dt] = eval_pred_maps[part]["seasonal_naive_168h"][utc_dt]
+                part_3way_preds["archived_df"][utc_dt] = float(df_val)
+            else:
+                if c["common_eligible"]:
+                    dropped_for_missing_df += 1
+                part_3way_checks[utc_dt] = {**c, "common_eligible": False}
+
+        hourly_3way = {
+            comp: summarize_hourly_predictions([
+                (part_3way_checks[utc_dt]["target_demand_mw"], part_3way_preds[comp][utc_dt])
+                for utc_dt in sorted(part_3way_preds[comp])
+            ])
+            for comp in ("ols_lagged", "seasonal_naive_168h", "archived_df")
+        }
+        peaks_3way = evaluate_complete_local_day_peaks(
+            part_3way_checks,
+            part_3way_preds,
+            authority,
+            partition_start_utc=p_start,
+            partition_end_utc=p_end,
+            comparators=("ols_lagged", "seasonal_naive_168h", "archived_df"),
+        )
+
+        # Explicit honest OLS-vs-baseline comparison on identical 2-way common sample.
+        ols_mae_str = hourly_2way["ols_lagged"]["mae_mw"]
+        naive_mae_str = hourly_2way["seasonal_naive_168h"]["mae_mw"]
+        if ols_mae_str is not None and naive_mae_str is not None:
+            ols_mae_dec = Decimal(ols_mae_str)
+            naive_mae_dec = Decimal(naive_mae_str)
+            ols_beats_naive = ols_mae_dec < naive_mae_dec
+            mae_diff = _dec_str(float(ols_mae_dec - naive_mae_dec), places=6)
+        else:
+            ols_beats_naive = None
+            mae_diff = None
+
+        partition_summaries[part] = {
+            "window": {"start_utc": _iso_z(p_start), "end_exclusive_utc": _iso_z(p_end)},
+            "hourly_common_sample": hourly_2way,
+            "ols_beats_seasonal_naive_hourly_mae": ols_beats_naive,
+            "ols_minus_naive_mae_mw": mae_diff,
+            "complete_local_day_peaks": peaks_2way,
+            "archived_df_three_way_intersection": {
+                "dropped_common_hours_missing_df": dropped_for_missing_df,
+                "hourly": hourly_3way,
+                "complete_local_day_peaks": peaks_3way,
+            },
+        }
+
+    # Compute deterministic row hashes before persistence.
+    ac_hasher = hashlib.sha256(b"gridforecast-modeling-availability-rows-v1\n")
+    for c in checks:
+        _hash_canonical(ac_hasher, [
+            c["authority_hour_id"], _iso_z(c["interval_start_utc"]), c["partition"],
+            c["local_date"].isoformat(), c["local_hour"], c["local_fold"], _iso_z(c["origin_utc"]),
+            c["structural_eligible"], c["target_demand_present"], c["baseline_eligible"],
+            c["ols_feature_eligible"], c["common_eligible"], c["rejection_reasons"],
+        ])
+
+    pred_hasher = hashlib.sha256(b"gridforecast-modeling-prediction-rows-v1\n")
+    for spec in sorted(prediction_specs, key=lambda p: (p["interval_start_utc"], p["comparator"])):
+        _hash_canonical(pred_hasher, [
+            spec["authority_hour_id"], spec["comparator"], _iso_z(spec["interval_start_utc"]),
+            spec["partition"], spec["local_date"].isoformat(), spec["actual_mw"],
+            _dec_str(spec["predicted_mw"], places=6),
+        ])
+
+    conditional_gates = _evaluate_monthly_conditional_gates(checks)
+    results_json = {
+        "schema_version": MODEL_RESULT_SCHEMA,
+        "authority": authority_code,
+        "experiment_label": EXPERIMENT_LABEL,
+        "display_label": EXPERIMENT_DISPLAY_LABEL,
+        "availability_checks_sha256": ac_hasher.hexdigest(),
+        "predictions_sha256": pred_hasher.hexdigest(),
+        "availability_check_count": len(checks),
+        "prediction_row_count": len(prediction_specs),
+        "sample_loss_summary": prep["loss_summary"],
+        "adr0009_conditional_monthly_gates": conditional_gates,
+        "training_fit": {
+            "fit_cutoff_utc": _iso_z(fit_cutoff_utc),
+            "ols_lagged": summarize_hourly_predictions(train_pairs),
+            "seasonal_naive_168h": summarize_hourly_predictions(train_naive_pairs),
+        },
+        "partitions": partition_summaries,
+        "caveats": list(MODELING_CAVEATS),
+    }
+    _, result_sha256 = configuration_identity(results_json)
+
+    with transaction.atomic():
+        run = ModelRun(
+            authority=authority,
+            weather_proxy_run=weather_run,
+            start_utc=target_start,
+            end_utc=target_end,
+            fit_cutoff_utc=fit_cutoff_utc,
+            algorithm_version=STUDY_MODEL_ALGORITHM,
+            experiment_label=EXPERIMENT_LABEL,
+            configuration=config,
+            configuration_sha256=config_sha256,
+            input_evidence=input_evidence,
+            input_sha256=input_sha256,
+            preprocessing=preprocessing_json,
+            coefficients=coefficients_json,
+            results=results_json,
+            result_sha256=result_sha256,
+            created_at=timezone.now(),
+        )
+        run.full_clean()
+        run.save()
+
+        ac_objs = [
+            AvailabilityCheck(
+                run=run,
+                authority_hour_id=c["authority_hour_id"],
+                interval_start_utc=c["interval_start_utc"],
+                partition=c["partition"],
+                local_date=c["local_date"],
+                local_hour=c["local_hour"],
+                local_fold=c["local_fold"],
+                origin_utc=c["origin_utc"],
+                target_label_available_at_utc=c["target_label_available_at_utc"],
+                latest_grid_available_at_utc=c["latest_grid_available_at_utc"],
+                latest_weather_observed_at_utc=c["latest_weather_observed_at_utc"],
+                latest_weather_available_at_utc=c["latest_weather_available_at_utc"],
+                grid_delay_hours=c["grid_delay_hours"],
+                weather_delay_hours=c["weather_delay_hours"],
+                structural_eligible=c["structural_eligible"],
+                target_demand_present=c["target_demand_present"],
+                baseline_eligible=c["baseline_eligible"],
+                ols_feature_eligible=c["ols_feature_eligible"],
+                common_eligible=c["common_eligible"],
+                rejection_reasons=c["rejection_reasons"],
+                constituent_summary=c["constituent_summary"],
+            )
+            for c in checks
+        ]
+        for batch in batched(ac_objs, STUDY_BATCH_SIZE):
+            AvailabilityCheck.objects.bulk_create(batch, batch_size=STUDY_BATCH_SIZE)
+
+        ac_id_by_hr = dict(
+            AvailabilityCheck.objects.filter(run=run).values_list("authority_hour_id", "id")
+        )
+        pred_objs = [
+            Prediction(
+                run=run,
+                availability_check_id=ac_id_by_hr[spec["authority_hour_id"]],
+                authority_hour_id=spec["authority_hour_id"],
+                comparator=spec["comparator"],
+                interval_start_utc=spec["interval_start_utc"],
+                partition=spec["partition"],
+                local_date=spec["local_date"],
+                actual_mw=spec["actual_mw"],
+                predicted_mw=spec["predicted_mw"],
+                error_mw=spec["error_mw"],
+                absolute_error_mw=spec["absolute_error_mw"],
+            )
+            for spec in prediction_specs
+        ]
+        for batch in batched(pred_objs, STUDY_BATCH_SIZE):
+            Prediction.objects.bulk_create(batch, batch_size=STUDY_BATCH_SIZE)
+
+        # Verify no concurrent write mutated inputs while building.
+        spine_start = target_start - timedelta(hours=191)
+        station_pks = list(
+            WeatherProxyMembership.objects.filter(definition_id=weather_run.definition_id).values_list("station_id", flat=True)
+        )
+        end_wm = compute_modeling_live_watermarks(prep["series"], station_pks, spine_start, target_end)
+        _require(
+            end_wm == prep["live_watermarks"],
+            f"Modeling input tables changed while building {authority_code}; transaction rolled back.",
+            "changed_during_build",
+        )
+
+    return {
+        "authority": authority_code,
+        "run_id": run.pk,
+        "reused": False,
+        "configuration_sha256": run.configuration_sha256,
+        "input_sha256": run.input_sha256,
+        "result_sha256": run.result_sha256,
+        "availability_check_count": len(checks),
+        "prediction_count": len(prediction_specs),
+    }
+
+
+def build_study_modeling(
+    authorities=None,
+    *,
+    target_start=TARGET_START,
+    target_end=TARGET_END,
+    fit_cutoff_utc=FIT_CUTOFF_UTC,
+    validation_start=VALIDATION_START,
+    holdout_start=HOLDOUT_START,
+    enforce_full_year=True,
+    verify_study_runs=True,
+):
+    """Build or verify exact reuse of Phase 4 modeling runs across selected authorities."""
+    _require(
+        not connection.in_atomic_block,
+        "build_study_modeling() must not be called inside an active transaction.",
+        "nested_transaction",
+    )
+    selected = _resolve_authorities(authorities)
+    runs = {}
+    for code in selected:
+        runs[code] = _build_or_reuse_single_authority(
+            code,
+            target_start=target_start,
+            target_end=target_end,
+            fit_cutoff_utc=fit_cutoff_utc,
+            validation_start=validation_start,
+            holdout_start=holdout_start,
+            enforce_full_year=enforce_full_year,
+            verify_study_runs=verify_study_runs,
+        )
+    return {
+        "algorithm_version": STUDY_MODEL_ALGORITHM,
+        "experiment_label": EXPERIMENT_LABEL,
+        "authorities": list(selected),
+        "runs": runs,
+    }
+
+
+def _check_df_watermarks(authority, start_utc, end_utc):
+    df_series = SeriesDefinition.objects.filter(
+        authority=authority,
+        family=SeriesDefinition.Family.PUBLISHED_FORECAST,
+        product="DF",
+        counterparty_code="",
+        units="MW",
+    ).first()
+    if df_series is None:
+        return {
+            "df_series_id": None,
+            "df_observations": {"count": 0, "max_id": 0},
+            "df_decisions": {"count": 0, "max_id": 0},
+            "df_issues": {"count": 0, "max_id": 0},
+        }
+    hr_filter = {
+        "series": df_series,
+        "authority_hour__interval_start_utc__gte": start_utc,
+        "authority_hour__interval_start_utc__lt": end_utc,
+    }
+
+    def _agg(qs):
+        res = qs.aggregate(count=Count("id"), max_id=Coalesce(Max("id"), 0))
+        return {"count": int(res["count"]), "max_id": int(res["max_id"])}
+
+    return {
+        "df_series_id": df_series.pk,
+        "df_observations": _agg(PublishedForecastObservation.objects.filter(**hr_filter)),
+        "df_decisions": _agg(SelectionDecision.objects.filter(**hr_filter)),
+        "df_issues": _agg(QualityIssue.objects.filter(**hr_filter)),
+    }
+
+
+def _verify_single_authority_current(
+    authority_code,
+    *,
+    target_start,
+    target_end,
+    fit_cutoff_utc,
+    validation_start,
+    holdout_start,
+    enforce_full_year,
+    verify_live_inputs,
+    verify_study_runs,
+):
+    if ImportRun.objects.filter(parser_name__in=DEVELOPMENT_PARSERS).exists():
+        return None, "development_database"
+    if verify_study_runs:
+        for parser in STUDY_MODELING_REQUIRED_PARSERS:
+            if not ImportRun.objects.filter(parser_name=parser, status=ImportRun.Status.SUCCEEDED).exists():
+                return None, "missing_study_import"
+        if ImportRun.objects.filter(parser_name__in=STUDY_MODELING_REQUIRED_PARSERS).exclude(
+            status=ImportRun.Status.SUCCEEDED
+        ).exists():
+            return None, "incomplete_or_failed_import"
+
+    authority = Authority.objects.filter(code=authority_code).first()
+    if authority is None:
+        return None, "missing_authority"
+
+    config = study_modeling_configuration(
+        authority_code,
+        target_start=target_start,
+        target_end=target_end,
+        fit_cutoff_utc=fit_cutoff_utc,
+        validation_start=validation_start,
+        holdout_start=holdout_start,
+        enforce_full_year=enforce_full_year,
+    )
+    _, config_sha256 = configuration_identity(config)
+    matching = list(
+        ModelRun.objects.filter(authority=authority, configuration_sha256=config_sha256)
+        .select_related("authority", "weather_proxy_run")
+        .order_by("-created_at", "-pk")
+    )
+    if not matching:
+        return None, "not_built"
+
+    run = matching[0]
+    try:
+        run.full_clean()
+    except Exception:
+        return None, "corrupt_run"
+    if run.configuration != config:
+        return None, "corrupt_run"
+
+    # Verify latest WeatherProxyRun identity matches the stored ModelRun.
+    spec = STUDY_PROXY_SPECS[authority_code]
+    latest_weather = (
+        WeatherProxyRun.objects.filter(definition__authority=authority, definition__version=spec["version"])
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    if latest_weather is None or latest_weather.pk != run.weather_proxy_run_id:
+        return None, "stale_run"
+
+    if verify_live_inputs:
+        try:
+            prep = prepare_authority_availability_and_features(
+                authority_code,
+                target_start=target_start,
+                target_end=target_end,
+                fit_cutoff_utc=fit_cutoff_utc,
+                validation_start=validation_start,
+                holdout_start=holdout_start,
+                enforce_full_year=enforce_full_year,
+                verify_study_runs=verify_study_runs,
+            )
+            df_by_utc, df_sha256, df_watermarks = _load_archived_df_for_comparison(authority, target_start, target_end)
+        except (AvailabilityError, ModelingError) as error:
+            return None, error.code
+
+        expected_input_evidence = {
+            **prep["input_evidence"],
+            "archived_df_sha256": df_sha256,
+            "df_watermarks": df_watermarks,
+        }
+        _, expected_input_sha256 = configuration_identity(expected_input_evidence)
+        if run.input_sha256 != expected_input_sha256 or run.input_evidence != expected_input_evidence:
+            return None, "stale_run"
+
+        ac_cnt, ac_sha, p_cnt, p_sha = _verify_stored_rows_hashes(run)
+        if (
+            ac_cnt != len(prep["checks"])
+            or ac_sha != run.results.get("availability_checks_sha256")
+            or p_cnt != run.results.get("prediction_row_count")
+            or p_sha != run.results.get("predictions_sha256")
+        ):
+            return None, "corrupt_run"
+        return run, "verified"
+
+    # Fast watermarked read path (zero writes, sub-second).
+    from gridforecast.availability import MODELING_SERIES_SPECS
+    series = {}
+    for product, family, _, _ in MODELING_SERIES_SPECS:
+        item = SeriesDefinition.objects.filter(
+            authority=authority, product=product, family=family, counterparty_code="", units="MW",
+        ).first()
+        if item is None:
+            return None, "missing_series"
+        series[product] = item
+    spine_start = target_start - timedelta(hours=191)
+    station_pks = list(
+        WeatherProxyMembership.objects.filter(definition_id=latest_weather.definition_id).values_list("station_id", flat=True)
+    )
+    live_wm = compute_modeling_live_watermarks(series, station_pks, spine_start, target_end)
+    df_wm = _check_df_watermarks(authority, target_start, target_end)
+    if (
+        live_wm != run.input_evidence.get("live_watermarks")
+        or df_wm != run.input_evidence.get("df_watermarks")
+    ):
+        return None, "stale_run"
+
+    ac_cnt = AvailabilityCheck.objects.filter(run=run).count()
+    p_cnt = Prediction.objects.filter(run=run).count()
+    if (
+        ac_cnt != run.results.get("availability_check_count")
+        or p_cnt != run.results.get("prediction_row_count")
+    ):
+        return None, "corrupt_run"
+
+    return run, "verified"
+
+
+def current_study_modeling_runs(
+    authorities=None,
+    *,
+    target_start=TARGET_START,
+    target_end=TARGET_END,
+    fit_cutoff_utc=FIT_CUTOFF_UTC,
+    validation_start=VALIDATION_START,
+    holdout_start=HOLDOUT_START,
+    enforce_full_year=True,
+    verify_live_inputs=False,
+    verify_study_runs=True,
+):
+    """Return {authority_code: (ModelRun_or_None, status_reason)} with zero DB writes."""
+    selected = _resolve_authorities(authorities)
+    return {
+        code: _verify_single_authority_current(
+            code,
+            target_start=target_start,
+            target_end=target_end,
+            fit_cutoff_utc=fit_cutoff_utc,
+            validation_start=validation_start,
+            holdout_start=holdout_start,
+            enforce_full_year=enforce_full_year,
+            verify_live_inputs=verify_live_inputs,
+            verify_study_runs=verify_study_runs,
+        )
+        for code in selected
+    }
+
+
+def _fmt2(dec_str):
+    if dec_str is None:
+        return "Unavailable"
+    val = Decimal(dec_str).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return format(Decimal("0.00") if val == 0 else val, ",.2f")
+
+
+def render_model_evaluation_markdown(runs_by_authority):
+    """Render deterministic prototype/reports/model_evaluation.md from verified ModelRuns."""
+    lines = [
+        "# GridForecast Phase 4 Model Evaluation Report",
+        "",
+        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority OLS regression (`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo) vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058`).",
+        "",
+        "## 1. Headline Holdout & Validation Comparison (Identical Common-Sample Rows)",
+        "",
+        "| Authority | Partition | Common Hrs | OLS MAE (MW) | Seasonal-Naive MAE (MW) | OLS − Naive (MW) | OLS WAPE (%) | Naive WAPE (%) | Outcome |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---|",
+    ]
+
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is None:
+            continue
+        for part in ("validation", "holdout"):
+            pdata = run.results["partitions"][part]
+            ols = pdata["hourly_common_sample"]["ols_lagged"]
+            naive = pdata["hourly_common_sample"]["seasonal_naive_168h"]
+            beats = pdata["ols_beats_seasonal_naive_hourly_mae"]
+            outcome = (
+                "OLS lower MAE" if beats is True
+                else "Seasonal-naive lower MAE (OLS lost)" if beats is False
+                else "Tie / Unavailable"
+            )
+            lines.append(
+                f"| `{code}` | `{part}` | {ols['count']:,} | {_fmt2(ols['mae_mw'])} | "
+                f"{_fmt2(naive['mae_mw'])} | {_fmt2(pdata['ols_minus_naive_mae_mw'])} | "
+                f"{_fmt2(ols['wape_percent'])} | {_fmt2(naive['wape_percent'])} | {outcome} |"
+            )
+
+    lines.extend([
+        "",
+        "## 2. Complete-Local-Day Peak Metrics (Earliest-Tie UTC Rule)",
+        "",
+        "| Authority | Partition | Complete Days (Excl.) | OLS Peak Mag MAE (MW) | Naive Peak Mag MAE (MW) | OLS At-Peak Err (MW) | Naive At-Peak Err (MW) | OLS Timing Err (h) | Naive Timing Err (h) |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is None:
+            continue
+        for part in ("validation", "holdout"):
+            pk = run.results["partitions"][part]["complete_local_day_peaks"]
+            ols_pk = pk["comparators"]["ols_lagged"]
+            naive_pk = pk["comparators"]["seasonal_naive_168h"]
+            lines.append(
+                f"| `{code}` | `{part}` | {pk['eligible_days']} / {pk['expected_local_days']} ({pk['excluded_days']} excl.) | "
+                f"{_fmt2(ols_pk['mean_peak_magnitude_error_mw'])} | {_fmt2(naive_pk['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(ols_pk['mean_error_at_actual_peak_mw'])} | {_fmt2(naive_pk['mean_error_at_actual_peak_mw'])} | "
+                f"{_fmt2(ols_pk['mean_peak_timing_error_hours'])} | {_fmt2(naive_pk['mean_peak_timing_error_hours'])} |"
+            )
+
+    lines.extend([
+        "",
+        "## 3. Separately Qualified 3-Way Comparison Including Currently Archived EIA DF",
+        "",
+        "Archived EIA `DF` has unverified historical issue times and is strictly excluded from regression predictors.",
+        "",
+        "| Authority | Partition | 3-Way Hrs (Dropped Missing DF) | OLS MAE (MW) | Seasonal-Naive MAE (MW) | Archived DF MAE (MW) | OLS WAPE (%) | Naive WAPE (%) | Archived DF WAPE (%) |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is None:
+            continue
+        for part in ("validation", "holdout"):
+            tw = run.results["partitions"][part]["archived_df_three_way_intersection"]
+            h = tw["hourly"]
+            lines.append(
+                f"| `{code}` | `{part}` | {h['ols_lagged']['count']:,} ({tw['dropped_common_hours_missing_df']:,} dropped) | "
+                f"{_fmt2(h['ols_lagged']['mae_mw'])} | {_fmt2(h['seasonal_naive_168h']['mae_mw'])} | "
+                f"{_fmt2(h['archived_df']['mae_mw'])} | {_fmt2(h['ols_lagged']['wape_percent'])} | "
+                f"{_fmt2(h['seasonal_naive_168h']['wape_percent'])} | {_fmt2(h['archived_df']['wape_percent'])} |"
+            )
+
+    lines.extend([
+        "",
+        "## 4. Sample Eligibility & Exclusion Funnel (26,280 Expected 2025 Target Hours)",
+        "",
+        "| Authority | Partition | Expected Hrs | Structural Eligible | Common Eligible | Excluded Hrs | Primary Exclusion Counts |",
+        "|---|---|---:|---:|---:|---:|---|",
+    ])
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is None:
+            continue
+        loss = run.results["sample_loss_summary"]["by_partition"]
+        for part in ("train", "validation", "holdout"):
+            row = loss[part]
+            excl = row["expected"] - row["common_eligible"]
+            reasons_txt = ", ".join(f"`{k}`={v}" for k, v in row["reasons"].items()) or "None"
+            lines.append(
+                f"| `{code}` | `{part}` | {row['expected']:,} | {row['structural_eligible']:,} | "
+                f"{row['common_eligible']:,} | {excl:,} | {reasons_txt} |"
+            )
+
+    lines.extend([
+        "",
+        "## 5. ADR-0009 Monthly Conditional Regression Sample Gate (>= 90% Monthly)",
+        "",
+        "| Month | SWPP Eligible / Exp | SWPP Status | MISO Eligible / Exp | MISO Status | ERCO Eligible / Exp | ERCO Status |",
+        "|---|---|---|---|---|---|---|",
+    ])
+    months = [m["month"] for m in runs_by_authority[AUTHORITIES[0]].results["adr0009_conditional_monthly_gates"]["months"]]
+    by_auth_month = {
+        code: {m["month"]: m for m in runs_by_authority[code].results["adr0009_conditional_monthly_gates"]["months"]}
+        for code in AUTHORITIES if code in runs_by_authority
+    }
+    for mkey in months:
+        cells = []
+        for code in AUTHORITIES:
+            m = by_auth_month.get(code, {}).get(mkey)
+            if m is None:
+                cells.extend(["—", "—"])
+            else:
+                status = f"{m['coverage_percent']}% ({'PASS' if m['passed'] else '**FAIL**'})"
+                cells.extend([f"{m['common_eligible']} / {m['expected']}", status])
+        lines.append(f"| `{mkey}` | " + " | ".join(cells) + " |")
+
+    lines.extend([
+        "",
+        "## 6. Frozen August 31 Original-Unit OLS Parameters & Provenance",
+        "",
+        "| Feature / Parameter | SWPP | MISO | ERCO |",
+        "|---|---:|---:|---:|",
+    ])
+    intercept_row = ["`(Intercept)`"] + [
+        runs_by_authority[c].coefficients["original_unit_intercept"] if c in runs_by_authority else "—"
+        for c in AUTHORITIES
+    ]
+    lines.append("| " + " | ".join(intercept_row) + " |")
+    for feat in FEATURE_NAMES:
+        feat_row = [f"`{feat}`"] + [
+            runs_by_authority[c].coefficients["original_unit_coefficients"].get(feat, "—")
+            if c in runs_by_authority else "—"
+            for c in AUTHORITIES
+        ]
+        lines.append("| " + " | ".join(feat_row) + " |")
+
+    lines.extend([
+        "",
+        "### ModelRun Identities",
+        "",
+        "| Authority | Run ID | Fit Cutoff (UTC) | `configuration_sha256` | `input_sha256` | `result_sha256` |",
+        "|---|---:|---|---|---|---|",
+    ])
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is not None:
+            lines.append(
+                f"| `{code}` | {run.pk} | `{_iso_z(run.fit_cutoff_utc)}` | "
+                f"`{run.configuration_sha256[:16]}...` | `{run.input_sha256[:16]}...` | `{run.result_sha256[:16]}...` |"
+            )
+
+    lines.extend(["", "## 7. Honest Scope & Analytical Caveats", ""])
+    for idx, cav in enumerate(MODELING_CAVEATS, 1):
+        lines.append(f"{idx}. {cav}")
+    lines.append("")
+    return "\n".join(lines)

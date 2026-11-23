@@ -8,7 +8,7 @@ from django.views.decorators.http import require_safe
 from gridforecast.charts import render_reliability_chart
 from gridforecast.selectors import (
     hour_trace_lookup_page, hour_trace_page, reliability_page, study_chart_data,
-    study_dashboard_page,
+    study_dashboard_page, study_models_page,
 )
 
 
@@ -67,6 +67,17 @@ def hour_trace_detail(request, authority, utc_hour):
     return render(
         request,
         "gridforecast/hour_trace.html",
+        context,
+        status=context["status"],
+    )
+
+
+@require_safe
+def study_models(request):
+    context = study_models_page()
+    return render(
+        request,
+        "gridforecast/study_models.html",
         context,
         status=context["status"],
     )
