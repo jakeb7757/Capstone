@@ -284,14 +284,27 @@ class StudyDashboardAndTraceIntegrationTests(StudyDashboardFixtureMixin, Transac
                 "/charts/temp_regime.png",
                 "/trace/SWPP/",
                 "study-2025-paired-errors-v1",
+                "ADR-0009 Quality Gates",
+                'id="gates-caveats"',
+                'id="chart-lightbox"',
+                "data-chart-expand",
+                reverse("study-models"),
             ):
                 self.assertContains(resp, expected_text)
+
+            # Expandable chart controls and direct PNG fallback preserve active filters.
+            self.assertContains(resp, '<dialog id="chart-lightbox"')
+            self.assertContains(resp, 'target="_blank" rel="noopener">Open PNG')
 
             # Test filter combinations: local_hour winter CST vs EST disclosure & common intersection=0.
             resp_cst = self.client.get("/?date_from=2025-11-03&date_to=2025-11-03&local_hour=2&sample_mode=common")
             self.assertEqual(resp_cst.status_code, 200)
             self.assertContains(resp_cst, "Operating-clock / local-filter disclosure")
             self.assertContains(resp_cst, "/charts/diurnal_profile.png?date_from=2025-11-03&amp;date_to=2025-11-03&amp;local_hour=2&amp;sample_mode=common")
+            self.assertContains(
+                resp_cst,
+                'data-chart-url="/charts/diurnal_profile.png?date_from=2025-11-03&amp;date_to=2025-11-03&amp;local_hour=2&amp;sample_mode=common"',
+            )
 
             # Temp regime filter & missing weather proxy retained.
             resp_missing = self.client.get("/?authority=MISO&temp_regime=missing")
@@ -343,10 +356,11 @@ class StudyDashboardAndTraceIntegrationTests(StudyDashboardFixtureMixin, Transac
         swpp_excluded_utc = self.instants[1].astimezone(UTC).isoformat().replace("+00:00", "Z")
 
         with _forbid_study_preparation(), self.patch_current_runs(), connection.execute_wrapper(blocker):
-            # 1. Bare /trace/ lookup form with top-error quick links.
+            # 1. Bare /trace/ lookup form with top-error quick links and full study navigation.
             lookup_resp = self.client.get("/trace/")
             self.assertContains(lookup_resp, "Highest absolute-error hours in current runs", status_code=200)
             self.assertContains(lookup_resp, "/trace/SWPP/")
+            self.assertContains(lookup_resp, reverse("study-models"))
 
             # 2. ERCO conflict hour (idx=3): 2 candidates, 1 conflict QualityIssue, 4 primary weather contributors @ 1/4!
             trace_erco = self.client.get(f"/trace/ERCO/{erco_conflict_utc}/")

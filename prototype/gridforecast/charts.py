@@ -75,7 +75,7 @@ def _render_figure_png(fig):
 
 
 def _render_empty_chart(title, subtitle, footnote):
-    fig = Figure(figsize=(8.6, 4.2), dpi=130)
+    fig = Figure(figsize=(9.0, 4.4), dpi=150)
     ax = fig.add_subplot(1, 1, 1)
     ax.axis("off")
     ax.text(0.5, 0.72, title, ha="center", va="center", fontsize=13, fontweight="bold", color="#183343")
@@ -125,7 +125,7 @@ def _plot_monthly_error(payload):
     months = list(by_month.keys())
     x_positions = list(range(len(months)))
 
-    fig = Figure(figsize=(8.8, 5.4), dpi=130)
+    fig = Figure(figsize=(9.2, 5.4), dpi=150)
     ax_mae = fig.add_subplot(2, 1, 1)
     ax_bias = fig.add_subplot(2, 1, 2, sharex=ax_mae)
 
@@ -173,7 +173,7 @@ def _plot_diurnal_profile(payload):
         return _render_empty_chart(title, subtitle, footnote)
 
     hours = list(range(24))
-    fig = Figure(figsize=(8.8, 5.4), dpi=130)
+    fig = Figure(figsize=(9.2, 5.4), dpi=150)
     ax_mae = fig.add_subplot(2, 1, 1)
     ax_bias = fig.add_subplot(2, 1, 2, sharex=ax_mae)
 
@@ -221,7 +221,7 @@ def _plot_temp_regime(payload):
         return _render_empty_chart(title, subtitle, footnote)
 
     regimes = [r for r in TEMP_REGIMES if r in by_regime]
-    fig = Figure(figsize=(8.8, 5.6), dpi=130)
+    fig = Figure(figsize=(9.2, 5.6), dpi=150)
     ax_mae = fig.add_subplot(2, 1, 1)
     ax_bias = fig.add_subplot(2, 1, 2, sharex=ax_mae)
 

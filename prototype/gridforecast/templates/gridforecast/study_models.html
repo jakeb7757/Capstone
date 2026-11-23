@@ -1,60 +1,15 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GridForecast | Phase 4 Regression &amp; Baseline Models</title>
-  <style>
-    :root {
-      color-scheme: light;
-      --ink: #183343;
-      --muted: #485e6b;
-      --line: #ccd8de;
-      --accent: #086c68;
-      --warn: #8c2f00;
-      --warn-bg: #fff5ef;
-      --bg: #f3f6f7;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
-    main { max-width: 1320px; margin: auto; padding: 1.8rem clamp(1rem, 3vw, 2.4rem); }
-    a { color: #075b88; text-underline-offset: .15em; }
-    a:focus-visible, summary:focus-visible { outline: 3px solid #965800; outline-offset: 2px; }
-    h1 { font-size: clamp(1.7rem, 3.6vw, 2.5rem); line-height: 1.2; margin: .4rem 0; }
-    h2 { margin-top: 0; font-size: 1.32rem; }
-    h3 { margin: .5rem 0; font-size: 1.08rem; }
-    .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-weight: 700; color: var(--accent); font-size: .88rem; }
-    .scope, .muted { color: var(--muted); }
-    nav { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1.1rem 0; }
-    section { background: white; border: 1px solid var(--line); border-radius: .6rem; padding: 1.2rem; margin: 1.1rem 0; }
-    .notice { border-left: 5px solid var(--accent); }
-    .warning { border-left: 5px solid var(--warn); background: var(--warn-bg); }
-    .table-scroll { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .94rem; }
-    caption { text-align: left; padding-bottom: .6rem; color: var(--muted); }
-    th, td { padding: .58rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
-    thead { background: #edf4f4; }
-    tbody tr:nth-child(even) { background: #fafcfc; }
-    summary { cursor: pointer; color: #075b88; font-weight: 600; }
-    code { overflow-wrap: anywhere; font-size: .86rem; }
-    .badge-pass { color: var(--accent); font-weight: 700; }
-    .badge-fail { color: var(--warn); font-weight: 700; }
-    footer { color: var(--muted); margin: 2rem 0 1rem; font-size: .92rem; }
-  </style>
-</head>
-<body>
-<main id="content">
-  <header>
-    <div class="eyebrow">GridForecast · Phase 4 Separate Regression Experiment</div>
-    <h1>Lagged OLS regression vs. 168-hour seasonal-naive baseline</h1>
-    <p class="scope"><strong>{{ experiment_label }}</strong> · Single August 31 fit (`2025-08-31T17:00:00Z`) · Zero published DF predictors</p>
-    <nav aria-label="Primary navigation">
-      <a href="{% url 'reliability-results' %}">Reliability dashboard</a>
-      <a href="{% url 'hour-trace-lookup' %}">Inspect single-hour source trace</a>
-      <a href="{% url 'study-models' %}">Regression &amp; baseline models</a>
-    </nav>
-  </header>
+{% extends "gridforecast/base_study.html" %}
+{% block title %}GridForecast | Phase 4 Regression &amp; Baseline Models{% endblock %}
 
+{% block header_title %}
+<span class="brand-eyebrow">GridForecast · Phase 4</span>
+<h1>Lagged OLS vs. 168h seasonal-naive</h1>
+<p class="scope">{{ experiment_label }} · Single Aug 31 fit · Zero published DF predictors</p>
+{% endblock %}
+
+{% block nav_models_cls %}is-active{% endblock %}
+
+{% block content %}
   {% if not available %}
   <section class="notice warning" aria-labelledby="unavailable-heading">
     <h2 id="unavailable-heading">Prepared modeling results unavailable</h2>
@@ -76,24 +31,35 @@
     <p class="muted">HTTP views remain strictly read-only and never fit, train, import, or repair modeling runs.</p>
   </section>
   {% else %}
-  <section class="notice warning" aria-labelledby="experiment-disclosure-heading">
-    <h2 id="experiment-disclosure-heading">{{ experiment_label }}</h2>
-    <p>Every result below is a <strong>retrospective experiment under assumed reporting delays</strong> (48h grid interval end, 24h NOAA observation time, preceding-local-day noon origin). Disappointing OLS results against the elapsed-168h seasonal-naive baseline and failed ADR-0009 monthly 90% coverage gates are retained honestly.</p>
-    {% if failed_gates %}
-    <p><strong>Failed ADR-0009 monthly conditional sample gates (&lt; 90%):</strong>
-      {% for g in failed_gates %}{% if not forloop.first %}; {% endif %}<code>{{ g.authority }} {{ g.month }}</code> ({{ g.common_eligible }}/{{ g.expected }} = {{ g.coverage_percent }}%){% endfor %}.
-    </p>
-    {% endif %}
-    <ul>
-      {% for caveat in caveats %}
-      <li>{{ caveat }}</li>
-      {% endfor %}
-    </ul>
-  </section>
+  <details id="experiment-disclosure" class="alert-strip warning" aria-labelledby="experiment-disclosure-heading">
+    <summary>
+      <span class="strip-summary-main">
+        <span class="pill pill-warn">{{ experiment_label }}</span>
+        <span>48h grid / 24h NOAA availability assumptions &middot;{% if failed_gates %} Failed monthly &lt;90% gates: {% for g in failed_gates %}{% if not forloop.first %}, {% endif %}<code>{{ g.authority }} {{ g.month }}</code> ({{ g.coverage_percent }}%){% endfor %}{% else %} Monthly conditional gates reviewed{% endif %}</span>
+      </span>
+      <span class="strip-toggle">caveats &amp; gates</span>
+    </summary>
+    <div class="alert-strip-body">
+      <h2 id="experiment-disclosure-heading">{{ experiment_label }}</h2>
+      <p>Every result below is a <strong>retrospective experiment under assumed reporting delays</strong> (48h grid interval end, 24h NOAA observation time, preceding-local-day noon origin). Disappointing OLS results against the elapsed-168h seasonal-naive baseline and failed ADR-0009 monthly 90% coverage gates are retained honestly.</p>
+      {% if failed_gates %}
+      <p><strong>Failed ADR-0009 monthly conditional sample gates (&lt; 90%):</strong>
+        {% for g in failed_gates %}{% if not forloop.first %}; {% endif %}<code>{{ g.authority }} {{ g.month }}</code> ({{ g.common_eligible }}/{{ g.expected }} = {{ g.coverage_percent }}%){% endfor %}.
+      </p>
+      {% endif %}
+      <ul>
+        {% for caveat in caveats %}
+        <li>{{ caveat }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </details>
 
   <section aria-labelledby="headline-heading">
-    <h2 id="headline-heading">Validation &amp; holdout hourly accuracy (identical common-sample rows)</h2>
-    <p class="muted">{{ experiment_label }} · Positive signed bias means predicted exceeds actual demand.</p>
+    <div class="section-head">
+      <h2 id="headline-heading">Validation &amp; holdout hourly accuracy (identical common-sample rows)</h2>
+      <p class="muted">{{ experiment_label }} · Positive signed bias means predicted exceeds actual demand.</p>
+    </div>
     <div class="table-scroll">
       <table>
         <thead>
@@ -133,8 +99,10 @@
   </section>
 
   <section aria-labelledby="peaks-heading">
-    <h2 id="peaks-heading">Complete-local-day peak errors (earliest-tie UTC rule)</h2>
-    <p class="muted">{{ experiment_label }} · Requires every expected operating-clock UTC hour (23h spring, 25h fall-back, 24h standard) to be common-eligible.</p>
+    <div class="section-head">
+      <h2 id="peaks-heading">Complete-local-day peak errors (earliest-tie UTC rule)</h2>
+      <p class="muted">{{ experiment_label }} · Requires every expected operating-clock UTC hour (23h spring, 25h fall-back, 24h standard) to be common-eligible.</p>
+    </div>
     <div class="table-scroll">
       <table>
         <thead>
@@ -170,8 +138,10 @@
   </section>
 
   <section aria-labelledby="three-way-heading">
-    <h2 id="three-way-heading">Separately qualified 3-way intersection with archived EIA DF</h2>
-    <p class="muted">{{ experiment_label }} · Archived DF is read post-fit solely for comparison on common rows where archived DF is also valid.</p>
+    <div class="section-head">
+      <h2 id="three-way-heading">Separately qualified 3-way intersection with archived EIA DF</h2>
+      <p class="muted">{{ experiment_label }} · Archived DF is read post-fit solely for comparison on common rows where archived DF is also valid.</p>
+    </div>
     <div class="table-scroll">
       <table>
         <thead>
@@ -241,9 +211,9 @@
       </table>
     </div>
 
-    <details style="margin-top: 1rem;">
+    <details style="margin-top: .75rem;">
       <summary>Monthly ADR-0009 conditional regression coverage (&ge; 90% threshold)</summary>
-      <div class="table-scroll" style="margin-top: .75rem;">
+      <div class="table-scroll" style="margin-top: .6rem;">
         <table>
           <thead>
             <tr>
@@ -274,7 +244,7 @@
     <h2 id="coefficients-provenance-heading">Frozen August 31 OLS parameters &amp; ModelRun provenance</h2>
     <details>
       <summary>Original-unit &amp; standardized OLS coefficients (fit once on retained train rows as of 2025-08-31T17:00:00Z)</summary>
-      <div class="table-scroll" style="margin-top: .75rem;">
+      <div class="table-scroll" style="margin-top: .6rem;">
         <table>
           <thead>
             <tr>
@@ -296,9 +266,9 @@
       </div>
     </details>
 
-    <details style="margin-top: .75rem;">
+    <details style="margin-top: .6rem;">
       <summary>Persisted ModelRun identities &amp; SHA-256 digests</summary>
-      <div class="table-scroll" style="margin-top: .75rem;">
+      <div class="table-scroll" style="margin-top: .6rem;">
         <table>
           <thead>
             <tr>
@@ -327,10 +297,6 @@
     </details>
   </section>
   {% endif %}
+{% endblock %}
 
-  <footer>
-    GridForecast Phase 4 · {{ experiment_label }} · Read-only database-backed Django view.
-  </footer>
-</main>
-</body>
-</html>
+{% block footer %}GridForecast Phase 4 · {{ experiment_label }} · Read-only database-backed Django view.{% endblock %}
