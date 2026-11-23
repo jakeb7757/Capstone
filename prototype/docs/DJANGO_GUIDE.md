@@ -24,6 +24,7 @@ Paths below are relative to `prototype/`. The Django **project** configures the 
 | [gridforecast/quality.py](../gridforecast/quality.py) | Read-only ADR-0009 full-study coverage gates, `>24h` gap detector, `D - (NG - TI)` accounting residuals, partial component sums, and backup-station sensitivity. |
 | [gridforecast/reliability.py](../gridforecast/reliability.py) | Explicit exact Phase 1 analysis preparation and verified current-run reads. |
 | [gridforecast/study_reliability.py](../gridforecast/study_reliability.py) | Full-study 2025 three-authority reliability persistence (`AnalysisRun` + `AnalysisHour`), fast watermarked reads, and available vs. common-hour SQL filtering. |
+| [gridforecast/availability.py](../gridforecast/availability.py) | Phase 4 constituent-level 48h grid / 24h weather availability ledger, preceding-local-day noon `origin_utc` checks, chronological embargo/boundary rules, and exact ADR-0004 17-feature extraction. |
 | [gridforecast/charts.py](../gridforecast/charts.py) | Server-rendered Matplotlib `Agg` PNG chart builders (`monthly_error`, `diurnal_profile`, `temp_regime`) with zero JS libraries. |
 | [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only slice, filtered study dashboard, PNG chart, and `/trace/` source-lineage selectors and `@require_safe` HTTP views. |
 | [reliability.html](../gridforecast/templates/gridforecast/reliability.html), [study_dashboard.html](../gridforecast/templates/gridforecast/study_dashboard.html), [hour_trace.html](../gridforecast/templates/gridforecast/hour_trace.html) | Development-slice results template, full-study three-authority filtered dashboard, and single-hour record-to-source lineage template. |
@@ -38,7 +39,7 @@ The SQLite file `db.sqlite3` is generated locally and ignored by Git. Applicatio
 
 `python manage.py check` calls `main()` in `manage.py`. It defaults `DJANGO_SETTINGS_MODULE` to `config.settings`, then passes arguments to Django's `execute_from_command_line()`. Django loads settings, registers applications and executes the chosen command.
 
-`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty-six model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
+`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty-nine model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
 
 In settings:
 
@@ -64,6 +65,7 @@ A Django model class describes a table; fields describe columns and relationship
 | [WeatherProxyDefinition, WeatherProxyMembership](../gridforecast/models/weather_proxies.py) | Versioned authority/station mapping, fixed weights and original HOMR evidence. |
 | `WeatherProxyRun`, `StationHour`, `AuthorityWeatherHour`, `WeatherContributor` | One completed input snapshot, explicit reviewed station/hour slots, authority-hour results and protected contributor links within that run. |
 | [AnalysisRun, AnalysisHour](../gridforecast/models/analysis.py) | Immutable run metadata (`AnalysisRun`) and normalized indexed hourly rows (`AnalysisHour`) storing exact errors, operating-clock folds, seasons, `temp_regime`, and protected FKs for SQL filtering. |
+| [ModelRun, AvailabilityCheck, Prediction](../gridforecast/models/modeling.py) | Immutable Phase 4 modeling run metadata (`ModelRun`), normalized constituent-level availability ledger rows (`AvailabilityCheck`), and out-of-sample comparator rows (`Prediction`), all labeled `retrospective_under_availability_assumptions`. |
 
 UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fixed UTC−05. `Authority.operating_timezone` provides those clocks for interpretation. Repeated local fall-back hours remain distinct UTC instants; see [time tests](../gridforecast/tests/test_authority_spine.py).
 
@@ -79,7 +81,7 @@ UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fix
 
 [0007_weather_proxies.py](../gridforecast/migrations/0007_weather_proxies.py) adds the six mapping/derived tables and their keys/constraints. It creates no proxy data; the separate build command populates them after authentic import and review.
 
-[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist. Migrations `0009`–`0017` add aggregate/fuel generation, total/bilateral interchange, their selection pointers, and 4-primary ERCO weather proxy bounds; [0018_analysis_hour.py](../gridforecast/migrations/0018_analysis_hour.py) adds the normalized immutable `AnalysisHour` table and its five composite SQLite indexes without populating data.
+[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist. Migrations `0009`–`0017` add aggregate/fuel generation, total/bilateral interchange, their selection pointers, and 4-primary ERCO weather proxy bounds; [0018_analysis_hour.py](../gridforecast/migrations/0018_analysis_hour.py) adds the normalized immutable `AnalysisHour` table and its five composite SQLite indexes without populating data; [0019_modeling.py](../gridforecast/migrations/0019_modeling.py) adds `ModelRun`, `AvailabilityCheck`, and `Prediction` with their constraints and indexes.
 
 `makemigrations` generates schema operations from model changes. `sqlmigrate gridforecast 0001` shows SQL for inspection. `migrate` applies pending migrations and records their state; `showmigrations gridforecast` helps diagnose missing tables. Normal launches reuse the database.
 

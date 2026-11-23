@@ -6,6 +6,10 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
+from gridforecast.availability import (
+    FIT_CUTOFF_UTC, FIRST_SCORED_HOLDOUT_UTC, FIRST_SCORED_VALIDATION_UTC,
+    LATEST_TRAINING_LABEL_START_UTC, check_structural_boundary, prediction_origin_utc,
+)
 from gridforecast.ingestion.eia_csv import EIAInputError, interval_start
 from gridforecast.ingestion.eia_workbook import workbook_interval_start
 from gridforecast.ingestion.noaa_psv import NOAAInputError, point
@@ -149,3 +153,76 @@ class OperatingClockAndLabelRetentionTests(TestCase):
         raw.full_clean()
         self.assertEqual(raw.raw_payload["UTC Time at End of Hour"], "11/02/2025 7:00:00 AM")
         self.assertEqual(hour.interval_start_utc, datetime(2025, 11, 2, 6, tzinfo=UTC))
+
+    def test_prediction_origin_utc_respects_central_dst_and_miso_fixed_est(self):
+        # Winter CST (UTC-06): 06:00Z is local 00:00 -> preceding local noon is 18:00Z.
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 1, 15, 6, tzinfo=UTC), self.swpp),
+            datetime(2025, 1, 14, 18, tzinfo=UTC),
+        )
+        # 05:00Z in CST is still local Jan 14 23:00 -> preceding local noon is Jan 13 18:00Z.
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 1, 15, 5, tzinfo=UTC), self.swpp),
+            datetime(2025, 1, 13, 18, tzinfo=UTC),
+        )
+        # MISO fixed UTC-05: local Jan 15 starts at 05:00Z -> preceding noon is 17:00Z year-round.
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 1, 15, 5, tzinfo=UTC), self.miso),
+            datetime(2025, 1, 14, 17, tzinfo=UTC),
+        )
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 1, 1, 0, tzinfo=UTC), self.miso),
+            datetime(2024, 12, 30, 17, tzinfo=UTC),
+        )
+        # Spring-forward Mar 9 2025 (23h Central day): day starts 06:00Z (CST), next day starts 05:00Z (CDT).
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 3, 9, 6, tzinfo=UTC), self.erco),
+            datetime(2025, 3, 8, 18, tzinfo=UTC),
+        )
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 3, 10, 5, tzinfo=UTC), self.erco),
+            datetime(2025, 3, 9, 17, tzinfo=UTC),
+        )
+        # Fall-back Nov 2 2025 (25h Central day): both 06:00Z (fold=0) and 07:00Z (fold=1) share Nov 1 17:00Z.
+        for hr in (6, 7):
+            self.assertEqual(
+                prediction_origin_utc(datetime(2025, 11, 2, hr, tzinfo=UTC), self.swpp),
+                datetime(2025, 11, 1, 17, tzinfo=UTC),
+            )
+        self.assertEqual(
+            prediction_origin_utc(datetime(2025, 11, 3, 6, tzinfo=UTC), self.swpp),
+            datetime(2025, 11, 2, 18, tzinfo=UTC),
+        )
+
+    def test_elapsed_168h_lag_shifts_local_hour_across_dst_for_central_not_miso(self):
+        target = datetime(2025, 3, 16, 6, tzinfo=UTC)
+        lag = target - timedelta(hours=168)
+        self.assertEqual(target.astimezone(self.swpp.operating_timezone).hour, 1)
+        self.assertEqual(lag.astimezone(self.swpp.operating_timezone).hour, 0)
+        self.assertEqual(target.astimezone(self.miso.operating_timezone).hour, 1)
+        self.assertEqual(lag.astimezone(self.miso.operating_timezone).hour, 1)
+
+    def test_structural_embargo_and_leading_split_boundaries(self):
+        for auth in (self.swpp, self.erco, self.miso):
+            with self.subTest(authority=auth.code):
+                self.assertEqual(
+                    check_structural_boundary(LATEST_TRAINING_LABEL_START_UTC, auth),
+                    (True, None),
+                )
+                embargo_hours = [
+                    datetime(2025, 8, 29, 17, tzinfo=UTC) + timedelta(hours=i)
+                    for i in range(55)
+                ]
+                self.assertEqual(embargo_hours[-1], datetime(2025, 8, 31, 23, tzinfo=UTC))
+                for dt in embargo_hours:
+                    self.assertEqual(check_structural_boundary(dt, auth), (False, "train_label_embargo"))
+
+                for offset in range(5):
+                    val_dt = datetime(2025, 9, 1, offset, tzinfo=UTC)
+                    self.assertEqual(check_structural_boundary(val_dt, auth), (False, "origin_before_fit_cutoff"))
+                    hold_dt = datetime(2025, 11, 1, offset, tzinfo=UTC)
+                    self.assertEqual(check_structural_boundary(hold_dt, auth), (False, "split_boundary_prior_local_day"))
+
+                self.assertEqual(prediction_origin_utc(FIRST_SCORED_VALIDATION_UTC, auth), FIT_CUTOFF_UTC)
+                self.assertEqual(check_structural_boundary(FIRST_SCORED_VALIDATION_UTC, auth), (True, None))
+                self.assertEqual(check_structural_boundary(FIRST_SCORED_HOLDOUT_UTC, auth), (True, None))
