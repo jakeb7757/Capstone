@@ -1,6 +1,6 @@
 # Frozen EIA-930 electricity sources for 2025
 
-This package contains extracts of the official U.S. Energy Information Administration Form EIA-930 archives retrieved on October 27, 2026. It covers SWPP, MISO, and ERCO. The [manifest](manifest.json) records each parent URL, retrieval time, size, and SHA-256, plus extract and locator identities. The [prototype README](../../../README.md#verify-the-full-study-eia-source-package) documents the offline verification and rebuild commands. [EIA-930 data documentation](https://www.eia.gov/electricity/930-content/about.html), [EIA reuse terms](https://www.eia.gov/about/copyrights_reuse.php)
+This package contains extracts of the official U.S. Energy Information Administration Form EIA-930 archives retrieved on October 27, 2026. It covers SWPP, MISO, and ERCO. The [manifest](manifest.json) records each parent URL, retrieval time, size, and SHA-256, plus extract and locator identities. The [prototype README](../../../README.md#verify-or-rebuild-frozen-packages-offline) documents the offline verification and rebuild commands. [EIA-930 data documentation](https://www.eia.gov/electricity/930-content/about.html), [EIA reuse terms](https://www.eia.gov/about/copyrights_reuse.php)
 
 ## Files
 

@@ -1,6 +1,6 @@
 # GridForecast Consolidated PR and Recovery Plan
 
-**Last updated:** 2026-11-23 (branched on `feat/phase5-review-demo` from merged `main` commit `2e524e5` / PR #44)
+**Last updated:** 2026-11-23 (PR #45 merged on `main` at `77ff11e`; refreshing prototype documentation on `docs/prototype-readme-refresh`)
 **Hard submission deadline:** Sunday, November 29, 2026, 11:59 p.m. Central
 **Code-freeze checkpoint:** Wednesday, November 25, 2026 (buffer before Thanksgiving Day, Nov 26, and academic deliverable completion)
 
@@ -40,7 +40,7 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 
 ## 3. Capability PR Roadmap (PR #37 – PR #48)
 
-### Phase 2 — Full-Study Inputs & Quality (Remaining: PR #38 – PR #40)
+### Phase 2 — Full-Study Inputs & Quality (PR #37 – PR #40)
 
 | PR | Branch | Status | Governing ADR | Concrete Deliverables & Scope |
 |---|---|---|---|---|
@@ -67,7 +67,7 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 
 | PR | Branch | Status | Governing ADR | Concrete Deliverables & Scope |
 |---|---|---|---|---|
-| **PR #45** | `feat/phase5-review-demo` | Ready for Review | Approved ADR-0059 (+ ADR-0021) | `python manage.py review_demo` targeting `config.study_settings` (`db.study.sqlite3`) without extra flags: cold start verifies frozen EIA+NOAA packages, migrates (`0020_preparation_state`), runs 12-stage idempotent full-study pipeline, persists `PreparationState` fingerprint, and serves `127.0.0.1:8000` (`--no-server`, `--verify-only`, `--prepare-new-run`, loopback `--addrport`); warm start verifies fingerprint in `747–943 ms` (`2.654s–3.776s` wall-clock) with zero reimport/refit and bit-identical SQLite; invalid/incomplete/stale/corrupt state stops cleanly; finalized [prototype/README.md](../README.md) & [DJANGO_GUIDE.md](DJANGO_GUIDE.md); full `gridforecast.tests` (`563` tests) + clean-clone Windows verification (`750.352s` cold, `1,233.86 MiB`, all 7 HTTP `200`). **Phase 5 & Code-Freeze Checkpoint.** |
+| **PR #45** | `feat/phase5-review-demo` | **Merged** (`77ff11e`) | Approved ADR-0059 (+ ADR-0021) | `python manage.py review_demo` targeting `config.study_settings` (`db.study.sqlite3`) without extra flags: cold start verifies frozen EIA+NOAA packages, migrates (`0020_preparation_state`), runs 12-stage idempotent full-study pipeline, persists `PreparationState` fingerprint, and serves `127.0.0.1:8000` (`--no-server`, `--verify-only`, `--prepare-new-run`, loopback `--addrport`); warm start verifies fingerprint in `747–943 ms` (`2.654s–3.776s` wall-clock) with zero reimport/refit and bit-identical SQLite; invalid/incomplete/stale/corrupt state stops cleanly; finalized [prototype/README.md](../README.md) & [DJANGO_GUIDE.md](DJANGO_GUIDE.md); full `gridforecast.tests` (`563` tests) + clean-clone Windows verification (`750.352s` cold, `1,233.86 MiB`, all 7 HTTP `200`). **Phase 5 & Code-Freeze Checkpoint.** |
 | **PR #46** | `chore/portfolio-privacy-and-readme` | Planned | — | Remove tracked `portfolio/SS/work/6303-project-3b-django-jakeb7757/db.sqlite3`, redact `portfolio/CN/work/Shields Up and Nessus.pdf` (paired with off-repo privatization of personal repos `jakeb7757/6303` and `jakeb7757/6340`), copy cited Evolve excerpts, fix [portfolio/inventory/README.md](../../portfolio/inventory/README.md), consolidate/revise `portfolio/{BA,DM,SS,CN}/README.md` per `feedback/evolution-0..4.md`, create `portfolio/BIO.md`, and write root [README.md](../../README.md). |
 | **PR #47** | `docs/synthesis-paper-and-slides` | Planned | — | Commit `deliverables/synthesis-paper.pdf` (or `.md`, **5–10 pages**, student-authored thesis & outline grounded in actual prototype metrics and the 1-year CN architectural projection) and `deliverables/slides.pptx`. |
 | **PR #48** | `docs/final-video-and-verification` | Planned | — | Commit `deliverables/video-link.md` (or `.mp4`, **5–15 min** self-narrated walkthrough including live `review_demo` run and 1-year CN projection, verified accessible without login), log **Comprehension Check #2** (30-min mock closeout drill) in [AI_LOG.md](../../AI_LOG.md), and complete final GitHub path, relative-link, fresh-clone, and secret verification. |

@@ -2142,3 +2142,53 @@ OK" after the coached assertion changes. Inspection confirms the actual six-toke
 - Developer confirmed `"Diff inspected, commit/push/draft PR authorized"` after inspecting the 14-file staged patch (`163,726` bytes, SHA-256 `c0a5e2c7e80437923d93cc8ddce998e9a1ae9cfefcfd73e003c6a534e311f9ae`).
 - This publication acknowledgment is the only addition to the inspected staged patch; `prototype/README.md`, `prototype/docs/DJANGO_GUIDE.md`, `prototype/docs/PR_PLAN.md`, `prototype/docs/decisions/README.md`, `0059-persistent-review-demo-startup.md`, `manage.py`, `models/__init__.py`, `models/preparation.py`, `0020_preparation_state.py`, `preparation.py`, `review_demo.py`, `test_authority_spine.py`, and `test_review_demo.py` remain unchanged as reviewed.
 - Prior verification (`manage.py check`, `check --settings=config.study_settings`, `makemigrations --check --dry-run`, `sqlmigrate gridforecast 0020`, `26/26` focused tests in `2.473s`, `562/563` sandboxed full suite + `54/54` unsandboxed `test_initial_selection`, and clean-clone Windows verification measuring `750.352s` cold / `747–943 ms` warm verification (`2.654s–3.776s` wall-clock) / `785 ms` `--verify-only`, `1,293,799,424` bytes `db.study.sqlite3`, all 7 HTTP `200` routes, and `incomplete_preparation` non-zero stop) remains the verification for [ADR-0059](prototype/docs/decisions/pr-phase5-review-demo/0059-persistent-review-demo-startup.md). Git history, remote branch, and Draft PR #45 record publication outcomes.
+
+## 2026-11-23 - Refresh and condense prototype/README.md (docs/prototype-readme-refresh)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Neon, planning & execution modes).
+- **Task requested:** `"Now that we've got the engineering work done, I think it might be wise to revisit the prototype README, there's some outdated information and I think it's a bit long as well. Take a pass on a new branch"`
+- **Work performed:**
+  - Branched `docs/prototype-readme-refresh` from clean `main` (`77ff11e`, via `BypassSandbox: true` after sandbox `.git/refs/heads/docs/prototype-readme-refresh.lock` `Permission denied`).
+  - Rewrote `prototype/README.md` from `733` lines (`97,201` bytes) down to a concise, current operational guide (`156` lines, `15,046` bytes) organized around Prerequisites, `review_demo` Quickstart, Local Application Endpoints, Configuration & Local Security, Data Sources & Reproducibility (including offline package verification/rebuild and the 12-stage manual pipeline plus a brief pointer to the bounded SWPP slice), Verification & Tests, Analytical Findings & Honest Limitations, Project Documentation, and AI Use.
+  - Removed outdated Phase 1/2 milestone status narratives, stale migration/PR-status references (`0019_modeling`, `Draft PR #15`, `pr-phase0-design/README.md`), and repetitive task histories already preserved in `AI_LOG.md`, `prototype/docs/PR_PLAN.md`, and `prototype/docs/decisions/`.
+- **Files created or modified:**
+  - Modified `prototype/README.md`.
+  - Modified `AI_LOG.md` (this contemporaneous entry).
+- **Decisions:** Routine documentation cleanup aligned with already-approved ADRs (`0013`, `0014`, `0017`, `0021`, `0050`, `0055`, `0056`, `0059`); no new substantive decision or ADR required.
+- **Verification & review status:** Verified all relative Markdown links in `prototype/README.md` resolve on disk, confirmed zero stale strings, and inspected `git status`/`git diff --stat` (working tree only; nothing staged, committed, or pushed). Note for follow-up if desired: `prototype/docs/DJANGO_GUIDE.md` and two data READMEs (`prototype/data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md`, `prototype/data/study/eia-2025/README.md`) still contain legacy `#...` fragment anchors pointing to removed granular headings in `prototype/README.md`, and `prototype/docs/PR_PLAN.md` still shows PR #45 as `Ready for Review` rather than `Merged (77ff11e)`.
+
+## 2026-11-23 - Refresh prototype/docs/DJANGO_GUIDE.md for completed Phases 1-5 (docs/prototype-readme-refresh)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Neon, planning & execution modes).
+- **Task requested:** `"While we have this branch open, why don't you take a look at DJANGO_GUIDE.md as well, just make sure there's no redundancy and that it accurately describes the completed project"`
+- **Work performed:**
+  - Audited `prototype/docs/DJANGO_GUIDE.md` against `prototype/config/`, `prototype/gridforecast/models/__init__.py`, `prototype/gridforecast/migrations/`, `prototype/gridforecast/management/commands/`, `prototype/gridforecast/views.py`, `prototype/gridforecast/selectors.py`, `prototype/gridforecast/templates/gridforecast/`, and completed Phase 3–5 service modules (`study_reliability.py`, `availability.py`, `modeling.py`, `preparation.py`, `charts.py`, `quality.py`).
+  - Rewrote `prototype/docs/DJANGO_GUIDE.md` from `348` lines (`64,239` bytes) to a streamlined, complete guide covering all `30` models (adding `FuelGenerationObservation`, `TotalInterchangeObservation`, and `BilateralInterchangeObservation` previously omitted from the Section 3 table), all `20` migrations, all `5` URL routes (adding `/models/`), completed Phases 1–5 services (`availability.py`, `modeling.py`, `preparation.py`, `review_demo`), updated shell trace examples (`--settings=config.study_settings`), and capstone debrief questions.
+  - Removed redundant Phase 1/2 milestone paragraphs and all `12` broken `../README.md#...` fragment anchors while preserving `#weather-report-candidates-w1` (linked from `prototype/docs/decisions/pr-phase1-weather-schema/README.md`).
+- **Files created or modified:**
+  - Modified `prototype/docs/DJANGO_GUIDE.md`.
+  - Modified `AI_LOG.md` (this contemporaneous entry).
+- **Decisions:** Routine documentation cleanup matching already-approved architecture and ADRs (`0001`–`0059`); no new substantive decision or ADR required.
+- **Verification & review status:** Verified exact line/byte counts, zero broken relative file links, zero `../README.md#` fragment links, preserved `#weather-report-candidates-w1` heading, presence of all `30` model class names, zero stale phrases, and clean `git diff --check` / `git status -s` on `docs/prototype-readme-refresh` (unstaged, uncommitted, awaiting developer review).
+
+## 2026-11-23 - Update data README anchors and PR_PLAN.md status (docs/prototype-readme-refresh)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Neon, planning & execution modes).
+- **Task requested:** `"Go ahead and clean up the other READMEs and pr plan"`
+- **Work performed:**
+  - Updated `prototype/data/study/eia-2025/README.md` link fragment to `../../../README.md#verify-or-rebuild-frozen-packages-offline`.
+  - Updated `prototype/data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md` link to `../../../README.md` (confirmed neither data README is hashed by `manifest.json` or `records.json`).
+  - Updated `prototype/docs/PR_PLAN.md` header branch note, Phase 2 heading (`PR #37 – PR #40`), and PR #45 status (`**Merged** (\`77ff11e\`)`).
+- **Files created or modified:**
+  - Modified `prototype/data/study/eia-2025/README.md`.
+  - Modified `prototype/data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md`.
+  - Modified `prototype/docs/PR_PLAN.md`.
+  - Modified `AI_LOG.md` (this entry).
+- **Decisions:** Routine documentation sync matching verified Git history (`77ff11e`) and refreshed `prototype/README.md`; no new ADR required.
+- **Verification & review status:** Verified `README.md#...` anchors resolve across `prototype/` Markdown files, ran read-only `manage.py verify_eia_study`, and checked `git branch --show-current` / `git status -s` / `git diff --check` / `git diff --stat` on `docs/prototype-readme-refresh` (unstaged, uncommitted, awaiting developer review).
+
+## 2026-11-23 - Publish documentation refresh after developer staged-diff review
+
+- Developer confirmed `"Diff inspected, commit/push/draft PR approved"` after inspecting the 6-file staged patch (`216,438` bytes, SHA-256 `b75dc26b0f519379cd138df1310e3110f201395bf8a50ffb4320b09665b39f9e`).
+- This publication acknowledgment is the only addition to the inspected staged patch; `prototype/README.md`, `prototype/docs/DJANGO_GUIDE.md`, `prototype/docs/PR_PLAN.md`, `prototype/data/study/eia-2025/README.md`, and `prototype/data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md` remain unchanged as inspected.
+- Prior verification (`32/32` `prototype/README.md` links, `106/106` `DJANGO_GUIDE.md` links with `30/30` models and preserved `#weather-report-candidates-w1`, `57/57` `README.md` links/anchors across `prototype/`, `manage.py verify_eia_study`, and `git diff --staged --check`) remains the verification for this routine documentation refresh; Git history, remote branch, and Draft PR record publication outcomes.
