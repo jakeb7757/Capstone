@@ -1,14 +1,25 @@
-"""Read prepared reliability results and their evidence for Django (ADRs 0016/0037)."""
+"""Read prepared reliability results and their evidence for Django (ADRs 0016/0037/0057)."""
 
 from collections import defaultdict
+from datetime import UTC, datetime
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 import json
+import re
+from urllib.parse import urlencode
 
 from django.db import transaction
+from django.urls import reverse
 
-from gridforecast import reliability
+from gridforecast import reliability, study_reliability
+from gridforecast.charts import ALLOWED_CHARTS
 from gridforecast.ingestion.eia_csv import SCOPE
-from gridforecast.models import SourceArtifact, SourceRecord, SourceRetrieval, WeatherContributor
+from gridforecast.ingestion.eia_study import AUTHORITIES
+from gridforecast.models import (
+    AnalysisHour, DemandObservation, PublishedForecastObservation, QualityIssue,
+    SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
+    StationHour, WeatherContributor, WeatherProxyMembership,
+)
+from gridforecast.models.analysis import ANALYSIS_SEASONS, TEMP_REGIMES
 
 
 def display_fraction(value):
@@ -142,3 +153,710 @@ def reliability_page():
             "summary": run.results["summary"], "rows": rows, "caveats": run.results["caveats"],
             "sources": sources, "imports": [imports[pk] for pk in sorted(imports)],
             "artifacts": [{"artifact": a, "retrievals": acquisitions[a.pk]} for a in artifacts]}
+
+
+ALLOWED_FILTER_KEYS = frozenset({
+    "authority", "month", "date_from", "date_to", "season", "local_hour", "temp_regime", "sample_mode",
+})
+ALLOWED_TRACE_LOOKUP_KEYS = frozenset({"authority", "utc_hour"})
+TRACE_UTC_RE = re.compile(r"\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):00:00Z\Z")
+
+AUTHORITY_LABELS = {
+    "SWPP": "SWPP / Southwest Power Pool",
+    "MISO": "MISO / Midcontinent ISO",
+    "ERCO": "ERCO / Electric Reliability Council of Texas",
+}
+AUTHORITY_CLOCK_LABELS = {
+    "SWPP": "America/Chicago (CDT/CST)",
+    "MISO": "Fixed UTC-05:00 (EST)",
+    "ERCO": "America/Chicago (CDT/CST)",
+}
+SEASON_LABELS = {
+    "winter": "Winter (Jan, Feb, Dec 2025)",
+    "spring": "Spring (Mar–May 2025)",
+    "summer": "Summer (Jun–Aug 2025)",
+    "fall": "Fall (Sep–Nov 2025)",
+}
+TEMP_REGIME_LABELS = {
+    "freezing": "Freezing (<0 °C)",
+    "cool": "Cool (0 to <10 °C)",
+    "mild": "Mild (10 to <18 °C)",
+    "warm": "Warm (18 to <28 °C)",
+    "hot": "Hot (>=28 °C)",
+    "missing": "Missing proxy (retained)",
+}
+CHART_SPECS = (
+    (
+        "monthly_error",
+        "Monthly reliability (MAE & signed bias)",
+        "Monthly MAE and signed bias chart across compared authorities",
+    ),
+    (
+        "diurnal_profile",
+        "Diurnal operating-hour profile (00–23)",
+        "Local operating-hour MAE and signed bias chart",
+    ),
+    (
+        "temp_regime",
+        "Observed airport temperature-proxy regime profile",
+        "Temperature-regime MAE and signed bias chart",
+    ),
+)
+FILTER_OPTIONS = {
+    "authorities": [("all", "All authorities (SWPP, MISO, ERCO)")] + [
+        (code, AUTHORITY_LABELS[code]) for code in AUTHORITIES
+    ],
+    "months": [("", "All 2025 months")] + [(m, m) for m in study_reliability.VALID_MONTHS],
+    "seasons": [("", "All seasons")] + [(s, SEASON_LABELS[s]) for s in ANALYSIS_SEASONS],
+    "local_hours": [("", "All local hours (00–23)")] + [(str(h), f"{h:02d}:00") for h in range(24)],
+    "temp_regimes": [("", "All observed proxy regimes")] + [
+        (r, TEMP_REGIME_LABELS[r]) for r in TEMP_REGIMES
+    ],
+    "sample_modes": [
+        ("available", "Per-authority available eligible hours"),
+        ("common", "Cross-authority UTC common hours only"),
+    ],
+}
+
+
+def validate_http_filter_params(raw_params=None):
+    """Validate GET query keys and allow-listed filter values with zero silent coercion."""
+    params = raw_params if raw_params is not None else {}
+    errors = {}
+    single_values = {}
+    form_values = {}
+
+    raw_keys = list(params.keys())
+    unknown = sorted(set(raw_keys) - ALLOWED_FILTER_KEYS)
+    if unknown:
+        errors["query"] = f"Unsupported query parameter(s): {', '.join(unknown)}."
+
+    has_getlist = hasattr(params, "getlist")
+    for key in ALLOWED_FILTER_KEYS:
+        if has_getlist and key in params:
+            vals = params.getlist(key)
+            if len(vals) > 1:
+                errors[key] = f"Supply at most one value for '{key}'."
+                form_values[key] = str(vals[0]).strip()
+                single_values[key] = ""
+                continue
+        raw_val = params.get(key, "")
+        text = "" if raw_val is None else str(raw_val).strip()
+        form_values[key] = text
+        single_values[key] = text
+
+    clean_filters, value_errors = study_reliability.validate_filter_params(single_values)
+    for key, msg in value_errors.items():
+        errors.setdefault(key, msg)
+
+    if not errors:
+        form_values["authority"] = clean_filters["authority"]
+        form_values["month"] = clean_filters["month"]
+        form_values["date_from"] = clean_filters["date_from"]
+        form_values["date_to"] = clean_filters["date_to"]
+        form_values["season"] = clean_filters["season"]
+        form_values["local_hour"] = "" if clean_filters["local_hour"] is None else str(clean_filters["local_hour"])
+        form_values["temp_regime"] = clean_filters["temp_regime"]
+        form_values["sample_mode"] = clean_filters["sample_mode"]
+
+    return clean_filters, errors, form_values
+
+
+def _study_unavailable(statuses):
+    reason = "not_built"
+    authority_statuses = []
+    for code in AUTHORITIES:
+        if code not in statuses:
+            continue
+        run_obj, code_status = statuses[code]
+        if code_status != "current" and reason == "not_built":
+            reason = code_status
+        authority_statuses.append({
+            "authority": code,
+            "status": code_status,
+            "run_id": run_obj.pk if run_obj is not None else None,
+        })
+    if reason == "not_built":
+        message = "Full-study three-authority reliability analysis has not been prepared."
+        action = "Prepare study imports/reviews/proxies and run analyze_study_reliability --settings=config.study_settings."
+    elif reason == "stale_run":
+        message = "Saved full-study reliability analysis does not match current reviewed inputs."
+        action = "Inspect changed inputs/reviews before running analyze_study_reliability --settings=config.study_settings."
+    elif reason == "corrupt_run":
+        message = "Saved full-study analysis runs or hourly rows failed integrity verification."
+        action = "Inspect retained AnalysisRun and AnalysisHour evidence; HTTP delivery never repairs corrupt runs."
+    elif reason == "development_database":
+        message = "Development slice database detected instead of the full-study database."
+        action = "Launch Django with --settings=config.study_settings against db.study.sqlite3."
+    else:
+        message = "A required full-study source, review, or weather proxy prerequisite is unavailable or unverifiable."
+        action = "Verify study prerequisites and run analyze_study_reliability --settings=config.study_settings."
+
+    return {
+        "available": False,
+        "valid_filters": True,
+        "reason": reason,
+        "authority_statuses": authority_statuses,
+        "message": message,
+        "action": action,
+        "caveats": list(study_reliability.STUDY_CAVEATS),
+    }
+
+
+def _format_sample_metrics(sample_dict):
+    return [
+        _metric("MAE", sample_dict["mae_mw"], sample_dict["metric_reason"], "MW"),
+        _metric("Signed bias", sample_dict["bias_mw"], sample_dict["metric_reason"], "MW"),
+        _metric("WAPE", sample_dict["wape_percent"], sample_dict["wape_reason"], "%"),
+    ]
+
+
+def _format_breakdown_table(breakdown_map, authorities, *, label_map=None):
+    rows = []
+    for key, auth_map in breakdown_map.items():
+        display_key = label_map.get(key, key) if label_map else key
+        cells = []
+        for code in authorities:
+            group = auth_map.get(code, {})
+            paired = group.get("paired", {})
+            wm = group.get("weather_matched", {})
+            cells.append({
+                "authority": code,
+                "count": paired.get("count", 0),
+                "mae": display_fraction(paired.get("mae_mw")),
+                "mae_exact": paired.get("mae_mw"),
+                "bias": display_fraction(paired.get("bias_mw")),
+                "bias_exact": paired.get("bias_mw"),
+                "wape": display_fraction(paired.get("wape_percent")),
+                "wape_exact": paired.get("wape_percent"),
+                "wape_reason": paired.get("wape_reason", ""),
+                "metric_reason": paired.get("metric_reason", ""),
+                "wm_count": wm.get("count", 0),
+                "wm_mae": display_fraction(wm.get("mae_mw")),
+            })
+        rows.append({"key": key, "label": display_key, "cells": cells})
+    return rows
+
+
+def _chart_query_string(clean_filters):
+    pairs = []
+    if clean_filters["authority"] != "all":
+        pairs.append(("authority", clean_filters["authority"]))
+    for key in ("month", "date_from", "date_to", "season", "temp_regime"):
+        if clean_filters[key]:
+            pairs.append((key, clean_filters[key]))
+    if clean_filters["local_hour"] is not None:
+        pairs.append(("local_hour", str(clean_filters["local_hour"])))
+    if clean_filters["sample_mode"] != "available":
+        pairs.append(("sample_mode", clean_filters["sample_mode"]))
+    return urlencode(pairs)
+
+
+def study_dashboard_page(raw_params=None):
+    """Return read-only context for the 2025 three-authority reliability dashboard."""
+    clean_filters, errors, form_values = validate_http_filter_params(raw_params)
+    if errors:
+        return {
+            "status": 400,
+            "available": True,
+            "valid_filters": False,
+            "filters": clean_filters,
+            "form_values": form_values,
+            "filter_errors": errors,
+            "filter_error_list": list(errors.items()),
+            "filter_options": FILTER_OPTIONS,
+            "caveats": list(study_reliability.STUDY_CAVEATS),
+        }
+
+    with transaction.atomic():
+        statuses = study_reliability.current_study_reliability_runs(verify_live_inputs=False)
+        if any(statuses[code][0] is None for code in AUTHORITIES):
+            return {"status": 503, **_study_unavailable(statuses)}
+        runs_by_authority = {code: statuses[code][0] for code in AUTHORITIES}
+        payload = study_reliability.query_study_reliability(
+            runs_by_authority, filters=clean_filters, top_errors_limit=25,
+        )
+
+    compared = payload["compared_authorities"]
+    authority_cards = []
+    runs = []
+    for code in compared:
+        run_obj = runs_by_authority[code]
+        runs.append({"authority": code, "run": run_obj})
+        avail = payload["available_by_authority"][code]
+        common = payload["common_hours"]["by_authority"][code]
+        authority_cards.append({
+            "authority": code,
+            "label": AUTHORITY_LABELS[code],
+            "operating_clock": AUTHORITY_CLOCK_LABELS[code],
+            "available": {
+                "expected_hours": avail["expected_hours"],
+                "paired_hours": avail["paired_hours"],
+                "excluded_pair_hours": avail["excluded_pair_hours"],
+                "weather_matched_hours": avail["weather_matched_hours"],
+                "paired_hours_without_weather": avail["paired_hours_without_weather"],
+                "paired_metrics": _format_sample_metrics(avail["paired"]),
+                "weather_matched_metrics": _format_sample_metrics(avail["weather_matched"]),
+                "exclusion_reason_counts": sorted(avail["exclusion_reason_counts"].items()),
+            },
+            "common": {
+                "paired_hours": common["paired_hours"],
+                "weather_matched_hours": common["weather_matched_hours"],
+                "dropped_paired_hours": common["dropped_paired_hours"],
+                "dropped_weather_matched_hours": common["dropped_weather_matched_hours"],
+                "paired_metrics": _format_sample_metrics(common["paired"]),
+                "weather_matched_metrics": _format_sample_metrics(common["weather_matched"]),
+            },
+        })
+
+    query_suffix = _chart_query_string(clean_filters)
+    charts = []
+    for slug, title, alt in CHART_SPECS:
+        base_url = reverse("reliability-chart", kwargs={"chart_name": slug})
+        url = f"{base_url}?{query_suffix}" if query_suffix else base_url
+        charts.append({"slug": slug, "title": title, "alt": alt, "url": url})
+
+    active = payload["active_breakdowns"]
+    hour_labels = {str(h): f"{h:02d}:00" for h in range(24)}
+    breakdowns = {
+        "by_season": _format_breakdown_table(active["by_season"], compared, label_map=SEASON_LABELS),
+        "by_temp_regime": _format_breakdown_table(active["by_temp_regime"], compared, label_map=TEMP_REGIME_LABELS),
+        "by_month": _format_breakdown_table(active["by_month"], compared),
+        "by_local_hour": _format_breakdown_table(active["by_local_hour"], compared, label_map=hour_labels),
+    }
+
+    top_errors = []
+    for row in payload["top_errors"]:
+        fraction = None if row["temperature_numerator"] is None else {
+            "numerator": row["temperature_numerator"],
+            "denominator": row["temperature_denominator"],
+        }
+        top_errors.append({
+            **row,
+            "temperature_display": display_fraction(fraction),
+            "temperature_exact": fraction,
+            "temp_regime_label": TEMP_REGIME_LABELS.get(row["temp_regime"], row["temp_regime"]),
+            "trace_url": reverse(
+                "hour-trace-detail",
+                kwargs={"authority": row["authority"], "utc_hour": row["interval_start_utc"]},
+            ),
+        })
+
+    failed_gates = []
+    for gate in payload["quality_gates"]["failed_gates"]:
+        failed_gates.append({
+            **gate,
+            "coverage_display": display_fraction(gate["coverage_percent"]),
+        })
+
+    return {
+        "status": 200,
+        "available": True,
+        "valid_filters": True,
+        "filters": clean_filters,
+        "form_values": form_values,
+        "filter_errors": {},
+        "filter_error_list": [],
+        "filter_options": FILTER_OPTIONS,
+        "compared_authorities": compared,
+        "sample_mode_label": (
+            "Cross-authority UTC common hours"
+            if clean_filters["sample_mode"] == "common"
+            else "Per-authority available hours"
+        ),
+        "authority_cards": authority_cards,
+        "common_hours": payload["common_hours"],
+        "charts": charts,
+        "breakdowns": breakdowns,
+        "top_errors": top_errors,
+        "failed_gates": failed_gates,
+        "all_gates_passed": payload["quality_gates"]["all_gates_passed"],
+        "full_audit_failed_count": 16,
+        "caveats": payload["caveats"],
+        "runs": runs,
+    }
+
+
+def study_chart_data(chart_name, raw_params=None):
+    """Validate chart slug and filters, then query verified study breakdown payload."""
+    if chart_name not in ALLOWED_CHARTS:
+        return {"status": 404, "message": f"Unknown reliability chart: {chart_name}"}
+
+    clean_filters, errors, _ = validate_http_filter_params(raw_params)
+    if errors:
+        error_text = "; ".join(f"{k}: {v}" for k, v in errors.items())
+        return {"status": 400, "message": f"Invalid chart filter parameters ({error_text})."}
+
+    with transaction.atomic():
+        statuses = study_reliability.current_study_reliability_runs(verify_live_inputs=False)
+        if any(statuses[code][0] is None for code in AUTHORITIES):
+            unavail = _study_unavailable(statuses)
+            return {"status": 503, "message": f"{unavail['message']} ({unavail['reason']})"}
+        runs_by_authority = {code: statuses[code][0] for code in AUTHORITIES}
+        payload = study_reliability.query_study_reliability(
+            runs_by_authority, filters=clean_filters, top_errors_limit=0,
+        )
+
+    return {"status": 200, "payload": payload}
+
+
+def parse_trace_utc_hour(raw_value):
+    """Strictly parse canonical YYYY-MM-DDTHH:00:00Z whole-UTC-hour timestamps."""
+    text = "" if raw_value is None else str(raw_value).strip()
+    match = TRACE_UTC_RE.fullmatch(text)
+    if not match:
+        return None, "", "UTC hour must be formatted as YYYY-MM-DDTHH:00:00Z on an exact UTC hour."
+    year, month, day, hour = (int(part) for part in match.groups())
+    try:
+        dt = datetime(year, month, day, hour, tzinfo=UTC)
+    except ValueError:
+        return None, "", "Invalid calendar date or hour in UTC timestamp."
+    return dt, dt.isoformat().replace("+00:00", "Z"), ""
+
+
+def _format_raw_field(value):
+    if value is None:
+        return "None (null)"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True)
+    return str(value)
+
+
+def _trace_lookup_defaults(authority="", utc_hour=""):
+    return {
+        "authority": authority,
+        "utc_hour": utc_hour,
+        "authorities": [(code, AUTHORITY_LABELS[code]) for code in AUTHORITIES],
+    }
+
+
+def hour_trace_lookup_page(raw_params=None):
+    """Handle /trace/ lookup form or dispatch valid authority+utc_hour requests."""
+    params = raw_params if raw_params is not None else {}
+    errors = {}
+    has_getlist = hasattr(params, "getlist")
+
+    unknown = sorted(set(params.keys()) - ALLOWED_TRACE_LOOKUP_KEYS)
+    if unknown:
+        errors["query"] = f"Unsupported trace parameter(s): {', '.join(unknown)}."
+
+    def read_single(key):
+        if has_getlist and key in params and len(params.getlist(key)) > 1:
+            errors[key] = f"Supply at most one value for '{key}'."
+            return str(params.getlist(key)[0]).strip()
+        raw = params.get(key, "")
+        return "" if raw is None else str(raw).strip()
+
+    raw_authority = read_single("authority")
+    raw_utc_hour = read_single("utc_hour")
+
+    if errors:
+        return {
+            "status": 400,
+            "available": True,
+            "mode": "invalid",
+            "errors": list(errors.items()),
+            "lookup": _trace_lookup_defaults(raw_authority, raw_utc_hour),
+            "caveats": list(study_reliability.STUDY_CAVEATS),
+        }
+
+    if not raw_authority and not raw_utc_hour:
+        with transaction.atomic():
+            statuses = study_reliability.current_study_reliability_runs(verify_live_inputs=False)
+            if any(statuses[code][0] is None for code in AUTHORITIES):
+                unavail = _study_unavailable(statuses)
+                return {
+                    "status": 503,
+                    **unavail,
+                    "mode": "unavailable",
+                    "lookup": _trace_lookup_defaults(),
+                }
+            runs = {code: statuses[code][0] for code in AUTHORITIES}
+            sample = study_reliability.query_study_reliability(runs, top_errors_limit=5)
+        examples = [
+            {
+                **row,
+                "trace_url": reverse(
+                    "hour-trace-detail",
+                    kwargs={"authority": row["authority"], "utc_hour": row["interval_start_utc"]},
+                ),
+            }
+            for row in sample["top_errors"]
+        ]
+        return {
+            "status": 200,
+            "available": True,
+            "mode": "lookup",
+            "lookup": _trace_lookup_defaults(),
+            "examples": examples,
+            "caveats": list(study_reliability.STUDY_CAVEATS),
+        }
+
+    if not raw_authority:
+        errors["authority"] = "Choose SWPP, MISO, or ERCO."
+    if not raw_utc_hour:
+        errors["utc_hour"] = "Enter a UTC hour formatted as YYYY-MM-DDTHH:00:00Z."
+    if errors:
+        return {
+            "status": 400,
+            "available": True,
+            "mode": "invalid",
+            "errors": list(errors.items()),
+            "lookup": _trace_lookup_defaults(raw_authority, raw_utc_hour),
+            "caveats": list(study_reliability.STUDY_CAVEATS),
+        }
+
+    return hour_trace_page(raw_authority, raw_utc_hour)
+
+
+def hour_trace_page(authority_code, utc_hour_str):
+    """Return read-only record-to-source lineage context for one authority and UTC hour."""
+    code = "" if authority_code is None else str(authority_code).strip()
+    raw_utc = "" if utc_hour_str is None else str(utc_hour_str).strip()
+    errors = []
+
+    if code not in AUTHORITIES:
+        errors.append(("authority", f"Unsupported authority '{code}'. Choose SWPP, MISO, or ERCO."))
+    target_utc, normalized_utc, utc_error = parse_trace_utc_hour(raw_utc)
+    if utc_error:
+        errors.append(("utc_hour", utc_error))
+    if errors:
+        return {
+            "status": 400,
+            "available": True,
+            "mode": "invalid",
+            "errors": errors,
+            "lookup": _trace_lookup_defaults(code, raw_utc),
+            "caveats": list(study_reliability.STUDY_CAVEATS),
+        }
+
+    with transaction.atomic():
+        statuses = study_reliability.current_study_reliability_runs(
+            authorities=code, verify_live_inputs=False,
+        )
+        run, reason = statuses[code]
+        if run is None:
+            unavail = _study_unavailable(statuses)
+            return {
+                "status": 503,
+                **unavail,
+                "mode": "unavailable",
+                "lookup": _trace_lookup_defaults(code, normalized_utc),
+            }
+
+        ah = (
+            AnalysisHour.objects.filter(run=run, interval_start_utc=target_utc)
+            .select_related(
+                "run__authority",
+                "run__weather_proxy_run__definition",
+                "authority_hour",
+                "demand_observation",
+                "forecast_observation",
+                "demand_decision",
+                "forecast_decision",
+                "authority_weather_hour",
+            )
+            .first()
+        )
+        if ah is None:
+            return {
+                "status": 404,
+                "available": True,
+                "mode": "not_found",
+                "message": (
+                    f"No prepared study reliability row exists for {code} at {normalized_utc} "
+                    f"within [{run.start_utc.astimezone(UTC).isoformat().replace('+00:00', 'Z')}, "
+                    f"{run.end_utc.astimezone(UTC).isoformat().replace('+00:00', 'Z')})."
+                ),
+                "lookup": _trace_lookup_defaults(code, normalized_utc),
+                "caveats": list(study_reliability.STUDY_CAVEATS),
+            }
+
+        series_by_product = {
+            s.product: s
+            for s in SeriesDefinition.objects.filter(
+                authority_id=run.authority_id, product__in=("D", "DF"),
+            )
+        }
+        record_ids = set()
+        artifact_ids = set()
+
+        electricity_traces = []
+        for product, label, cand_model, sel_cand_id, sel_dec_id in (
+            ("D", "Actual demand (D)", DemandObservation, ah.demand_observation_id, ah.demand_decision_id),
+            ("DF", "Archived published forecast (DF)", PublishedForecastObservation, ah.forecast_observation_id, ah.forecast_decision_id),
+        ):
+            series_obj = series_by_product.get(product)
+            candidates = []
+            decisions = []
+            issues = []
+            if series_obj is not None:
+                for cand in cand_model.objects.filter(
+                    series=series_obj, authority_hour=ah.authority_hour,
+                ).order_by("pk"):
+                    record_ids.add(cand.source_record_id)
+                    candidates.append({
+                        "id": cand.pk,
+                        "value_mw": cand.value_mw,
+                        "source_value_field": cand.source_value_field,
+                        "source_record_id": cand.source_record_id,
+                        "is_selected": cand.pk == sel_cand_id,
+                    })
+                for dec in SelectionDecision.objects.filter(
+                    series=series_obj, authority_hour=ah.authority_hour,
+                ).order_by("sequence"):
+                    decisions.append({
+                        "id": dec.pk,
+                        "sequence": dec.sequence,
+                        "outcome": dec.outcome,
+                        "chosen_candidate_id": (
+                            dec.demand_candidate_id if product == "D" else dec.forecast_candidate_id
+                        ),
+                        "is_active": dec.pk == sel_dec_id,
+                        "reviewer": dec.reviewer,
+                        "reason": dec.reason,
+                        "decided_at": dec.decided_at,
+                        "reviewed_evidence": json.dumps(dec.reviewed_evidence, sort_keys=True),
+                    })
+                for iss in QualityIssue.objects.filter(
+                    series=series_obj, authority_hour=ah.authority_hour,
+                ).order_by("pk"):
+                    if iss.source_record_id is not None:
+                        record_ids.add(iss.source_record_id)
+                    issues.append({
+                        "id": iss.pk,
+                        "code": iss.code,
+                        "message": iss.message,
+                        "source_record_id": iss.source_record_id,
+                        "created_at": iss.created_at,
+                    })
+
+            product_exclusions = [
+                r for r in ah.exclusion_reasons if r.startswith(f"{product}:")
+            ]
+            electricity_traces.append({
+                "product": product,
+                "label": label,
+                "selected_candidate_id": sel_cand_id,
+                "selected_decision_id": sel_dec_id,
+                "product_exclusions": product_exclusions,
+                "candidates": candidates,
+                "decisions": decisions,
+                "issues": issues,
+            })
+
+        awh = ah.authority_weather_hour
+        proxy_def = run.weather_proxy_run.definition
+        memberships = list(
+            WeatherProxyMembership.objects.filter(definition=proxy_def)
+            .select_related("station", "homr_artifact")
+            .order_by("ordinal")
+        )
+        slots_by_station = {
+            slot.station_id: slot
+            for slot in StationHour.objects.filter(
+                run_id=run.weather_proxy_run_id,
+                authority_hour_id=ah.authority_hour_id,
+            ).select_related("station", "candidate", "review_decision")
+        }
+        contrib_by_slot = {
+            wc.station_hour_id: wc
+            for wc in WeatherContributor.objects.filter(authority_weather_hour=awh)
+        }
+
+        station_slots = []
+        for member in memberships:
+            artifact_ids.add(member.homr_artifact_id)
+            slot = slots_by_station.get(member.station_id)
+            contrib = contrib_by_slot.get(slot.pk) if slot is not None else None
+            cand = slot.candidate if slot is not None else None
+            dec = slot.review_decision if slot is not None else None
+            if cand is not None:
+                record_ids.add(cand.source_record_id)
+            reviewed_cand_count = (
+                len(dec.reviewed_evidence.get("candidates", []))
+                if dec is not None and isinstance(dec.reviewed_evidence, dict)
+                else 0
+            )
+            station_slots.append({
+                "ordinal": member.ordinal,
+                "icao": member.icao,
+                "ghcnh_id": member.station.ghcnh_id,
+                "homr_artifact_id": member.homr_artifact_id,
+                "slot": slot,
+                "candidate": cand,
+                "decision": dec,
+                "reviewed_candidate_count": reviewed_cand_count,
+                "contributor": contrib,
+            })
+
+        records = list(
+            SourceRecord.objects.filter(pk__in=record_ids)
+            .select_related("import_run__artifact")
+            .order_by("pk")
+        )
+        imports_map = {r.import_run_id: r.import_run for r in records}
+        parent_hashes = set()
+        for imp in imports_map.values():
+            artifact_ids.add(imp.artifact_id)
+            if isinstance(imp.configuration, dict):
+                for hash_key in ("parent_sha256", "homr_sha256", "homr_stored_sha256", "locator_sha256"):
+                    digest = imp.configuration.get(hash_key)
+                    if isinstance(digest, str) and len(digest) == 64:
+                        parent_hashes.add(digest)
+
+        if parent_hashes:
+            for parent_art in SourceArtifact.objects.filter(sha256__in=parent_hashes).order_by("pk"):
+                artifact_ids.add(parent_art.pk)
+
+        artifacts = list(SourceArtifact.objects.filter(pk__in=artifact_ids).order_by("pk"))
+        retrievals_by_artifact = defaultdict(list)
+        for event in SourceRetrieval.objects.filter(artifact_id__in=artifact_ids).order_by("retrieved_at", "pk"):
+            retrievals_by_artifact[event.artifact_id].append(event)
+
+        sources = []
+        for rec in records:
+            payload_items = (
+                sorted((str(k), _format_raw_field(v)) for k, v in rec.raw_payload.items())
+                if isinstance(rec.raw_payload, dict)
+                else [("raw_payload", _format_raw_field(rec.raw_payload))]
+            )
+            sources.append({
+                "id": rec.pk,
+                "import_id": rec.import_run_id,
+                "locator": rec.locator,
+                "original_locator": json.dumps(rec.original_locator, sort_keys=True),
+                "fields": payload_items,
+            })
+
+    temp_fraction = (
+        None
+        if ah.temperature_numerator is None
+        else {"numerator": ah.temperature_numerator, "denominator": ah.temperature_denominator}
+    )
+
+    return {
+        "status": 200,
+        "available": True,
+        "mode": "detail",
+        "authority": code,
+        "authority_label": AUTHORITY_LABELS[code],
+        "operating_clock": AUTHORITY_CLOCK_LABELS[code],
+        "utc_hour": normalized_utc,
+        "permalink": reverse("hour-trace-detail", kwargs={"authority": code, "utc_hour": normalized_utc}),
+        "lookup": _trace_lookup_defaults(code, normalized_utc),
+        "run": run,
+        "hour": ah,
+        "season_label": SEASON_LABELS.get(ah.season, ah.season),
+        "temp_regime_label": TEMP_REGIME_LABELS.get(ah.temp_regime, ah.temp_regime),
+        "temperature_display": display_fraction(temp_fraction),
+        "temperature_exact": temp_fraction,
+        "weather_hour": awh,
+        "proxy_definition": proxy_def,
+        "electricity_traces": electricity_traces,
+        "station_slots": station_slots,
+        "sources": sources,
+        "imports": [imports_map[pk] for pk in sorted(imports_map)],
+        "artifacts": [{"artifact": art, "retrievals": retrievals_by_artifact[art.pk]} for art in artifacts],
+        "caveats": list(study_reliability.STUDY_CAVEATS),
+    }

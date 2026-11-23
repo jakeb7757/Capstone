@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GridForecast | 2025 Three-Authority Forecast Reliability</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #183343;
+      --muted: #485e6b;
+      --line: #ccd8de;
+      --accent: #086c68;
+      --warn: #8c2f00;
+      --warn-bg: #fff5ef;
+      --bg: #f3f6f7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+    main { max-width: 1320px; margin: auto; padding: 1.8rem clamp(1rem, 3vw, 2.4rem); }
+    a { color: #075b88; text-underline-offset: .15em; }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+      outline: 3px solid #965800; outline-offset: 2px;
+    }
+    h1 { font-size: clamp(1.7rem, 3.6vw, 2.5rem); line-height: 1.2; margin: .4rem 0; }
+    h2 { margin-top: 0; font-size: 1.32rem; }
+    h3 { margin: .5rem 0; font-size: 1.08rem; }
+    .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-weight: 700; color: var(--accent); font-size: .88rem; }
+    .scope, .muted { color: var(--muted); }
+    nav { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1.1rem 0; }
+    section, .card { background: white; border: 1px solid var(--line); border-radius: .6rem; padding: 1.2rem; margin: 1.1rem 0; }
+    .notice { border-left: 5px solid var(--accent); }
+    .warning { border-left: 5px solid var(--warn); background: var(--warn-bg); }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: .8rem; }
+    .card { margin: 0; }
+    .sample-box { border: 1px solid var(--line); border-radius: .45rem; padding: .85rem; margin-top: .7rem; background: #fafcfc; }
+    .metrics { display: flex; gap: 1.25rem; flex-wrap: wrap; margin-top: .45rem; }
+    .metric strong { display: block; font-size: 1.35rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .metric span { display: block; font-size: .92rem; }
+    .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .8rem; align-items: end; }
+    label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: .25rem; }
+    select, input[type="date"], button {
+      width: 100%; padding: .48rem .55rem; border: 1px solid #9ab0bb; border-radius: .35rem;
+      font: inherit; color: var(--ink); background: white;
+    }
+    .form-actions { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
+    button { width: auto; background: var(--accent); color: white; border-color: var(--accent); font-weight: 600; cursor: pointer; padding: .52rem 1.05rem; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .94rem; }
+    caption { text-align: left; padding-bottom: .6rem; color: var(--muted); }
+    th, td { padding: .58rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    thead { background: #edf4f4; }
+    tbody tr:nth-child(even) { background: #fafcfc; }
+    summary { cursor: pointer; color: #075b88; font-weight: 600; }
+    details { margin: .45rem 0; }
+    code { overflow-wrap: anywhere; font-size: .86rem; }
+    .chart-card figure { margin: 0; }
+    .chart-card img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: .4rem; background: white; }
+    .chart-card figcaption { margin-top: .5rem; font-size: .9rem; color: var(--muted); }
+    .skip { position: absolute; left: -10000px; }
+    .skip:focus { left: 1rem; top: 0; background: white; padding: .5rem; }
+    footer { color: var(--muted); margin: 2rem 0 1rem; font-size: .92rem; }
+  </style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to dashboard results</a>
+<main id="content">
+  <header>
+    <div class="eyebrow">GridForecast · Full-Study 2025 Reliability</div>
+    <h1>Archived electricity forecast reliability dashboard</h1>
+    <p class="scope"><strong>SWPP · MISO · ERCO</strong> · Calendar year 2025 canonical UTC interval starts (26,280 expected authority-hours)</p>
+    <nav aria-label="Primary navigation">
+      <a href="{% url 'reliability-results' %}">Dashboard</a>
+      <a href="{% url 'hour-trace-lookup' %}">Inspect single-hour source trace</a>
+      {% if available and valid_filters %}
+      <a href="#gates-caveats">Gates &amp; caveats</a>
+      <a href="#kpi-cards">Authority KPIs</a>
+      <a href="#charts">Charts</a>
+      <a href="#breakdowns">Breakdowns</a>
+      <a href="#top-errors">Top 25 error hours</a>
+      {% endif %}
+    </nav>
+  </header>
+
+  {% if not available %}
+  <section class="notice warning" aria-labelledby="unavailable-heading">
+    <h2 id="unavailable-heading">Prepared full-study results unavailable</h2>
+    <p>{{ message }}</p>
+    <p>{{ action }}</p>
+    <p>Verification reason: <code>{{ reason }}</code></p>
+    {% if authority_statuses %}
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Authority</th><th scope="col">Verification status</th><th scope="col">Run ID</th></tr></thead>
+        <tbody>
+          {% for item in authority_statuses %}
+          <tr><td>{{ item.authority }}</td><td><code>{{ item.status }}</code></td><td>{{ item.run_id|default_if_none:"None" }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    <p class="muted">This interface stays strictly read-only and never downloads, approves, repairs, or substitutes historical runs.</p>
+  </section>
+  {% else %}
+  <section aria-labelledby="filters-heading">
+    <h2 id="filters-heading">Filter observations</h2>
+    {% if not valid_filters %}
+    <div class="warning" role="alert" style="padding: .9rem; margin-bottom: 1rem; border-radius: .45rem;">
+      <strong>Invalid filter query parameters rejected (HTTP 400):</strong>
+      <ul>
+        {% for key, msg in filter_error_list %}
+        <li><code>{{ key }}</code>: {{ msg }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    <form method="get" action="{% url 'reliability-results' %}">
+      <div class="filter-grid">
+        <div>
+          <label for="id_authority">Authority</label>
+          <select id="id_authority" name="authority">
+            {% for val, label in filter_options.authorities %}
+            <option value="{{ val }}"{% if form_values.authority == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="id_month">UTC month</label>
+          <select id="id_month" name="month">
+            {% for val, label in filter_options.months %}
+            <option value="{{ val }}"{% if form_values.month == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="id_date_from">UTC date from</label>
+          <input id="id_date_from" name="date_from" type="date" min="2025-01-01" max="2025-12-31" value="{{ form_values.date_from }}">
+        </div>
+        <div>
+          <label for="id_date_to">UTC date to</label>
+          <input id="id_date_to" name="date_to" type="date" min="2025-01-01" max="2025-12-31" value="{{ form_values.date_to }}">
+        </div>
+        <div>
+          <label for="id_season">Meteorological season (2025)</label>
+          <select id="id_season" name="season">
+            {% for val, label in filter_options.seasons %}
+            <option value="{{ val }}"{% if form_values.season == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="id_local_hour">Authority local operating hour</label>
+          <select id="id_local_hour" name="local_hour">
+            {% for val, label in filter_options.local_hours %}
+            <option value="{{ val }}"{% if form_values.local_hour == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="id_temp_regime">Observed weather proxy regime</label>
+          <select id="id_temp_regime" name="temp_regime">
+            {% for val, label in filter_options.temp_regimes %}
+            <option value="{{ val }}"{% if form_values.temp_regime == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="id_sample_mode">Chart, breakdown &amp; top-error sample</label>
+          <select id="id_sample_mode" name="sample_mode">
+            {% for val, label in filter_options.sample_modes %}
+            <option value="{{ val }}"{% if form_values.sample_mode == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="submit">Apply filters</button>
+        <a href="{% url 'reliability-results' %}">Reset all filters</a>
+      </div>
+    </form>
+  </section>
+
+  {% if valid_filters %}
+  <section id="gates-caveats" class="warning" aria-labelledby="gates-heading">
+    <h2 id="gates-heading">ADR-0009 failed quality gates &amp; analytical caveats</h2>
+    <p><strong>Full-study audit status:</strong> Reliability/weather runs surface <strong>{{ failed_gates|length }}</strong> failed gate(s) below for the compared authorities; across all six EIA families and 13 NOAA stations, the full ADR-0009 audit in <code>prototype/reports/ingestion_summary.md</code> records <strong>{{ full_audit_failed_count }} failed gates</strong> (<code>ERCO</code> Dec 2025 <code>D</code>/<code>DF</code> at 93.55%, <code>KMAF</code> Oct 2025 at 83.47%, <code>ERCO FUEL_UES</code> at 94.86%, and 12 bilateral interchange series). Failed data remains explicitly disclosed without interpolation or exclusion waivers.</p>
+    <ul>
+      {% for caveat in caveats %}
+      <li>{{ caveat }}</li>
+      {% endfor %}
+    </ul>
+    {% if failed_gates %}
+    <div class="table-scroll">
+      <table>
+        <caption>Failed ADR-0009 gates on the compared demand, archived-forecast, and weather-station runs.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Authority</th>
+            <th scope="col">Target</th>
+            <th scope="col">Scope</th>
+            <th scope="col">Observed / Expected</th>
+            <th scope="col">Coverage</th>
+            <th scope="col">Threshold</th>
+            <th scope="col">Detail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for gate in failed_gates %}
+          <tr>
+            <td>{{ gate.authority }}</td>
+            <td><code>{{ gate.target }}</code></td>
+            <td><code>{{ gate.scope }}</code></td>
+            <td>{{ gate.observed }} / {{ gate.expected }}</td>
+            <td>
+              {% if gate.coverage_display != None %}{{ gate.coverage_display }}%{% else %}Unavailable{% endif %}
+              {% if gate.coverage_percent %}<details><summary>Exact fraction</summary>{{ gate.coverage_percent.numerator }} / {{ gate.coverage_percent.denominator }}%</details>{% endif %}
+            </td>
+            <td>{{ gate.threshold_pct }}%</td>
+            <td>{{ gate.detail }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p>No failed ADR-0009 gates on the selected run slice (this does not certify annual or ancillary-series coverage).</p>
+    {% endif %}
+  </section>
+
+  <section id="kpi-cards" aria-labelledby="kpi-heading">
+    <h2 id="kpi-heading">Reliability KPIs: available vs. cross-authority UTC common hours</h2>
+    <p>Signed error = archived forecast − actual demand (MW). Positive bias means the archived forecast exceeded actual demand. Cross-authority common hours intersect exact UTC interval starts across {{ common_hours.matched_authorities|join:", " }}: <strong>{{ common_hours.common_paired_hours }}</strong> common paired hours and <strong>{{ common_hours.common_weather_matched_hours }}</strong> common weather-matched hours.</p>
+    {% if common_hours.local_filter_active %}
+    <p class="notice" style="padding: .7rem 1rem; border-radius: .4rem;"><strong>Operating-clock / local-filter disclosure:</strong> {{ common_hours.clock_offset_disclosure }}</p>
+    {% endif %}
+    <div class="grid-3">
+      {% for card in authority_cards %}
+      <article class="card" aria-labelledby="auth-{{ card.authority }}">
+        <h3 id="auth-{{ card.authority }}">{{ card.label }}</h3>
+        <p class="muted">{{ card.operating_clock }} · Expected in slice: <strong>{{ card.available.expected_hours }}</strong> hours</p>
+
+        <div class="sample-box">
+          <strong>Available paired sample ({{ card.available.paired_hours }} hours · {{ card.available.excluded_pair_hours }} excluded)</strong>
+          <div class="metrics">
+            {% for metric in card.available.paired_metrics %}
+            <div class="metric">
+              <span>{{ metric.label }}</span>
+              {% if metric.value != None %}<strong>{{ metric.value }} <small>{{ metric.units }}</small></strong>
+              {% else %}<strong>Unavailable</strong><span><code>{{ metric.reason }}</code></span>{% endif %}
+              {% if metric.exact %}<details><summary>Exact</summary>{{ metric.exact.numerator }} / {{ metric.exact.denominator }} {{ metric.units }}</details>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          <p class="muted" style="margin: .5rem 0 0;">Weather-matched subset: <strong>{{ card.available.weather_matched_hours }}</strong> hours ({{ card.available.paired_hours_without_weather }} paired without weather).</p>
+          {% if card.available.exclusion_reason_counts %}
+          <details>
+            <summary>Pair exclusion counts (non-additive)</summary>
+            <ul>
+              {% for reason, count in card.available.exclusion_reason_counts %}
+              <li><code>{{ reason }}</code>: {{ count }}</li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </div>
+
+        <div class="sample-box">
+          <strong>Cross-authority UTC common sample ({{ card.common.paired_hours }} paired · {{ card.common.dropped_paired_hours }} dropped)</strong>
+          <div class="metrics">
+            {% for metric in card.common.paired_metrics %}
+            <div class="metric">
+              <span>{{ metric.label }}</span>
+              {% if metric.value != None %}<strong>{{ metric.value }} <small>{{ metric.units }}</small></strong>
+              {% else %}<strong>Unavailable</strong><span><code>{{ metric.reason }}</code></span>{% endif %}
+              {% if metric.exact %}<details><summary>Exact</summary>{{ metric.exact.numerator }} / {{ metric.exact.denominator }} {{ metric.units }}</details>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          <p class="muted" style="margin: .5rem 0 0;">Common weather-matched: <strong>{{ card.common.weather_matched_hours }}</strong> hours ({{ card.common.dropped_weather_matched_hours }} dropped from authority weather-matched sample).</p>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section id="charts" aria-labelledby="charts-heading">
+    <h2 id="charts-heading">Server-rendered diagnostic charts ({{ sample_mode_label }})</h2>
+    <p class="muted">Charts render server-side in Matplotlib Agg PNG format directly from the validated filter selection with zero client-side JavaScript charting libraries.</p>
+    <div class="grid-2">
+      {% for chart in charts %}
+      <article class="card chart-card">
+        <h3>{{ chart.title }}</h3>
+        <figure>
+          <img src="{{ chart.url }}" alt="{{ chart.alt }}">
+          <figcaption>Active sample: {{ sample_mode_label }}.</figcaption>
+        </figure>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section id="breakdowns" aria-labelledby="breakdowns-heading">
+    <h2 id="breakdowns-heading">Analytical breakdowns ({{ sample_mode_label }})</h2>
+
+    <h3>By meteorological season (2025)</h3>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Season</th>
+            {% for auth in compared_authorities %}
+            <th scope="col">{{ auth }} Paired (n)</th>
+            <th scope="col">{{ auth }} MAE (MW)</th>
+            <th scope="col">{{ auth }} Bias (MW)</th>
+            <th scope="col">{{ auth }} WAPE (%)</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in breakdowns.by_season %}
+          <tr>
+            <th scope="row">{{ row.label }}</th>
+            {% for cell in row.cells %}
+            <td>{{ cell.count }}</td>
+            <td>{{ cell.mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ cell.bias|default_if_none:"Unavailable" }}</td>
+            <td>{{ cell.wape|default_if_none:"Unavailable" }}</td>
+            {% endfor %}
+          </tr>
+          {% empty %}
+          <tr><td colspan="13">No seasonal observations match the selected filters.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h3>By observed NOAA airport proxy temperature regime</h3>
+    <div class="table-scroll">
+      <table>
+        <caption>Observed regional airport temperature proxies anchored at 0 °C and 18 °C; missing proxies stay explicit rather than dropped from electricity availability.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Temperature regime</th>
+            {% for auth in compared_authorities %}
+            <th scope="col">{{ auth }} Paired (n)</th>
+            <th scope="col">{{ auth }} MAE (MW)</th>
+            <th scope="col">{{ auth }} Bias (MW)</th>
+            <th scope="col">{{ auth }} WAPE (%)</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in breakdowns.by_temp_regime %}
+          <tr>
+            <th scope="row">{{ row.label }}</th>
+            {% for cell in row.cells %}
+            <td>{{ cell.count }}</td>
+            <td>{{ cell.mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ cell.bias|default_if_none:"Unavailable" }}</td>
+            <td>{{ cell.wape|default_if_none:"Unavailable" }}</td>
+            {% endfor %}
+          </tr>
+          {% empty %}
+          <tr><td colspan="13">No temperature-regime observations match the selected filters.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <details>
+      <summary>Monthly breakdown ({{ breakdowns.by_month|length }} UTC months)</summary>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">UTC Month</th>
+              {% for auth in compared_authorities %}
+              <th scope="col">{{ auth }} n</th>
+              <th scope="col">{{ auth }} MAE (MW)</th>
+              <th scope="col">{{ auth }} Bias (MW)</th>
+              <th scope="col">{{ auth }} WAPE (%)</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in breakdowns.by_month %}
+            <tr>
+              <th scope="row">{{ row.label }}</th>
+              {% for cell in row.cells %}
+              <td>{{ cell.count }}</td>
+              <td>{{ cell.mae|default_if_none:"Unavailable" }}</td>
+              <td>{{ cell.bias|default_if_none:"Unavailable" }}</td>
+              <td>{{ cell.wape|default_if_none:"Unavailable" }}</td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    <details>
+      <summary>Diurnal breakdown by local operating hour ({{ breakdowns.by_local_hour|length }} hours)</summary>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Local Hour</th>
+              {% for auth in compared_authorities %}
+              <th scope="col">{{ auth }} n</th>
+              <th scope="col">{{ auth }} MAE (MW)</th>
+              <th scope="col">{{ auth }} Bias (MW)</th>
+              <th scope="col">{{ auth }} WAPE (%)</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in breakdowns.by_local_hour %}
+            <tr>
+              <th scope="row">{{ row.label }}</th>
+              {% for cell in row.cells %}
+              <td>{{ cell.count }}</td>
+              <td>{{ cell.mae|default_if_none:"Unavailable" }}</td>
+              <td>{{ cell.bias|default_if_none:"Unavailable" }}</td>
+              <td>{{ cell.wape|default_if_none:"Unavailable" }}</td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section id="top-errors" aria-labelledby="top-errors-heading">
+    <h2 id="top-errors-heading">Top 25 highest absolute-error hours ({{ sample_mode_label }})</h2>
+    <p class="muted">Select any hour trace link to inspect all D/DF candidate revisions, quality issues, SelectionDecisions, WeatherContributors, and original SourceRecords.</p>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Authority</th>
+            <th scope="col">UTC interval start</th>
+            <th scope="col">Local clock</th>
+            <th scope="col">Actual (MW)</th>
+            <th scope="col">Forecast (MW)</th>
+            <th scope="col">Signed error (MW)</th>
+            <th scope="col">|Error| (MW)</th>
+            <th scope="col">Proxy temp (°C)</th>
+            <th scope="col">Lineage</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in top_errors %}
+          <tr>
+            <td><strong>{{ row.authority }}</strong></td>
+            <td><code>{{ row.interval_start_utc }}</code></td>
+            <td>{{ row.local_date }} {{ row.local_hour|stringformat:"02d" }}:00 (fold {{ row.local_fold }})</td>
+            <td>{{ row.actual_mw }}</td>
+            <td>{{ row.forecast_mw }}</td>
+            <td>{{ row.error_mw }}</td>
+            <td><strong>{{ row.absolute_error_mw }}</strong></td>
+            <td>
+              {% if row.temperature_display != None %}{{ row.temperature_display }} °C ({{ row.temp_regime }}){% else %}Missing proxy{% endif %}
+            </td>
+            <td><a href="{{ row.trace_url }}">Trace hour</a></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="9">No eligible paired hours match the active filters.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="provenance" aria-labelledby="provenance-heading">
+    <h2 id="provenance-heading">Verified persisted AnalysisRun provenance</h2>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Authority</th>
+            <th scope="col">Run ID</th>
+            <th scope="col">Weather proxy run</th>
+            <th scope="col">Created</th>
+            <th scope="col">Result SHA-256</th>
+            <th scope="col">Algorithm</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in runs %}
+          <tr>
+            <td>{{ item.authority }}</td>
+            <td>{{ item.run.pk }}</td>
+            <td>{{ item.run.weather_proxy_run_id }}</td>
+            <td>{{ item.run.created_at|date:"c" }}</td>
+            <td><code>{{ item.run.result_sha256 }}</code></td>
+            <td>{{ item.run.algorithm_version }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+  {% endif %}
+  <footer>GridForecast · Local retrospective research prototype · No live forecasts, historical issue-time claims, or operational alerts implied.</footer>
+</main>
+</body>
+</html>

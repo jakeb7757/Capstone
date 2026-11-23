@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GridForecast | Single-Hour Source Trace</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #183343;
+      --muted: #485e6b;
+      --line: #ccd8de;
+      --accent: #086c68;
+      --warn: #8c2f00;
+      --warn-bg: #fff5ef;
+      --bg: #f3f6f7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+    main { max-width: 1260px; margin: auto; padding: 1.8rem clamp(1rem, 3vw, 2.4rem); }
+    a { color: #075b88; text-underline-offset: .15em; }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+      outline: 3px solid #965800; outline-offset: 2px;
+    }
+    h1 { font-size: clamp(1.6rem, 3.4vw, 2.3rem); line-height: 1.2; margin: .4rem 0; }
+    h2 { margin-top: 0; font-size: 1.28rem; }
+    h3 { margin: .6rem 0 .35rem; font-size: 1.06rem; }
+    .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-weight: 700; color: var(--accent); font-size: .88rem; }
+    .muted { color: var(--muted); }
+    nav { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
+    section { background: white; border: 1px solid var(--line); border-radius: .6rem; padding: 1.2rem; margin: 1.1rem 0; }
+    .notice { border-left: 5px solid var(--accent); }
+    .warning { border-left: 5px solid var(--warn); background: var(--warn-bg); }
+    .lookup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .8rem; align-items: end; }
+    label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: .25rem; }
+    select, input[type="text"], button {
+      width: 100%; padding: .48rem .55rem; border: 1px solid #9ab0bb; border-radius: .35rem;
+      font: inherit; color: var(--ink); background: white;
+    }
+    button { width: auto; background: var(--accent); color: white; border-color: var(--accent); font-weight: 600; cursor: pointer; padding: .52rem 1.05rem; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .93rem; }
+    th, td { padding: .55rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    thead { background: #edf4f4; }
+    tbody tr:nth-child(even) { background: #fafcfc; }
+    code { overflow-wrap: anywhere; font-size: .86rem; }
+    dl { margin: .5rem 0; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+    footer { color: var(--muted); margin: 2rem 0 1rem; font-size: .92rem; }
+  </style>
+</head>
+<body>
+<main id="content">
+  <header>
+    <div class="eyebrow">GridForecast · Record-to-Source Lineage</div>
+    <h1>Single-hour provenance and decision trace</h1>
+    <nav aria-label="Trace navigation">
+      <a href="{% url 'reliability-results' %}">Back to analyst dashboard</a>
+      <a href="{% url 'hour-trace-lookup' %}">Trace lookup</a>
+    </nav>
+  </header>
+
+  <section aria-labelledby="lookup-heading">
+    <h2 id="lookup-heading">Look up an authority UTC hour</h2>
+    {% if mode == "invalid" %}
+    <div class="warning" role="alert" style="padding: .9rem; margin-bottom: 1rem; border-radius: .45rem;">
+      <strong>Invalid trace lookup parameters (HTTP 400):</strong>
+      <ul>
+        {% for key, msg in errors %}
+        <li><code>{{ key }}</code>: {{ msg }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% elif mode == "not_found" %}
+    <div class="warning" role="alert" style="padding: .9rem; margin-bottom: 1rem; border-radius: .45rem;">
+      <strong>Hour not found in prepared run (HTTP 404):</strong> {{ message }}
+    </div>
+    {% endif %}
+    <form method="get" action="{% url 'hour-trace-lookup' %}">
+      <div class="lookup-grid">
+        <div>
+          <label for="id_trace_authority">Authority</label>
+          <select id="id_trace_authority" name="authority">
+            <option value="">Select authority</option>
+            {% for val, label in lookup.authorities %}
+            <option value="{{ val }}"{% if lookup.authority == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="id_trace_utc_hour">Canonical UTC interval start (<code>YYYY-MM-DDTHH:00:00Z</code>)</label>
+          <input id="id_trace_utc_hour" name="utc_hour" type="text" placeholder="2025-07-07T00:00:00Z" value="{{ lookup.utc_hour }}">
+        </div>
+        <div>
+          <button type="submit">Inspect source trace</button>
+        </div>
+      </div>
+    </form>
+  </section>
+
+  {% if not available %}
+  <section class="warning" aria-labelledby="trace-unavailable-heading">
+    <h2 id="trace-unavailable-heading">Prepared results unavailable (HTTP 503)</h2>
+    <p>{{ message }}</p>
+    <p>{{ action }}</p>
+    <p>Verification reason: <code>{{ reason }}</code></p>
+  </section>
+  {% elif mode == "lookup" %}
+  <section aria-labelledby="examples-heading">
+    <h2 id="examples-heading">Highest absolute-error hours in current runs</h2>
+    <ul>
+      {% for item in examples %}
+      <li>
+        <a href="{{ item.trace_url }}"><code>{{ item.authority }} {{ item.interval_start_utc }}</code></a>
+        — actual {{ item.actual_mw }} MW, forecast {{ item.forecast_mw }} MW, signed error {{ item.error_mw }} MW
+      </li>
+      {% empty %}
+      <li>No paired hours available in prepared runs.</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% elif mode == "detail" %}
+  <section aria-labelledby="hour-summary-heading">
+    <h2 id="hour-summary-heading">{{ authority_label }} · <code>{{ utc_hour }}</code></h2>
+    <p class="muted">Permalink: <a href="{{ permalink }}"><code>{{ permalink }}</code></a> · AnalysisRun #{{ run.pk }} · AuthorityHour #{{ hour.authority_hour_id }}</p>
+    <div class="table-scroll">
+      <table>
+        <tbody>
+          <tr><th scope="row">Operating clock</th><td>{{ operating_clock }}</td><th scope="row">Local date / hour / fold</th><td>{{ hour.local_date }} · {{ hour.local_hour|stringformat:"02d" }}:00 (fold {{ hour.local_fold }})</td></tr>
+          <tr><th scope="row">UTC month / season</th><td><code>{{ hour.utc_month }}</code> · {{ season_label }}</td><th scope="row">Sample eligibility</th><td>{% if hour.paired %}Paired D+DF{% else %}Excluded pair{% endif %} · {% if hour.weather_matched %}Weather-matched{% else %}Not weather-matched{% endif %}</td></tr>
+          <tr><th scope="row">Actual / Forecast (MW)</th><td>{{ hour.actual_mw|default_if_none:"Unavailable" }} / {{ hour.forecast_mw|default_if_none:"Unavailable" }}</td><th scope="row">Signed / Abs Error (MW)</th><td>{{ hour.error_mw|default_if_none:"Unavailable" }} / {{ hour.absolute_error_mw|default_if_none:"Unavailable" }}</td></tr>
+          <tr><th scope="row">Regional weather proxy</th><td>{% if temperature_display != None %}{{ temperature_display }} °C (exact <code>{{ temperature_exact.numerator }} / {{ temperature_exact.denominator }}</code>){% else %}Unavailable (<code>{{ weather_hour.exclusion_reason }}</code>){% endif %}</td><th scope="row">Temp regime</th><td>{{ temp_regime_label }}</td></tr>
+          {% if hour.exclusion_reasons %}
+          <tr><th scope="row">Exclusion reasons</th><td colspan="3">{% for r in hour.exclusion_reasons %}<code>{{ r }}</code> {% endfor %}</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="electricity-trace-heading">
+    <h2 id="electricity-trace-heading">Electricity demand (D) and archived forecast (DF) lineage</h2>
+    {% for family in electricity_traces %}
+    <h3>{{ family.label }}</h3>
+    {% if family.product_exclusions %}
+    <p>Exclusions: {% for reason in family.product_exclusions %}<code>{{ reason }}</code> {% endfor %}</p>
+    {% endif %}
+    <div class="table-scroll">
+      <table>
+        <caption>Candidate observations for this hour ({{ family.candidates|length }}).</caption>
+        <thead><tr><th scope="col">Candidate ID</th><th scope="col">Value (MW)</th><th scope="col">Source field</th><th scope="col">Selected on AnalysisHour</th><th scope="col">Source record</th></tr></thead>
+        <tbody>
+          {% for cand in family.candidates %}
+          <tr>
+            <td>{{ cand.id }}</td>
+            <td>{{ cand.value_mw }}</td>
+            <td><code>{{ cand.source_value_field }}</code></td>
+            <td>{% if cand.is_selected %}<strong>Yes</strong>{% else %}No{% endif %}</td>
+            <td><a href="#source-{{ cand.source_record_id }}">Source record {{ cand.source_record_id }}</a></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5">No candidate observations present for this hour.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="table-scroll">
+      <table>
+        <caption>Selection decisions ({{ family.decisions|length }}).</caption>
+        <thead><tr><th scope="col">Decision ID / Seq</th><th scope="col">Outcome</th><th scope="col">Chosen candidate</th><th scope="col">Reviewer / Time</th><th scope="col">Reason</th><th scope="col">Reviewed evidence snapshot</th></tr></thead>
+        <tbody>
+          {% for dec in family.decisions %}
+          <tr>
+            <td>{{ dec.id }} (seq {{ dec.sequence }}){% if dec.is_active %} <strong>Active</strong>{% endif %}</td>
+            <td><code>{{ dec.outcome }}</code></td>
+            <td>{{ dec.chosen_candidate_id|default_if_none:"None" }}</td>
+            <td>{{ dec.reviewer }}<br><small>{{ dec.decided_at|date:"c" }}</small></td>
+            <td>{{ dec.reason }}</td>
+            <td><code>{{ dec.reviewed_evidence }}</code></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6">No SelectionDecision rows recorded for this series/hour.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if family.issues %}
+    <div class="table-scroll">
+      <table>
+        <caption>Retained quality issues ({{ family.issues|length }}).</caption>
+        <thead><tr><th scope="col">Issue ID</th><th scope="col">Code</th><th scope="col">Message</th><th scope="col">Source record</th><th scope="col">Recorded at</th></tr></thead>
+        <tbody>
+          {% for iss in family.issues %}
+          <tr>
+            <td>{{ iss.id }}</td>
+            <td><code>{{ iss.code }}</code></td>
+            <td>{{ iss.message }}</td>
+            <td>{% if iss.source_record_id %}<a href="#source-{{ iss.source_record_id }}">Source record {{ iss.source_record_id }}</a>{% else %}None{% endif %}</td>
+            <td>{{ iss.created_at|date:"c" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </section>
+
+  <section aria-labelledby="weather-trace-heading">
+    <h2 id="weather-trace-heading">Weather proxy contributors and station slots (ProxyRun #{{ weather_hour.run_id }})</h2>
+    <p class="muted">Definition {{ proxy_definition.version }} (requires {{ proxy_definition.minimum_stations }} of {{ proxy_definition.primary_count }} primary stations) · Contributors retained: {{ weather_hour.contributor_count }}</p>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Ordinal</th>
+            <th scope="col">Station (ICAO / GHCNh)</th>
+            <th scope="col">Slot outcome</th>
+            <th scope="col">Weight</th>
+            <th scope="col">Selected observation</th>
+            <th scope="col">WeatherSelectionDecision</th>
+            <th scope="col">Exclusions / Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in station_slots %}
+          <tr>
+            <td>{{ item.ordinal }}</td>
+            <td><strong>{{ item.icao }}</strong><br><code>{{ item.ghcnh_id }}</code><br><small>HOMR artifact {{ item.homr_artifact_id }}</small></td>
+            <td>{% if item.slot %}<code>{{ item.slot.outcome }}</code>{% else %}Missing slot{% endif %}</td>
+            <td>
+              {% if item.contributor and item.contributor.effective_weight_numerator != None %}
+                {{ item.contributor.effective_weight_numerator }} / {{ item.contributor.effective_weight_denominator }}
+              {% else %}
+                Unavailable
+              {% endif %}
+            </td>
+            <td>
+              {% if item.candidate %}
+                {{ item.candidate.temperature_tenths_c }} tenths °C<br>
+                <small>{{ item.candidate.observed_at_utc|date:"c" }} · {{ item.candidate.report_type }}</small>
+              {% else %}
+                None
+              {% endif %}
+            </td>
+            <td>
+              {% if item.decision %}
+                #{{ item.decision.pk }} (seq {{ item.decision.sequence }})<br>
+                <small>{{ item.decision.reviewer }} · {{ item.reviewed_candidate_count }} candidate(s)</small><br>
+                <small>{{ item.decision.reason }}</small>
+              {% else %}
+                None
+              {% endif %}
+            </td>
+            <td>
+              {% if item.slot and item.slot.exclusion_reasons %}
+                {% for r in item.slot.exclusion_reasons %}<code>{{ r }}</code> {% endfor %}
+              {% endif %}
+              {% if item.candidate %}
+                <a href="#source-{{ item.candidate.source_record_id }}">Source record {{ item.candidate.source_record_id }}</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="sources-trace-heading">
+    <h2 id="sources-trace-heading">Source records, import runs, artifacts, and acquisition evidence</h2>
+    <h3>Source records ({{ sources|length }})</h3>
+    {% for src in sources %}
+    <details id="source-{{ src.id }}" open>
+      <summary>Source record {{ src.id }} · {{ src.locator }}</summary>
+      <p><a href="#import-{{ src.import_id }}">ImportRun {{ src.import_id }}</a> · Original locator: <code>{{ src.original_locator }}</code></p>
+      <dl>
+        {% for key, val in src.fields %}
+        <dt>{{ key }}</dt>
+        <dd><code>{{ val }}</code></dd>
+        {% endfor %}
+      </dl>
+    </details>
+    {% empty %}
+    <p>No SourceRecords referenced on this hour.</p>
+    {% endfor %}
+
+    <h3>Import runs ({{ imports|length }})</h3>
+    {% for imp in imports %}
+    <details id="import-{{ imp.pk }}">
+      <summary>ImportRun {{ imp.pk }} · {{ imp.parser_name }} v{{ imp.parser_version }} ({{ imp.status }})</summary>
+      <p><a href="#artifact-{{ imp.artifact_id }}">Artifact {{ imp.artifact_id }}</a> · Configuration SHA-256: <code>{{ imp.configuration_sha256 }}</code></p>
+      {% if imp.configuration.parent_sha256 %}<p>Parent SHA-256: <code>{{ imp.configuration.parent_sha256 }}</code></p>{% endif %}
+    </details>
+    {% endfor %}
+
+    <h3>Source artifacts and retrievals ({{ artifacts|length }})</h3>
+    {% for item in artifacts %}
+    <details id="artifact-{{ item.artifact.pk }}">
+      <summary>Artifact {{ item.artifact.pk }} · {{ item.artifact.byte_size }} bytes · SHA-256 {{ item.artifact.sha256 }}</summary>
+      {% if item.artifact.storage_path %}<p>Relative storage path: <code>{{ item.artifact.storage_path }}</code></p>{% endif %}
+      {% for ev in item.retrievals %}
+      <p><strong>{{ ev.product }}</strong> · {{ ev.retrieved_at|date:"c" }}<br><code>{{ ev.source_url }}</code><br><small>{{ ev.timestamp_convention }}</small></p>
+      {% empty %}
+      <p class="muted">No direct retrieval event attached to these extracted/mapped bytes; trace parent/source artifacts above.</p>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <footer>GridForecast · Local retrospective research prototype · Single-hour evidence trace never modifies SQLite.</footer>
+</main>
+</body>
+</html>
