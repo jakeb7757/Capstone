@@ -2,6 +2,53 @@
 
 GridForecast's approved purpose is retrospective archived-forecast reliability across SWPP, MISO, and ERCO for 2025, with NOAA observed-temperature proxies and a separate qualified regression benchmark. This replaces the historical proposal's SPP-only prospective emphasis; see the [instructor greenlight](../feedback/proposal-addendum-2026-11-07.md) and [approved design](docs/PHASE0_DESIGN.md).
 
+## Reviewer Quickstart (`python manage.py review_demo`)
+
+Run the full-study 2025 application from `prototype/` in a clean Python **3.12** environment with zero extra flags ([ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md), [ADR-0059](docs/decisions/pr-phase5-review-demo/0059-persistent-review-demo-startup.md)):
+
+### Windows PowerShell
+
+```powershell
+Set-Location prototype
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+$env:DJANGO_SECRET_KEY = (.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(50))")
+.\.venv\Scripts\python.exe manage.py review_demo
+```
+
+### macOS / Linux
+
+```sh
+cd prototype
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip check
+export DJANGO_SECRET_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(50))')"
+.venv/bin/python manage.py review_demo
+```
+
+*(Note: Clean-clone end-to-end verification was executed on **Windows / Python 3.12.14**; separate-OS **macOS / Linux** clean-clone verification remains unverified on this host.)*
+
+### Cold Preparation vs. Warm Reuse
+
+- **Zero-flag study dispatch:** `manage.py` defaults `DJANGO_SETTINGS_MODULE` to `config.study_settings` (`db.study.sqlite3`, `GRIDFORECAST_DASHBOARD_MODE = "study"`) only when invoking `review_demo` without `--settings` or `DJANGO_SECRET_KEY`-incompatible overrides, keeping Phase 1 slice commands (`config.settings`, `db.sqlite3`) and tests untouched.
+- **Cold start (empty `db.study.sqlite3`):** Verifies the frozen [EIA-2025](data/study/eia-2025/README.md) and [NOAA-2025](data/study/noaa-2025/README.md) packages offline, applies migrations (`0001`–`0020`), runs all 12 idempotent study stages (`import_study_*`, `apply_eia_study_selection`, `import_noaa_study`, `apply_noaa_study_selection`, `build_study_weather_proxies`, read-only `evaluate_study_quality`, `build_study_reliability`, `build_study_modeling`), writes `PreparationState` (`sequence=1`, SHA-256 fingerprint), and serves `http://127.0.0.1:8000/`.
+  - *Measured clean-clone Windows benchmark (`Python 3.12.14`):* **`750.352s`** wall-clock (`748,158 ms` internal across all 12 stages), producing a **`1,293,799,424`-byte (`1,233.86 MiB`)** `db.study.sqlite3` containing `3` authorities (`SWPP`, `MISO`, `ERCO`), `28,512` `AuthorityHour` rows (`26,280` 2025 + `2,232` Dec 2024 warm-up), `26,280` `AnalysisHour` rows, `26,280` `AvailabilityCheck` rows, `17,182` `Prediction` rows, and `1` completed `PreparationState`.
+- **Warm start (subsequent launches):** Verifies zero pending migrations, file-level SHA-256 digests of frozen manifests/artifacts on disk, configuration digests, run IDs, and table `(count, max_id)` watermarks with **zero** reimport, recomputation, or model refitting, then serves immediately.
+  - *Measured clean-clone Windows warm benchmark:* internal fingerprint verification **`747–943 ms`** (`2.654s` warm relaunch wall-clock / `3.776s` post-cold wall-clock including Python/Django/scikit-learn imports; `--verify-only` `785 ms` internal / `2.764s` wall-clock), preserving bit-for-bit identical `db.study.sqlite3`.
+- **Fail-closed invalid-state stop:** Incomplete (`in_progress`), `failed`, untracked, development-slice, missing-source, stale-schema, stale-configuration, or corrupt-watermark databases stop cleanly with an actionable `CommandError` diagnostic and never fall back to a sample, download upstream data, or delete `db.study.sqlite3`.
+- **CLI flags:** `--addrport 127.0.0.1:8000` (strictly loopback `127.0.0.1:<port>` or `localhost:<port>` per ADR-0014), `--no-server` (JSON summary without serving), `--verify-only` (strict zero-write read-only check), and `--prepare-new-run` (explicit non-destructive recovery preserving prior lineage). No sample/full dataset toggle exists.
+
+### Local Endpoints & Honest Disclosures
+
+- **Browser routes on `http://127.0.0.1:8000/`:**
+  - `/` — Three-authority 2025 reliability dashboard (validated GET filters, side-by-side **Available** vs. **Cross-Authority UTC Common Hour** KPIs, top-25 errors, failed ADR-0009 gates, caveats).
+  - `/charts/monthly_error.png`, `/charts/diurnal_profile.png`, `/charts/temp_regime.png` — Server-rendered Matplotlib `Agg` PNG charts.
+  - `/trace/` and `/trace/<authority>/<YYYY-MM-DDTHH:00:00Z>/` — Single-hour candidate, selection, weather contributor, and raw source-record lineage.
+  - `/models/` — Phase 4 August 31 fixed-fit OLS vs. elapsed-168h seasonal-naive baseline evaluation labeled **Retrospective under availability assumptions**.
+- **Key study limitations:** Archived EIA-930 forecast issue times and release vintages are unverified; NOAA airport combinations are unweighted observed proxies (not historical weather forecasts); **`16` failed ADR-0009 coverage gates** and **`65` contiguous `>24h` gaps** remain honestly retained without interpolation ([ingestion_summary.md](reports/ingestion_summary.md)); and in Phase 4 evaluation ([model_evaluation.md](reports/model_evaluation.md)), the `168h` seasonal-naive baseline achieved lower MAE than fixed-fit OLS across all three authorities in both validation and holdout while ADR-0009 monthly `>=90%` conditional sample gates flagged `MISO 2025-08` (`88.84%`) and `ERCO 2025-12` (`83.87%`).
+
 ## Current status
 
 The Python/Django/SQLite runtime now includes `Authority` and `AuthorityHour`, with an initial schema migration and synthetic database/time tests under the approved [Task A plan](docs/PHASE1_ELECTRICITY_SCHEMA_PLAN.md). These tables represent authority identity and expected UTC intervals; observations live in separate families and migrations seed no data. The student reviewed the Task A diff and explicitly authorized its supplied staged package for commit.
@@ -18,7 +65,7 @@ Approved [W1 / ADR-0029](docs/decisions/pr-phase1-weather-schema/0029-weather-re
 
 B1 now aligns weather candidates with original NOAA `STATION` fields and adds nullable exact `temperature_tenths_c` storage under Approved ADRs 0031-0033. Migration `0005_weather_temperature` adds only that column; source text/QC remains unchanged, and parsing success does not select a report or certify weather quality. The [NOAA plan](docs/PHASE1_NOAA_IMPORT_PLAN.md) separates this candidate step from B2 package construction/import.
 
-Under `config.settings` (`GRIDFORECAST_DASHBOARD_MODE = "slice"`), the root page `/` displays verified saved reliability results for the SWPP development week, including both sample summaries, hourly comparisons and expandable source/weather evidence. Under `config.study_settings` (`GRIDFORECAST_DASHBOARD_MODE = "study"`), `/` renders the full-study 2025 three-authority analyst dashboard (`SWPP`, `MISO`, `ERCO`) with validated GET filters (`authority`, `month`, `date_from`/`date_to`, `season`, `local_hour`, `temp_regime`, `sample_mode`), side-by-side available vs. UTC common-hour KPIs, server-rendered Matplotlib `Agg` PNG charts (`/charts/*.png`), `/trace/` single-hour source lineage, and surfaced ADR-0009 failed gates alongside analytical caveats. Schema migration `0018_analysis_hour` retains the normalized reliability row design without modifying Phase 1 delivery, while migration `0019_modeling`, `gridforecast/availability.py`, `gridforecast/modeling.py`, `run_study_modeling`, [reports/model_evaluation.md](reports/model_evaluation.md), and `/models/` (`study_models.html`) deliver the Phase 4 single-fit August 31 OLS vs. 168h seasonal-naive baseline evaluation labeled **Retrospective under availability assumptions** under [ADR-0058](docs/decisions/pr-phase4-availability-and-features/0058-phase4-availability-features-regression-and-baseline.md). Missing/stale/unverifiable prepared results produce a clear **503** page and invalid GET query parameters return **400**; requests never import, approve, calculate, or write data. Single-command `review_demo` startup (`Phase 5`) remains subsequent work.
+Under `config.settings` (`GRIDFORECAST_DASHBOARD_MODE = "slice"`), the root page `/` displays verified saved reliability results for the SWPP development week, including both sample summaries, hourly comparisons and expandable source/weather evidence. Under `config.study_settings` (`GRIDFORECAST_DASHBOARD_MODE = "study"`), `/` renders the full-study 2025 three-authority analyst dashboard (`SWPP`, `MISO`, `ERCO`) with validated GET filters (`authority`, `month`, `date_from`/`date_to`, `season`, `local_hour`, `temp_regime`, `sample_mode`), side-by-side available vs. UTC common-hour KPIs, server-rendered Matplotlib `Agg` PNG charts (`/charts/*.png`), `/trace/` single-hour source lineage, and surfaced ADR-0009 failed gates alongside analytical caveats. Schema migration `0018_analysis_hour` retains the normalized reliability row design without modifying Phase 1 delivery, while migration `0019_modeling`, `gridforecast/availability.py`, `gridforecast/modeling.py`, `run_study_modeling`, [reports/model_evaluation.md](reports/model_evaluation.md), and `/models/` (`study_models.html`) deliver the Phase 4 single-fit August 31 OLS vs. 168h seasonal-naive baseline evaluation labeled **Retrospective under availability assumptions** under [ADR-0058](docs/decisions/pr-phase4-availability-and-features/0058-phase4-availability-features-regression-and-baseline.md). Missing/stale/unverifiable prepared results produce a clear **503** page and invalid GET query parameters return **400**; requests never import, approve, calculate, or write data. Phase 5 adds `PreparationState` (migration `0020_preparation_state`), `gridforecast/preparation.py`, zero-flag `manage.py` study dispatch, and `python manage.py review_demo` under [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) and [ADR-0059](docs/decisions/pr-phase5-review-demo/0059-persistent-review-demo-startup.md).
 
 The prototype connects official sources → validated relational data → persisted reliability analysis → Django output (SS → DM → BA → SS). Actual task verification and developer review status are recorded in [PR_PLAN.md](docs/PR_PLAN.md) and [AI_LOG.md](../AI_LOG.md). CN deployment/authentication remain one-year projections.
 
@@ -652,15 +699,22 @@ Run page checks with `.venv/Scripts/python.exe manage.py test gridforecast.tests
 
 The authentic bounded EIA source package/import is implemented; it uses the saved official parent and adds no new source download or API call. Task A/B/C foundations are merged. Initial electricity selection's export/apply workflow was reviewed and explicitly applied in the recorded Windows environment: 336 decisions support 168 selected pairs there. W1 adds the weather report schema and B1 adds exact temperature candidate storage; NOAA source packaging/import (B2) is now implemented. Weather review and hourly proxy construction (W3) are implemented; persisted forecast-error analysis is implemented under ADR-0037 and its bounded Django delivery is implemented under the approved delivery plan. Initial-selection staged inspection and commit/push authorization are confirmed; actual Git outcomes are reported separately; see the [selection decision/results](docs/decisions/pr-phase1-initial-selection/0028-reviewed-initial-electricity-selection.md), [EIA import plan/results](docs/PHASE1_EIA_IMPORT_PLAN.md), [weather sequence](docs/decisions/pr-phase1-weather-schema/0029-weather-report-schema.md#phase-1-weather-sequence) and [phase roadmap](docs/IMPLEMENTATION_PLAN.md).
 
-The final [ADR-0017](docs/decisions/pr-phase0-design/0017-data-evidence-packaging.md) / [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) contract requires committed full-study source extracts/manifests and official-source reconstruction tools. After dependencies are installed, `review_demo` must eventually prepare the full available 2025 three-authority data once and reuse persisted results on matching warm starts. It is planned, not runnable now. No external audit directory, API key, or prebuilt database will be an ordinary reviewer prerequisite.
+The finalized [ADR-0017](docs/decisions/pr-phase0-design/0017-data-evidence-packaging.md) / [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) / [ADR-0059](docs/decisions/pr-phase5-review-demo/0059-persistent-review-demo-startup.md) contract uses committed frozen full-study source extracts/manifests ([data/study/eia-2025/](data/study/eia-2025/README.md), [data/study/noaa-2025/](data/study/noaa-2025/README.md), [review_approvals.json](data/study/review_approvals.json)) and separate official-source reconstruction commands (`build_eia_study`, `build_noaa_study`). `python manage.py review_demo` prepares the complete 2025 three-authority database once and reuses matching persisted results on warm startup without requiring an external audit directory, API key, or prebuilt database.
 
 W3 increment A now provides weather review/export/apply/current-selection services under Approved ADR-0035. Actual review approval and proxy construction are separate; the earlier W1/W2 descriptions above retain their narrower task boundaries. Codex (GPT-6) implemented increment A under explicit developer authorization; actual tests, generated-code review and remaining developer participation are recorded separately in the AI log.
 
 W3 increment B adds the approved ADR-0036 mapping/derived models, atomic build/reuse and current-run verification. Codex (GPT-6) implemented this scope and its tests/documentation under explicit developer authorization. Actual verification and pending developer explanation/practical/full-diff review are recorded separately in AI_LOG.md; generated code and passing tests do not establish developer understanding or acceptance.
 
-Full-study data documentation must include official EIA/NOAA URLs, retrieval times, hashes, terms, raw interval labels, transformations, and missingness. Existing coverage failures remain disclosed; NOAA temperatures are regional point-observation proxies. Archived values may be revised and historical issue times are unverified. Regression must be labeled **retrospective under availability assumptions**, with no as-issued backtest, operational-alert, or improvement claim. The bounded reliability page exists; regression results do not.
+Full-study data documentation records official EIA/NOAA URLs, retrieval times, hashes, terms, raw interval labels, transformations, and missingness. Existing coverage failures remain disclosed; NOAA temperatures are regional point-observation proxies. Archived values may be revised and historical issue times are unverified. Phase 4 regression results are labeled **Retrospective under availability assumptions**, with no as-issued backtest, operational-alert, or improvement claim, and honestly report that the 168h seasonal-naive baseline outperformed fixed-fit OLS in MAE across all three authorities ([reports/model_evaluation.md](reports/model_evaluation.md)).
 
 ## AI use and review
+
+Two AI coding tools contributed under developer supervision, ADR checkpoints, staged-diff inspection, and comprehension checks logged in [AI_LOG.md](../AI_LOG.md):
+
+- **Codex (GPT-6):** Assisted with Phase 0 governance/ADRs (`0001`–`0021`), Phase 1 runtime/schema/provenance/import/selection/weather/slice Django delivery (`ADRs 0022`–`0037`), and early Phase 2 record-family slices (`ADRs 0038`–`0054`).
+- **Antigravity (Gemini 4 Neon):** Assisted with Phase 2 full-study EIA selection/interchange, 13-station NOAA package/selection/proxies, and ADR-0009 quality audit (`ADRs 0055`–`0056`, PRs #37–#40), Phase 3 three-authority reliability engine, dashboard, Matplotlib charts, and `/trace/` lineage (`ADR-0057`, PRs #41–#42), Phase 4 availability ledger, August 31 OLS vs. 168h seasonal-naive evaluation, and `/models/` (`ADR-0058`, PRs #43–#44), and Phase 5 `review_demo` persistent reviewer startup (`ADR-0059`, PR #45).
+
+Detailed per-session dates, file lists, developer review/approvals, comprehension exercises, and exact test/benchmark outputs live in [AI_LOG.md](../AI_LOG.md). Historical Phase 1 task summaries follow below for reference.
 
 For Django delivery, Codex (GPT-6) implemented the approved ten-file plan: the selector/view/route/template, HTTP and authentic source-to-page tests, and operational/learning documentation. Actual checks, the developer's scoped explanations/practical modification, reported browser/narrow-window/expanded-evidence inspection and complete generated/staged-diff review are recorded in [AI_LOG.md](../AI_LOG.md). The developer explicitly authorized commit/push after staged inspection; actual publication outcomes are supplied by Git history/completion output. Agent verification alone does not establish developer understanding or acceptance.
 

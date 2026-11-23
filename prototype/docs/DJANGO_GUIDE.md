@@ -10,13 +10,13 @@ Paths below are relative to `prototype/`. The Django **project** configures the 
 
 | Location | What to look for |
 |---|---|
-| [manage.py](../manage.py) | Command-line entry point. |
+| [manage.py](../manage.py) | Command-line entry point; defaults `review_demo` (when no `--settings` or `DJANGO_SETTINGS_MODULE` is given) to `config.study_settings` while keeping all other commands on `config.settings`. |
 | [config/settings.py](../config/settings.py), [study_settings.py](../config/study_settings.py) | Installed apps, SQLite (`db.sqlite3` default slice vs. `db.study.sqlite3` full study), `GRIDFORECAST_DASHBOARD_MODE` (`"slice"` vs. `"study"`), middleware, and template configuration. |
 | [config/urls.py](../config/urls.py) | Maps `/` (`reliability-results`), `/charts/<chart_name>.png` (`reliability-chart`), `/trace/` / `/trace/<authority>/<utc_hour>/` (`hour-trace-lookup`, `hour-trace-detail`), and `/models/` (`study-models`). |
 | [config/wsgi.py](../config/wsgi.py), [config/asgi.py](../config/asgi.py) | Standard server entry points. |
 | [gridforecast/apps.py](../gridforecast/apps.py) | Registers the application. |
-| [gridforecast/models/](../gridforecast/models/) | Model classes, imported through `models/__init__.py` for Django discovery. |
-| [gridforecast/migrations/](../gridforecast/migrations/) | Versioned database schema operations. |
+| [gridforecast/models/](../gridforecast/models/) | Model classes, imported through `models/__init__.py` for Django discovery (`30` models including `PreparationState`). |
+| [gridforecast/migrations/](../gridforecast/migrations/) | Versioned database schema operations (`0001_initial` through `0020_preparation_state`). |
 | [gridforecast/ingestion/](../gridforecast/ingestion/) | EIA/NOAA package readers and import services, provenance identity and exact source-temperature conversion. |
 | [gridforecast/selection.py](../gridforecast/selection.py), [initial_selection.py](../gridforecast/initial_selection.py) | Per-key review/selection and the bounded development-week review workflow. |
 | [gridforecast/weather_selection.py](../gridforecast/weather_selection.py) | Weather quality, complete evidence snapshots and explicit station-hour review. |
@@ -26,21 +26,22 @@ Paths below are relative to `prototype/`. The Django **project** configures the 
 | [gridforecast/study_reliability.py](../gridforecast/study_reliability.py) | Full-study 2025 three-authority reliability persistence (`AnalysisRun` + `AnalysisHour`), fast watermarked reads, and available vs. common-hour SQL filtering. |
 | [gridforecast/availability.py](../gridforecast/availability.py) | Phase 4 constituent-level 48h grid / 24h weather availability ledger, preceding-local-day noon `origin_utc` checks, chronological embargo/boundary rules, and exact ADR-0004 17-feature extraction. |
 | [gridforecast/modeling.py](../gridforecast/modeling.py) | Phase 4 August 31 `17:00Z` single-fit `StandardScaler` + OLS regression, 168h seasonal-naive baseline, complete-local-day peak metrics, 3-way archived `DF` comparator, ADR-0009 monthly `>=90%` conditional gates, and `model_evaluation.md` renderer. |
+| [gridforecast/preparation.py](../gridforecast/preparation.py) | Phase 5 `review_demo` orchestration: cold 12-stage study build, `<1s` read-only warm fingerprint verification, `--prepare-new-run` recovery, and fail-closed invalid-state diagnostics. |
 | [gridforecast/charts.py](../gridforecast/charts.py) | Server-rendered Matplotlib `Agg` PNG chart builders (`monthly_error`, `diurnal_profile`, `temp_regime`) with zero JS libraries. |
-| [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only slice, filtered study dashboard, PNG chart, and `/trace/` source-lineage selectors and `@require_safe` HTTP views. |
+| [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only slice, filtered study dashboard, PNG chart, `/trace/` source-lineage, and `/models/` modeling selectors and `@require_safe` HTTP views. |
 | [reliability.html](../gridforecast/templates/gridforecast/reliability.html), [study_dashboard.html](../gridforecast/templates/gridforecast/study_dashboard.html), [hour_trace.html](../gridforecast/templates/gridforecast/hour_trace.html), [study_models.html](../gridforecast/templates/gridforecast/study_models.html) | Development-slice results template, full-study three-authority filtered dashboard, single-hour record-to-source lineage template, and `/models/` regression vs. baseline evaluation page. |
-| [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom Django management command wrappers (import, review, proxy, quality report, and analysis). |
-| [gridforecast/tests/](../gridforecast/tests/) | Model, ingestion, time, record-family, quality, selection, proxy, and UI tests. |
-| [reports/ingestion_summary.md](../reports/ingestion_summary.md) | Committed full-study 2025 ADR-0009 quality audit summary generated from the prepared study database. |
+| [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom Django management command wrappers (`review_demo`, import, review, proxy, quality report, reliability, and modeling). |
+| [gridforecast/tests/](../gridforecast/tests/) | Model, ingestion, time, record-family, quality, selection, proxy, reliability, modeling, UI, and `review_demo` tests. |
+| [reports/ingestion_summary.md](../reports/ingestion_summary.md), [reports/model_evaluation.md](../reports/model_evaluation.md) | Committed full-study 2025 ADR-0009 quality audit summary and Phase 4 model evaluation report. |
 | [data/development/](../data/development/), [data/study/](../data/study/) | Committed authentic EIA/NOAA development inputs and frozen full-study source packages plus [review_approvals.json](../data/study/review_approvals.json). |
 
 The SQLite file `db.sqlite3` is generated locally and ignored by Git. Application imports and calculations live in services, not in views or templates.
 
 ## 2. Application startup
 
-`python manage.py check` calls `main()` in `manage.py`. It defaults `DJANGO_SETTINGS_MODULE` to `config.settings`, then passes arguments to Django's `execute_from_command_line()`. Django loads settings, registers applications and executes the chosen command.
+`python manage.py check` calls `main()` in `manage.py`. `default_settings_module(sys.argv)` selects `config.study_settings` (`db.study.sqlite3`, `GRIDFORECAST_DASHBOARD_MODE = "study"`) when invoking `review_demo` without `--settings` or `DJANGO_SETTINGS_MODULE`, and keeps `config.settings` (`db.sqlite3`, `"slice"`) for all other commands. Django then loads settings, registers applications, and executes the chosen command.
 
-`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the twenty-nine model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
+`INSTALLED_APPS` contains `gridforecast.apps.GridforecastConfig`. Its `name="gridforecast"` identifies the package; `BigAutoField` supplies default integer primary keys. Django discovers the thirty model classes through [models/__init__.py](../gridforecast/models/__init__.py). Registration alone creates no tables or data.
 
 In settings:
 
@@ -67,6 +68,7 @@ A Django model class describes a table; fields describe columns and relationship
 | `WeatherProxyRun`, `StationHour`, `AuthorityWeatherHour`, `WeatherContributor` | One completed input snapshot, explicit reviewed station/hour slots, authority-hour results and protected contributor links within that run. |
 | [AnalysisRun, AnalysisHour](../gridforecast/models/analysis.py) | Immutable run metadata (`AnalysisRun`) and normalized indexed hourly rows (`AnalysisHour`) storing exact errors, operating-clock folds, seasons, `temp_regime`, and protected FKs for SQL filtering. |
 | [ModelRun, AvailabilityCheck, Prediction](../gridforecast/models/modeling.py) | Immutable Phase 4 modeling run metadata (`ModelRun`), normalized constituent-level availability ledger rows (`AvailabilityCheck`), and out-of-sample comparator rows (`Prediction`), all labeled `retrospective_under_availability_assumptions`. |
+| [PreparationState](../gridforecast/models/preparation.py) | Immutable-once-completed Phase 5 preparation ledger storing `sequence`, `status` (`in_progress`/`completed`/`failed`), `stage`, canonical SHA-256 `snapshot_sha256` / `configuration_sha256` / `fingerprint_sha256`, `run_inventory` watermarks, and `quality_summary`. |
 
 UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fixed UTC−05. `Authority.operating_timezone` provides those clocks for interpretation. Repeated local fall-back hours remain distinct UTC instants; see [time tests](../gridforecast/tests/test_authority_spine.py).
 
@@ -82,7 +84,7 @@ UTC interval starts are keys. SWPP/ERCO use Central time with DST; MISO uses fix
 
 [0007_weather_proxies.py](../gridforecast/migrations/0007_weather_proxies.py) adds the six mapping/derived tables and their keys/constraints. It creates no proxy data; the separate build command populates them after authentic import and review.
 
-[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist. Migrations `0009`–`0017` add aggregate/fuel generation, total/bilateral interchange, their selection pointers, and 4-primary ERCO weather proxy bounds; [0018_analysis_hour.py](../gridforecast/migrations/0018_analysis_hour.py) adds the normalized immutable `AnalysisHour` table and its five composite SQLite indexes without populating data; [0019_modeling.py](../gridforecast/migrations/0019_modeling.py) adds `ModelRun`, `AvailabilityCheck`, and `Prediction` with their constraints and indexes.
+[0008_analysis_run.py](../gridforecast/migrations/0008_analysis_run.py) adds the analysis table and its relationships/constraints. It computes no errors; `analyze_reliability_slice` separately prepares the results after reviewed source/proxy data exist. Migrations `0009`–`0017` add aggregate/fuel generation, total/bilateral interchange, their selection pointers, and 4-primary ERCO weather proxy bounds; [0018_analysis_hour.py](../gridforecast/migrations/0018_analysis_hour.py) adds the normalized immutable `AnalysisHour` table and its five composite SQLite indexes without populating data; [0019_modeling.py](../gridforecast/migrations/0019_modeling.py) adds `ModelRun`, `AvailabilityCheck`, and `Prediction` with their constraints and indexes; [0020_preparation_state.py](../gridforecast/migrations/0020_preparation_state.py) adds `PreparationState` and its status-shape/timestamp constraints.
 
 `makemigrations` generates schema operations from model changes. `sqlmigrate gridforecast 0001` shows SQL for inspection. `migrate` applies pending migrations and records their state; `showmigrations gridforecast` helps diagnose missing tables. Normal launches reuse the database.
 
@@ -236,7 +238,7 @@ Always supply the verified run in analytical queries; historical runs can repeat
 
 Inside the importer, `read_package()` verifies package consistency; `package_rows()` yields raw evidence and canonical starts. `_load_or_verify()` calls `register_candidate()` in [ingestion/electricity.py](../gridforecast/ingestion/electricity.py). `parse_whole_mw()` keeps integral values exact, rejects unsupported fractions and preserves missingness as issues rather than zeros.
 
-`transaction.atomic()` commits a block together or rolls it back on failure. The importer records run/provenance separately from its atomic data load so failure can remain inspectable. Identical successful imports verify/reuse retained evidence; pending/failed runs stop for inspection. Details belong in [ADR-0027](decisions/pr-phase1-eia-import/0027-eia-import-execution.md) and [import tests](../gridforecast/tests/test_eia_import.py). The explicit analysis command below persists results; `review_demo` remains unimplemented.
+`transaction.atomic()` commits a block together or rolls it back on failure. The importer records run/provenance separately from its atomic data load so failure can remain inspectable. Identical successful imports verify/reuse retained evidence; pending/failed runs stop for inspection. Details belong in [ADR-0027](decisions/pr-phase1-eia-import/0027-eia-import-execution.md) and [import tests](../gridforecast/tests/test_eia_import.py). For full-study reviewer startup, `python manage.py review_demo` ([preparation.py](../gridforecast/preparation.py)) orchestrates all 12 study stages once into `db.study.sqlite3` on cold start and verifies the persisted `PreparationState` fingerprint in under 1 second before calling `runserver` on warm launches.
 
 ### Selected pairs to persisted analysis
 
