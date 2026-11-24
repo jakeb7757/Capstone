@@ -440,8 +440,34 @@ def _classify_key(key_candidates, key_issues, run_ids, *, expected_product, allo
     return UNREVIEWED_BLOCKED
 
 
-def _evaluate_cohort(spec, package, sources, *, directory, base_dir):
-    runs, hours, definitions = spec.verify_import(sources, directory=directory, base_dir=base_dir)
+def _verify_cached_import_runs(runs):
+    run_ids = [run.pk for run in runs]
+    live_runs = {
+        row["pk"]: row
+        for row in ImportRun.objects.filter(pk__in=run_ids).values(
+            "pk", "status", "record_count", "configuration_sha256", "artifact__sha256",
+        )
+    }
+    if len(live_runs) != len(runs):
+        raise StudyDemandSelectionError("Study evidence changed during application. The batch was rolled back.")
+    for run in runs:
+        live = live_runs.get(run.pk)
+        if (
+            live is None
+            or live["status"] != ImportRun.Status.SUCCEEDED
+            or live["record_count"] != run.record_count
+            or live["configuration_sha256"] != run.configuration_sha256
+            or live["artifact__sha256"] != run.artifact.sha256
+        ):
+            raise StudyDemandSelectionError("Study evidence changed during application. The batch was rolled back.")
+
+
+def _evaluate_cohort_with_runs(spec, package, sources, *, directory, base_dir, verified_import=None):
+    if verified_import is None:
+        runs, hours, definitions = spec.verify_import(sources, directory=directory, base_dir=base_dir)
+    else:
+        runs, hours, definitions = verified_import
+        _verify_cached_import_runs(runs)
     run_ids = {run.pk for run in runs}
     ordered_series = _ordered_series_by_authority(spec, definitions)
     series_ids = [sid for entries in ordered_series.values() for sid, _, _, _ in entries]
@@ -585,6 +611,13 @@ def _evaluate_cohort(spec, package, sources, *, directory, base_dir):
         "blocked_samples": blocked_samples,
         "existing_decisions": decisions.count(),
     }
+    return summary, selected_rows, decisions, (runs, hours, definitions)
+
+
+def _evaluate_cohort(spec, package, sources, *, directory, base_dir):
+    summary, selected_rows, decisions, _ = _evaluate_cohort_with_runs(
+        spec, package, sources, directory=directory, base_dir=base_dir,
+    )
     return summary, selected_rows, decisions
 
 
@@ -763,7 +796,9 @@ def apply_study_selection_approval(approval_path, *, cohorts=None, directory, ba
             package, sources = spec.read_sources(directory)
             if package["manifest_sha256"] != manifest["eia_manifest_sha256"]:
                 raise StudyDemandSelectionError("Approval manifest eia_manifest_sha256 disagrees with verified study package.")
-            live, selected_rows, decisions = _evaluate_cohort(spec, package, sources, directory=directory, base_dir=base_dir)
+            live, selected_rows, decisions, verified_import = _evaluate_cohort_with_runs(
+                spec, package, sources, directory=directory, base_dir=base_dir,
+            )
             if live["counts"][UNREVIEWED_BLOCKED] > 0:
                 raise StudyDemandSelectionError(
                     f"Cohort {name} has {live['counts'][UNREVIEWED_BLOCKED]} unreviewed or blocked keys; "
@@ -778,7 +813,8 @@ def apply_study_selection_approval(approval_path, *, cohorts=None, directory, ba
                     or entry["counts"] != live["counts"]
                     or entry["absent_by_series"] != live["absent_by_series"]):
                 raise StudyDemandSelectionError(f"Approval manifest for {name} does not match live verified evidence.")
-            if not selected_rows:
+            selected_count = len(selected_rows)
+            if not selected_count:
                 raise StudyDemandSelectionError(f"Cohort {name} has no proposed selections.")
             reviewer = entry["reviewer"]
             stored_reason = f"{entry['reason']}\nApproval Evidence SHA-256: {live['evidence_sha256']}"
@@ -786,8 +822,10 @@ def apply_study_selection_approval(approval_path, *, cohorts=None, directory, ba
             if not reused:
                 decided_at = timezone.now()
                 _append_compact_selections(selected_rows, reviewer, stored_reason, decided_at)
-                after_live, after_selected, after_decisions = _evaluate_cohort(
+                del selected_rows
+                after_live, after_selected, after_decisions, _ = _evaluate_cohort_with_runs(
                     spec, package, sources, directory=directory, base_dir=base_dir,
+                    verified_import=verified_import,
                 )
                 if (after_live["evidence_sha256"] != live["evidence_sha256"]
                         or after_live["counts"] != live["counts"]
@@ -799,7 +837,7 @@ def apply_study_selection_approval(approval_path, *, cohorts=None, directory, ba
                 )
             results[name] = {
                 "evidence_sha256": live["evidence_sha256"],
-                "selected_keys": len(selected_rows),
+                "selected_keys": selected_count,
                 "reused": reused,
                 "counts": live["counts"],
                 "absent_by_series": live["absent_by_series"],

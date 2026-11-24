@@ -6,7 +6,7 @@ from itertools import batched
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from gridforecast.ingestion.identity import configuration_identity
@@ -217,8 +217,10 @@ def _load_or_verify_run(source_data, run, *, create):
 
     rows_prepared, summary = _expected_evidence(source_data, station.pk)
     if create:
+        use_returning = connection.features.can_return_rows_from_bulk_insert
+        record_ids = {}
         for batch in batched(rows_prepared, BATCH_SIZE):
-            SourceRecord.objects.bulk_create([
+            created = SourceRecord.objects.bulk_create([
                 SourceRecord(
                     import_run=run,
                     locator=locator,
@@ -227,7 +229,14 @@ def _load_or_verify_run(source_data, run, *, create):
                 )
                 for locator, raw, orig, _ in batch
             ])
-        record_ids = dict(SourceRecord.objects.filter(import_run=run).values_list("locator", "pk").iterator())
+            if use_returning:
+                for obj in created:
+                    if obj.pk is None:
+                        use_returning = False
+                        break
+                    record_ids[obj.locator] = obj.pk
+        if not use_returning or len(record_ids) != len(rows_prepared):
+            record_ids = dict(SourceRecord.objects.filter(import_run=run).values_list("locator", "pk").iterator())
         require(len(record_ids) == len(rows_prepared), "load_error", "SourceRecord count mismatch after bulk create.")
         for batch in batched(rows_prepared, BATCH_SIZE):
             WeatherObservation.objects.bulk_create([

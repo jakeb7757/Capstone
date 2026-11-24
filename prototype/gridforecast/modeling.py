@@ -8,14 +8,11 @@ from itertools import batched
 import json
 import math
 
-import numpy as np
 from django.db import connection, transaction
 from django.db.models import Count, Max
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.timezone import is_naive
-from sklearn.linear_model import LinearRegression
-from sklearn.preprocessing import StandardScaler
 
 from gridforecast.availability import (
     AvailabilityError,
@@ -166,6 +163,10 @@ def study_modeling_configuration(
 
 def fit_authority_ols(train_checks):
     """Fit training-only StandardScaler + LinearRegression once on retained common_eligible train rows."""
+    import numpy as np
+    from sklearn.linear_model import LinearRegression
+    from sklearn.preprocessing import StandardScaler
+
     eligible_train = [
         item for item in train_checks
         if item["partition"] == "train" and item["common_eligible"] is True
@@ -666,6 +667,8 @@ def _build_or_reuse_single_authority(
         }
 
     # Fit StandardScaler + OLS strictly on retained training rows.
+    import numpy as np
+
     scaler, model, preprocessing_json, coefficients_json = fit_authority_ols(checks)
 
     # In-sample training fit diagnostics (not stored in out-of-sample Prediction table).

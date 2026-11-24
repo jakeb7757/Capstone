@@ -368,7 +368,7 @@ def _prepare_study_authorities(authorities, directory, base_dir, *, verify_sourc
     try:
         report, slots, meta = review._evaluate_study_weather(
             directory=directory, base_dir=base_dir, verify_source_rows=verify_source_rows,
-            stations=primary_stations, include_slot_evidence=True,
+            stations=primary_stations, include_slot_evidence=True, retain_reviewed_evidence=False,
         )
     except review.WeatherSelectionError as error:
         raise WeatherProxyError("source_evidence_unverifiable", str(error)) from error
@@ -378,7 +378,8 @@ def _prepare_study_authorities(authorities, directory, base_dir, *, verify_sourc
     warmup_start, target_start, target_end = review.WARMUP_START, review.TARGET_START, review.TARGET_END
     expected_hours = meta["expected_hours"]
     expected_hour_set = {hr.astimezone(UTC) for hr in expected_hours}
-    manifest_sha, homr_meta = _study_homr_metadata(directory, verify_source_rows=verify_source_rows)
+    manifest_sha = report["noaa_manifest_sha256"]
+    homr_meta = meta["stations_meta"]
 
     primary_pks = [meta["stations"][st.ghcnh_id].pk for st in primary_stations]
     decision_counts = Counter()
@@ -761,8 +762,10 @@ def _study_projection(prepared):
 
 def _write_study_graph(run, prepared, results):
     slots = prepared["slots"]
+    use_returning = connection.features.can_return_rows_from_bulk_insert
+    slot_pks = {}
     for batch in batched(slots, STUDY_BATCH_SIZE):
-        StationHour.objects.bulk_create([
+        created_slots = StationHour.objects.bulk_create([
             StationHour(
                 run=run,
                 station_id=slot["station_id"],
@@ -774,14 +777,23 @@ def _write_study_graph(run, prepared, results):
             )
             for slot in batch
         ])
-    slot_pks = {
-        (st_id, hr_id): pk
-        for pk, st_id, hr_id in StationHour.objects.filter(run=run).values_list("pk", "station_id", "authority_hour_id").iterator(chunk_size=STUDY_BATCH_SIZE)
-    }
+        if use_returning:
+            for obj in created_slots:
+                if obj.pk is None:
+                    use_returning = False
+                    break
+                slot_pks[(obj.station_id, obj.authority_hour_id)] = obj.pk
+    if not use_returning or len(slot_pks) != len(slots):
+        slot_pks = {
+            (st_id, hr_id): pk
+            for pk, st_id, hr_id in StationHour.objects.filter(run=run).values_list("pk", "station_id", "authority_hour_id").iterator(chunk_size=STUDY_BATCH_SIZE)
+        }
 
     awh_items = list(results.items())
+    use_awh_returning = connection.features.can_return_rows_from_bulk_insert
+    awh_pks = {}
     for batch in batched(awh_items, STUDY_BATCH_SIZE):
-        AuthorityWeatherHour.objects.bulk_create([
+        created_awh = AuthorityWeatherHour.objects.bulk_create([
             AuthorityWeatherHour(
                 run=run,
                 authority_hour_id=hour_id,
@@ -789,10 +801,17 @@ def _write_study_graph(run, prepared, results):
             )
             for hour_id, val in batch
         ])
-    awh_pks = {
-        hr_id: pk
-        for pk, hr_id in AuthorityWeatherHour.objects.filter(run=run).values_list("pk", "authority_hour_id").iterator(chunk_size=STUDY_BATCH_SIZE)
-    }
+        if use_awh_returning:
+            for obj in created_awh:
+                if obj.pk is None:
+                    use_awh_returning = False
+                    break
+                awh_pks[obj.authority_hour_id] = obj.pk
+    if not use_awh_returning or len(awh_pks) != len(awh_items):
+        awh_pks = {
+            hr_id: pk
+            for pk, hr_id in AuthorityWeatherHour.objects.filter(run=run).values_list("pk", "authority_hour_id").iterator(chunk_size=STUDY_BATCH_SIZE)
+        }
 
     contributors = []
     for slot in slots:
@@ -937,6 +956,7 @@ def build_study_weather_proxies(*, authorities=STUDY_PROXY_AUTHORITIES, director
                     "reused": reused,
                     "summary": summary,
                 }
+            del prepared_map
             final_map = _prepare_study_authorities(
                 target_authorities, pkg_dir, base, verify_source_rows=False,
             )

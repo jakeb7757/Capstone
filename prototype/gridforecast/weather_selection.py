@@ -48,6 +48,15 @@ STUDY_BATCH_SIZE = 5000
 STUDY_DISPOSITIONS = ("selected", "excluded_no_reports", "excluded_rejected_only", "blocked")
 _DECIMAL_RE = re.compile(r"[0-9]{1,18}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_PROJECTED_FIELDS_13_SET = frozenset(PROJECTED_FIELDS_13)
+_STUDY_LOCATOR_KEYS = frozenset((
+    "parent_sha256", "parent_record", "physical_start", "physical_end", "extract_record", "raw_sha256",
+))
+_STUDY_CONFIG_KEYS = frozenset((
+    "schema_version", "scope", "authority", "role", "icao", "station",
+    "ncdc_station_id", "year", "parent_sha256", "locator_sha256",
+    "homr_sha256", "homr_stored_sha256", "contracts",
+))
 
 
 class WeatherSelectionError(ValueError):
@@ -643,7 +652,7 @@ def _verify_study_runs_fast(directory):
             evidence={"acquisition": homr_acq},
         )
         runs.append(run)
-    return package_summary, runs
+    return package_summary, runs, stations_meta
 
 
 def _study_candidate_evidence(cand, st_spec, expected_scope, expected_config_keys, artifact_hashes):
@@ -738,7 +747,15 @@ def _study_candidate_evidence(cand, st_spec, expected_scope, expected_config_key
     }
 
 
-def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, stations=None, include_slot_evidence=True):
+def _evaluate_study_weather(
+    *,
+    directory,
+    base_dir,
+    verify_source_rows=True,
+    stations=None,
+    include_slot_evidence=True,
+    retain_reviewed_evidence=True,
+):
     """Verify full-study NOAA source-to-DB state and evaluate deterministic QC/ranking over expected slots."""
     try:
         all_stations = noaa_study.STATIONS_13
@@ -748,8 +765,9 @@ def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, sta
         if verify_source_rows:
             package_summary, sources = read_noaa_study(directory)
             req_runs, _, _ = verify_noaa_study_import(package_summary, sources, directory=directory, base_dir=base_dir)
+            stations_meta = {s.station.icao: s.homr_entry for s in sources}
         else:
-            package_summary, req_runs = _verify_study_runs_fast(directory)
+            package_summary, req_runs, stations_meta = _verify_study_runs_fast(directory)
 
         all_db_stations = {s.ghcnh_id: s for s in WeatherStation.objects.filter(ghcnh_id__in=[st.ghcnh_id for st in all_stations])}
         _require(set(all_db_stations) == {st.ghcnh_id for st in all_stations}, "Import all 13 study weather stations before selection.")
@@ -763,8 +781,10 @@ def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, sta
         scoped_study_runs = list(
             ImportRun.objects.filter(parser_name=STUDY_PARSER_NAME).select_related("artifact").order_by("pk")
         )
+        runs_by_id = {}
         checked_runs = set()
         for run in [*req_runs, *scoped_study_runs]:
+            runs_by_id[run.pk] = run
             if run.pk not in checked_runs:
                 run.full_clean()
                 run.artifact.full_clean()
@@ -773,16 +793,13 @@ def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, sta
         expected_hours = _expected_study_hours()
         warmup_bound, target_bound = WARMUP_START, TARGET_END
         all_station_pks = [all_db_stations[st.ghcnh_id].pk for st in all_stations]
-        spec_by_ghcnh = {st.ghcnh_id: st for st in all_stations}
+        spec_by_station_pk = {all_db_stations[st.ghcnh_id].pk: st for st in all_stations}
         target_pks = {all_db_stations[st.ghcnh_id].pk for st in stations}
 
         expected_scope = noaa_study._scope()
-        expected_config_keys = {
-            "schema_version", "scope", "authority", "role", "icao", "station",
-            "ncdc_station_id", "year", "parent_sha256", "locator_sha256",
-            "homr_sha256", "homr_stored_sha256", "contracts",
-        }
+        expected_contracts = noaa_study.STUDY_CONTRACTS
         artifact_hashes = set(SourceArtifact.objects.values_list("sha256", flat=True))
+        validated_runs = {}
 
         # Audit ALL 13 stations' in-window candidates and source-record completeness so no subset hides corruption.
         grouped = defaultdict(list)
@@ -798,29 +815,150 @@ def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, sta
                 observed_at_utc__gte=warmup_bound,
                 observed_at_utc__lt=target_bound,
             )
-            .select_related("station", "source_record__import_run__artifact")
+            .values_list(
+                "pk",
+                "station_id",
+                "observed_at_utc",
+                "report_type",
+                "source_code",
+                "source_station_id",
+                "temperature_tenths_c",
+                "source_record_id",
+                "source_record__locator",
+                "source_record__raw_payload",
+                "source_record__original_locator",
+                "source_record__import_run_id",
+            )
             .order_by("pk")
         )
-        for cand in candidates_qs.iterator(chunk_size=STUDY_BATCH_SIZE):
-            run = cand.source_record.import_run
-            if run.pk not in checked_runs:
-                run.full_clean()
-                run.artifact.full_clean()
-                checked_runs.add(run.pk)
-            cand_run_ids.add(run.pk)
-            seen_sr_ids.add(cand.source_record_id)
-            st_spec = spec_by_ghcnh[cand.station.ghcnh_id]
-            entry = _study_candidate_evidence(cand, st_spec, expected_scope, expected_config_keys, artifact_hashes)
-            if cand.station_id in target_pks:
+        for (
+            cand_pk, station_id, observed_at_utc, report_type, source_code, source_station_id,
+            temp_tenths, sr_id, sr_locator, raw, loc, run_id,
+        ) in candidates_qs.iterator(chunk_size=STUDY_BATCH_SIZE):
+            run_cache_key = (run_id, station_id)
+            cached_run = validated_runs.get(run_cache_key)
+            if cached_run is None:
+                run = runs_by_id.get(run_id)
+                if run is None:
+                    run = ImportRun.objects.select_related("artifact").get(pk=run_id)
+                    runs_by_id[run_id] = run
+                if run_id not in checked_runs:
+                    run.full_clean()
+                    run.artifact.full_clean()
+                    checked_runs.add(run_id)
+                st_spec = spec_by_station_pk[station_id]
+                config = run.configuration
+                _require(
+                    run.parser_name == STUDY_PARSER_NAME
+                    and run.parser_version == STUDY_PARSER_VERSION
+                    and isinstance(config, dict)
+                    and set(config) == _STUDY_CONFIG_KEYS
+                    and config["schema_version"] == noaa_study.SCHEMA_VERSION
+                    and _same(config["scope"], expected_scope)
+                    and _same(config["contracts"], expected_contracts)
+                    and config["authority"] == st_spec.authority
+                    and config["role"] == st_spec.role
+                    and config["icao"] == st_spec.icao
+                    and config["station"] == st_spec.ghcnh_id
+                    and config["ncdc_station_id"] == st_spec.homr_ncdc_station_id
+                    and config["year"] in (2024, 2025),
+                    "Unsupported study weather provenance profile; inspect all retained alternatives.",
+                )
+                for key in ("parent_sha256", "locator_sha256", "homr_sha256", "homr_stored_sha256"):
+                    _require(
+                        isinstance(config[key], str) and _SHA256_RE.fullmatch(config[key]) is not None
+                        and config[key] in artifact_hashes,
+                        "Study weather parent or mapping artifact evidence is absent.",
+                    )
+                cached_run = (
+                    st_spec,
+                    config["year"],
+                    config["parent_sha256"],
+                    {
+                        "id": run.pk,
+                        "status": run.status,
+                        "configuration": config,
+                        "configuration_sha256": run.configuration_sha256,
+                    },
+                )
+                validated_runs[run_cache_key] = cached_run
+            else:
+                st_spec, _, _, _ = cached_run
+
+            run_year = cached_run[1]
+            expected_parent_sha256 = cached_run[2]
+            import_meta = cached_run[3]
+            cand_run_ids.add(run_id)
+            seen_sr_ids.add(sr_id)
+
+            obs_utc = observed_at_utc.astimezone(UTC)
+            obs_year = obs_utc.year
+            _require(
+                obs_year == run_year,
+                "Unsupported study weather provenance profile; inspect all retained alternatives.",
+            )
+            _require(
+                isinstance(raw, dict)
+                and raw.keys() == _PROJECTED_FIELDS_13_SET
+                and all(isinstance(v, str) for v in raw.values())
+                and point(raw, st_spec.ghcnh_id, sr_locator, expected_year=obs_year) == obs_utc
+                and temp_tenths == parse_temperature_tenths(raw["temperature"])[0]
+                and report_type == raw["temperature_Report_Type"]
+                and source_code == raw["temperature_Source_Code"]
+                and source_station_id == raw["temperature_Source_Station_ID"],
+                "Retained 13-field study weather payload differs from candidate row.",
+            )
+            _require(
+                isinstance(loc, dict)
+                and loc.keys() == _STUDY_LOCATOR_KEYS
+                and loc["parent_sha256"] == expected_parent_sha256
+                and isinstance(loc["raw_sha256"], str)
+                and _SHA256_RE.fullmatch(loc["raw_sha256"]) is not None
+                and _raw_tree_valid(loc),
+                "Malformed original study weather locator.",
+            )
+            nums = {}
+            for name in ("parent_record", "physical_start", "physical_end", "extract_record"):
+                token = loc[name]
+                _require(isinstance(token, str) and _DECIMAL_RE.fullmatch(token) is not None, "Malformed parent-record ordinal.")
+                nums[name] = int(token)
+            _require(
+                nums["parent_record"] >= 2
+                and nums["physical_start"] >= 2
+                and nums["physical_end"] >= nums["physical_start"]
+                and nums["extract_record"] >= 2
+                and sr_locator == f"{LOCATOR}:{st_spec.ghcnh_id}:{obs_year}:parent-record:{nums['parent_record']}",
+                "Parent/extract study weather locator disagrees.",
+            )
+            if station_id in target_pks:
+                diagnostics = quality_diagnostics(raw)
                 total_raw_reports += 1
-                diag_reasons = entry["diagnostics"]["reasons"]
+                diag_reasons = diagnostics["reasons"]
                 if diag_reasons:
                     for r in diag_reasons:
                         reason_counts[r] += 1
                 else:
                     total_usable_reports += 1
-                hour_utc = cand.observed_at_utc.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-                grouped[cand.station_id, hour_utc].append(entry)
+                hour_utc = obs_utc.replace(minute=0, second=0, microsecond=0)
+                grouped[station_id, hour_utc].append({
+                    "id": cand_pk,
+                    "source_record_id": sr_id,
+                    "station_id": station_id,
+                    "observed_at_utc": _instant(obs_utc),
+                    "report_type": report_type,
+                    "source_code": source_code,
+                    "source_station_id": source_station_id,
+                    "temperature_tenths_c": temp_tenths,
+                    "raw_temperature_fields": {
+                        "temperature": raw["temperature"],
+                        "measurement_code": raw["temperature_Measurement_Code"],
+                        "quality_code": raw["temperature_Quality_Code"],
+                    },
+                    "diagnostics": diagnostics,
+                    "locator": sr_locator,
+                    "parent_record": nums["parent_record"],
+                    "import": import_meta,
+                })
 
         # Ensure zero orphaned SourceRecords across all in-scope study runs when verifying the full cohort.
         if not verify_source_rows and WARMUP_START == datetime(2024, 12, 1, tzinfo=UTC) and TARGET_END == datetime(2026, 1, 1, tzinfo=UTC):
@@ -1008,7 +1146,7 @@ def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, sta
                         "temperature_tenths_c": chosen_cand["temperature_tenths_c"] if chosen_cand else None,
                         "candidates_meta": compact_cands,
                         "blockers": blockers,
-                        "reviewed_evidence": evidence,
+                        "reviewed_evidence": evidence if retain_reviewed_evidence else None,
                         "evidence_sha256": ev_sha,
                     }
 
@@ -1035,6 +1173,7 @@ def _evaluate_study_weather(*, directory, base_dir, verify_source_rows=True, sta
             "stations": all_db_stations,
             "station_specs": stations,
             "expected_hours": expected_hours,
+            "stations_meta": stations_meta,
         }
     except (
         NOAAInputError, KeyError, TypeError, ValueError, ValidationError,
@@ -1221,6 +1360,7 @@ def apply_noaa_study_selection_approval(approval_path, *, directory=None, base_d
         ).order_by("pk")
         reviewer = entry["reviewer"]
         stored_reason = f"{entry['reason']}\nApproval Evidence SHA-256: {live['evidence_sha256']}"
+        slot_count = len(slots)
         reused = _verify_study_decisions(
             decisions, slots, reviewer=reviewer, stored_reason=stored_reason, report_sha256=live["evidence_sha256"],
         )
@@ -1230,9 +1370,11 @@ def apply_noaa_study_selection_approval(approval_path, *, directory=None, base_d
                 slots, reviewer=reviewer, stored_reason=stored_reason,
                 report_sha256=live["evidence_sha256"], decided_at=decided_at,
             )
+            del slots
             after_live, after_slots, _ = _evaluate_study_weather(
                 directory=pkg_dir, base_dir=base, verify_source_rows=False,
                 stations=noaa_study.STATIONS_13, include_slot_evidence=True,
+                retain_reviewed_evidence=False,
             )
             _require(
                 after_live["evidence_sha256"] == live["evidence_sha256"]
@@ -1254,8 +1396,8 @@ def apply_noaa_study_selection_approval(approval_path, *, directory=None, base_d
         "noaa_manifest_sha256": live["noaa_manifest_sha256"],
         "evidence_sha256": live["evidence_sha256"],
         "reused": reused,
-        "created_decisions": 0 if reused else len(slots),
-        "verified_decisions": len(slots),
+        "created_decisions": 0 if reused else slot_count,
+        "verified_decisions": slot_count,
         "counts": live["counts"],
         "rejection_reasons": live["rejection_reasons"],
     }

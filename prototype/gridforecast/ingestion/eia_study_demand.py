@@ -8,7 +8,7 @@ from itertools import batched
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from gridforecast.models import (
@@ -305,9 +305,19 @@ def _records(source, run, *, create):
                 raise EIAInputError("validation_error", "Raw evidence must have string or null leaves.", row.locator)
             records.append(SourceRecord(import_run=run, locator=row.locator, raw_payload=row.payload,
                                         original_locator=row.original_locator))
+        use_returning = connection.features.can_return_rows_from_bulk_insert
+        record_ids = {}
         for batch in batched(records, EVIDENCE_BATCH_SIZE):
-            SourceRecord.objects.bulk_create(batch)
-        return dict(retained_records.values_list("locator", "pk").iterator())
+            created = SourceRecord.objects.bulk_create(batch)
+            if use_returning:
+                for obj in created:
+                    if obj.pk is None:
+                        use_returning = False
+                        break
+                    record_ids[obj.locator] = obj.pk
+        if not use_returning or len(record_ids) != len(records):
+            return dict(retained_records.values_list("locator", "pk").iterator())
+        return record_ids
 
     retained = {
         locator: (pk, payload, original)

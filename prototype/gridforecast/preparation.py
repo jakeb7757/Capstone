@@ -1,5 +1,6 @@
 """Persistent Phase 5 study preparation, <3s warm verification, and recovery (ADRs 0021, 0059)."""
 
+from contextlib import contextmanager
 import gc
 import hashlib
 import json
@@ -152,13 +153,42 @@ def _sha256_file(path):
 
 
 def _read_json_file(path, label):
-    size, digest = _sha256_file(path)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raw = Path(path).read_bytes()
+    except OSError as error:
+        raise PreparationError("stale_or_missing_sources", f"Missing or unreadable study file: {path}") from error
+    size = len(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise PreparationError("stale_or_missing_sources", f"Invalid JSON in {label}: {path}") from error
     _require(isinstance(data, dict), "stale_or_missing_sources", f"{label} must be a JSON object.")
     return data, size, digest
+
+
+@contextmanager
+def _sqlite_cold_prep_pragmas():
+    """Enlarge SQLite page cache and keep temp tables in memory during cold preparation only."""
+    if connection.vendor != "sqlite":
+        yield
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("PRAGMA cache_size")
+        orig_cache = int(cursor.fetchone()[0])
+        cursor.execute("PRAGMA temp_store")
+        orig_temp = int(cursor.fetchone()[0])
+        cursor.execute("PRAGMA cache_size = -65536")
+        cursor.execute("PRAGMA temp_store = MEMORY")
+    try:
+        yield
+    finally:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(f"PRAGMA cache_size = {orig_cache}")
+                cursor.execute(f"PRAGMA temp_store = {orig_temp}")
+        except DatabaseError:
+            pass
 
 
 def collect_snapshot_evidence(*, base_dir, eia_dir=None, noaa_dir=None, approval_path=None):
@@ -694,16 +724,17 @@ def run_cold_preparation(
     stage_timings_ms = {}
 
     try:
-        for index, stage_name in enumerate(STAGE_ORDER, start=1):
-            state.stage = stage_name
-            state.full_clean()
-            state.save(update_fields=["stage"])
-            if progress_callback is not None:
-                progress_callback(f"[{index}/{len(STAGE_ORDER)}] Running {stage_name}...")
-            t0 = time.perf_counter()
-            runner(stage_name, context)
-            stage_timings_ms[stage_name] = int(round((time.perf_counter() - t0) * 1000))
-            gc.collect()
+        with _sqlite_cold_prep_pragmas():
+            for index, stage_name in enumerate(STAGE_ORDER, start=1):
+                state.stage = stage_name
+                state.full_clean()
+                state.save(update_fields=["stage"])
+                if progress_callback is not None:
+                    progress_callback(f"[{index}/{len(STAGE_ORDER)}] Running {stage_name}...")
+                t0 = time.perf_counter()
+                runner(stage_name, context)
+                stage_timings_ms[stage_name] = int(round((time.perf_counter() - t0) * 1000))
+                gc.collect()
 
         quality_summary = context.get("quality_summary") or {}
         if not quality_summary:

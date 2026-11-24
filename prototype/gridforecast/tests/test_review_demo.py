@@ -6,6 +6,9 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import os
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -635,3 +638,28 @@ class PreparationOrchestrationTests(TransactionTestCase):
             call_command("review_demo", "--addrport", "0.0.0.0:8000", "--no-server")
         with self.assertRaises(CommandError):
             call_command("review_demo", "--verify-only", "--prepare-new-run")
+
+    def test_startup_imports_keep_sklearn_and_matplotlib_lazy(self):
+        prototype_dir = Path(__file__).resolve().parents[2]
+        env = {
+            **os.environ,
+            "DJANGO_SETTINGS_MODULE": "config.study_settings",
+            "DJANGO_SECRET_KEY": "lazy-import-test-secret-key",
+        }
+        code = (
+            "import sys, django; "
+            "django.setup(); "
+            "import gridforecast.preparation, gridforecast.selectors, config.urls; "
+            "assert 'sklearn' not in sys.modules, 'sklearn eagerly imported'; "
+            "assert 'matplotlib' not in sys.modules, 'matplotlib eagerly imported'; "
+            "print('OK')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=prototype_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "OK")

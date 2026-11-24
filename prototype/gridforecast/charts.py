@@ -3,14 +3,23 @@
 import io
 import math
 
-import matplotlib
+from gridforecast.models.analysis import TEMP_REGIMES
 
-matplotlib.use("Agg")
+_MPL_CLASSES = None
 
-from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
 
-from gridforecast.models.analysis import TEMP_REGIMES  # noqa: E402
+def _matplotlib_classes():
+    """Import Matplotlib Agg backend lazily so startup avoids eager import overhead."""
+    global _MPL_CLASSES
+    if _MPL_CLASSES is None:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+
+        _MPL_CLASSES = (Figure, FigureCanvasAgg)
+    return _MPL_CLASSES
 
 
 ALLOWED_CHARTS = ("monthly_error", "diurnal_profile", "temp_regime")
@@ -65,6 +74,7 @@ def _filter_subtitle(filters):
 
 
 def _render_figure_png(fig):
+    _, FigureCanvasAgg = _matplotlib_classes()
     buf = io.BytesIO()
     try:
         canvas = FigureCanvasAgg(fig)
@@ -75,6 +85,7 @@ def _render_figure_png(fig):
 
 
 def _render_empty_chart(title, subtitle, footnote):
+    Figure, _ = _matplotlib_classes()
     fig = Figure(figsize=(9.0, 4.4), dpi=150)
     ax = fig.add_subplot(1, 1, 1)
     ax.axis("off")
@@ -125,6 +136,7 @@ def _plot_monthly_error(payload):
     months = list(by_month.keys())
     x_positions = list(range(len(months)))
 
+    Figure, _ = _matplotlib_classes()
     fig = Figure(figsize=(9.2, 5.4), dpi=150)
     ax_mae = fig.add_subplot(2, 1, 1)
     ax_bias = fig.add_subplot(2, 1, 2, sharex=ax_mae)
@@ -173,6 +185,7 @@ def _plot_diurnal_profile(payload):
         return _render_empty_chart(title, subtitle, footnote)
 
     hours = list(range(24))
+    Figure, _ = _matplotlib_classes()
     fig = Figure(figsize=(9.2, 5.4), dpi=150)
     ax_mae = fig.add_subplot(2, 1, 1)
     ax_bias = fig.add_subplot(2, 1, 2, sharex=ax_mae)
@@ -221,6 +234,7 @@ def _plot_temp_regime(payload):
         return _render_empty_chart(title, subtitle, footnote)
 
     regimes = [r for r in TEMP_REGIMES if r in by_regime]
+    Figure, _ = _matplotlib_classes()
     fig = Figure(figsize=(9.2, 5.6), dpi=150)
     ax_mae = fig.add_subplot(2, 1, 1)
     ax_bias = fig.add_subplot(2, 1, 2, sharex=ax_mae)
