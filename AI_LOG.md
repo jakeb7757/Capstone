@@ -2250,3 +2250,42 @@ OK" after the coached assertion changes. Inspection confirms the actual six-toke
 - Developer confirmed `"Staged diff reviewed, commit/push/PR approved"` after inspecting the 10-file staged patch (`45,007` bytes, SHA-256 `d4588b62b3c051448ad965551e91e45002a46b17bc3acc1624b94acdd3d95f65`) on `perf/startup-optimizations`.
 - This publication acknowledgment is the only addition to the inspected staged patch; all 9 Python source/test files remain unchanged as inspected.
 - Prior verification (`manage.py check`, `check --settings=config.study_settings`, `makemigrations --check --dry-run`, `563/564` sandboxed `gridforecast.tests` + `54/54` unsandboxed `test_initial_selection`, and disposable full-study benchmark measuring `451.087s` cold / `1.618s` warm / `1,021.91 MiB` peak RSS with identical `snapshot_sha256`, `configuration_sha256`, `quality_summary`, and row counts) remains the verification for this optimization PR; Git commit, remote push, and Draft PR record publication outcomes.
+
+## 2026-11-24 - Portfolio privacy cleanup, Evolution 0-4 revisions, BIO, root README, and PR_PLAN update (chore/portfolio-privacy-and-readme)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Neon, planning & execution modes).
+- **Task requested:** `"PR #48 is merged into main, let's get started on chore/portfolio-privacy-and-readme. Can you also update the pr plan doc to account for the additional work we did?"`
+- **Developer inputs & approvals:**
+  - Provided career goal (`Data Analyst / Data Scientist`), confirmed `jakeb7757/6303` and `jakeb7757/6340` were made private on GitHub, confirmed CIDM 6355 coursework location (`C:\Users\jquie\Documents\6355`), confirmed DM Deliverable 3 EER diagram was built with class guidance, confirmed `KNNPracticeNotebook.ipynb` is an incomplete template, noted sources remain at official docs / course materials (textbook titles omitted for now), and approved deleting `db.sqlite3`, consolidating `evolution.md` -> `README.md` via `git mv`, copying Evolve excerpts, and regenerating a redacted `Shields Up and Nessus.pdf`.
+- **Work performed:**
+  - Branched `chore/portfolio-privacy-and-readme` from clean `main` (`552322f`, PR #48 merged).
+  - Removed tracked `portfolio/SS/work/6303-project-3b-django-jakeb7757/db.sqlite3` via `git rm` (containing an admin email and password hash).
+  - Moved `portfolio/{BA,DM,SS,CN}/evolution.md` to `portfolio/{BA,DM,SS,CN}/README.md` via `git mv -f` to preserve file history per instructor requirements.
+  - Fetched 13 cited CIDM 6325 Evolve excerpts (`README.md`, `Dockerfile`, `cloudbuild.yaml`, `.env.example`, `requirements.txt`, `docs/*.md`, `evolve/settings/{base,production}.py`, `evolve/urls.py`, `evolve_site/{models,views,urls}.py`) from `jakeb7757/evolve` into `portfolio/SS/work/evolve/` and copied 10 CIDM 6355 R lab/exam scripts (`Lab4_rpart.R`–`Lab11.R`, `Exam1.R`, `Exam2.R`) into `portfolio/DM/work/cidm6355/`, scanning all copied files for secrets/credentials.
+  - Regenerated `portfolio/CN/work/Shields Up and Nessus.pdf` cleanly (`7` pages, `103,387` bytes) replacing both occurrences of the client firm's public IP address (`216.97.251.199`) with `X.X.X.X` and visually inspecting every page.
+  - Revised `portfolio/inventory/README.md` (completed CIDM 6355 row, fixed `"applciations"` typos, clarified guided/AI help vs. unaided skills, replaced all external personal repo URLs with in-repo links, added Cross-Area Note on SQL, updated AI Use).
+  - Revised `portfolio/{BA,DM,SS,CN}/README.md` to address all `feedback/evolution-1..4.md` items (honest `KNNPracticeNotebook.ipynb` template disclosure + GridForecast OLS modeling link; class-guided EER disclosure + Deliverable 3 automatic calibration-rule mechanism; Project 1 HTML/CSS vs. Project 2 Python/Pandas, Evolve in-repo excerpts + GridForecast 48-PR workflow, `key.py` CN boundary mechanism; Nmap local MySQL `3306` exposure -> `127.0.0.1` binding integration statement; Sources Consulted, Where I Stand Now capstone updates, and AI Use sections).
+  - Created `portfolio/BIO.md` and populated root `README.md` with project overview, 2-sentence proposal scope-evolution summary, complete Repository Map linking all required paths, Quickstart pointer, and full AI Use summary linking `AI_LOG.md`.
+  - Updated `prototype/docs/PR_PLAN.md` from verified Git log (`PR #46` `ec2299d`, `PR #47` `110fb40`, `PR #48` `552322f` + measured `451.087s` cold / `1.618s` warm / `1,021.91 MiB` RSS benchmarks) and renumbered remaining deliverable PRs to `PR #49`–`PR #51`.
+- **Files created, moved, deleted, or modified:**
+  - Created `README.md`, `portfolio/BIO.md`, `portfolio/SS/work/evolve/*` (13 files), `portfolio/DM/work/cidm6355/*` (10 files).
+  - Deleted via `git rm`: `portfolio/SS/work/6303-project-3b-django-jakeb7757/db.sqlite3`.
+  - Moved via `git mv -f` & revised: `portfolio/{BA,DM,SS,CN}/evolution.md` -> `portfolio/{BA,DM,SS,CN}/README.md`.
+  - Modified: `portfolio/inventory/README.md`, `portfolio/CN/work/Shields Up and Nessus.pdf`, `prototype/docs/PR_PLAN.md`, and `AI_LOG.md`.
+- **Decisions:** Routine portfolio, privacy, and roadmap documentation updates governed by `feedback/evolution-0..4.md` and `prototype/docs/project_expectations.md`; no substantive prototype design change or new ADR required.
+- **Verification & review status:**
+  - Verified `150/150` relative Markdown links across `README.md`, `portfolio/BIO.md`, `portfolio/inventory/README.md`, `portfolio/{BA,DM,SS,CN}/README.md`, and `prototype/docs/PR_PLAN.md` resolve on disk (`broken_links=[]`).
+  - Verified zero `https://github.com/jakeb7757` URLs remain in `portfolio/`, zero duplicate `evolution.md` files, `db.sqlite3` removed, and zero occurrences of `216.97.251.199` in raw bytes, decompressed PDF streams, or text files (`Shields Up and Nessus.pdf` visually inspected pages 1–7).
+  - `git diff --check` clean; working tree remains unstaged (except `git rm`/`git mv` index entries) and uncommitted on `chore/portfolio-privacy-and-readme` awaiting developer review and commit authorization.
+- **Outstanding:** Specific textbook titles under Sources Consulted in `portfolio/{BA,DM,SS,CN}/README.md` were left as general course materials/official docs per developer direction; historical Git commits still retain pre-redaction `db.sqlite3` and `Shields Up and Nessus.pdf` unless history rewriting is separately authorized.
+
+## 2026-11-24 - Publish portfolio privacy cleanup, appraisals, and README after developer staged-diff review
+
+- **Tool / Model:** Antigravity agent (Gemini 4 Neon, execution mode)
+- **Task requested:** Record developer approval (`"Diff inspected, commit/push/PR approved"`), stage `AI_LOG.md` explicitly without altering the other 37 staged files, commit on `chore/portfolio-privacy-and-readme`, push to `origin`, and open a Draft PR against `main`.
+- **Work performed:**
+  - Appended this publication acknowledgment to `AI_LOG.md` after developer inspection and approval of the 38-file staged patch (`550,703` bytes, SHA-256 `5e6e18a4136bed39b136b3a5565e5711e7548f2e7dcc3b236d728a316d4afdb9`).
+  - Staged `AI_LOG.md` explicitly (`git add AI_LOG.md`), kept `prototype/db.study.sqlite3.bak` untouched/unstaged, committed with subject `Clean up portfolio privacy, appraisals, and README`, pushed `chore/portfolio-privacy-and-readme` to `origin`, and created a Draft PR against `main`.
+- **Files modified:** `AI_LOG.md` (added publication record to the staged 38-file PR #49 patch).
+- **Decisions:** Routine Git/PR publication workflow under `AGENTS.md` and `prototype/docs/PR_PLAN.md`; no new substantive technical or architectural decisions (`ADR`) required.
+- **Verification status:** Prior verification of the 38-file staged patch (`150/150` relative Markdown links resolved, zero external personal GitHub URLs in `portfolio/`, zero `216.97.251.199` occurrences in raw bytes or decompressed PDF streams, visual inspection of `Shields Up and Nessus.pdf` pages 1–7, `git diff --staged --check` clean on authored files) remains current; `AI_LOG.md` addition will be verified via `git status -sb` and `git show --stat HEAD` at commit time.
