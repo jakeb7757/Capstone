@@ -8,6 +8,7 @@
 /prototype/.pytest_cache/
 /prototype/*.sqlite3
 /prototype/*.sqlite3-*
+/prototype/*.sqlite3.*
 /prototype/.env
 /prototype/.env.*
 !/prototype/.env.example
