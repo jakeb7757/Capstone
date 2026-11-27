@@ -29,7 +29,7 @@ The initial [proposal](proposal/proposal.md) outlined a prospective next-day for
 | Instructor Feedback | [feedback/](feedback/proposal-addendum-2026-11-07.md) | Proposal greenlight and Evolution 0–4 feedback records |
 | Working Prototype | [prototype/README.md](prototype/README.md) | Installation, [requirements.txt](prototype/requirements.txt), offline [data/](prototype/data/), reports, and [Django Guide](prototype/docs/DJANGO_GUIDE.md) |
 | AI Activity Log | [AI_LOG.md](AI_LOG.md) | Contemporaneous session-by-session log of AI tools, models, approvals, and verification |
-| Final Deliverables | `deliverables/` | Synthesis paper, presentation slides, and narrated demo video *(planned in PRs #50–#51)* |
+| Final Deliverables | [synthesis-paper.md](deliverables/synthesis-paper.md), [slides.pptx](deliverables/slides.pptx) | Synthesis paper and presentation slides (`deliverables/`); narrated demo video planned in PR #51 |
 
 ## Quickstart
 

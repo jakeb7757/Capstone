@@ -31,9 +31,9 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | [gridforecast/preparation.py](../gridforecast/preparation.py) | Phase 5 `review_demo` orchestration: 12-stage cold build, `<1s` warm fingerprint verification, `--prepare-new-run` recovery, and fail-closed invalid-state stops. |
 | [gridforecast/charts.py](../gridforecast/charts.py) | Server-rendered Matplotlib `Agg` PNG chart builders (`monthly_error`, `diurnal_profile`, `temp_regime`) with zero client-side JS libraries. |
 | [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only `@require_safe` views and selector functions enforcing strict `400`/`404`/`503` behavior. |
-| [gridforecast/templates/gridforecast/](../gridforecast/templates/gridforecast/) | Server-rendered HTML templates: `reliability.html`, `study_dashboard.html`, `hour_trace.html`, and `study_models.html`. |
+| [gridforecast/templates/gridforecast/](../gridforecast/templates/gridforecast/) | Server-rendered HTML templates: `base_study.html`, `reliability.html`, `study_dashboard.html`, `hour_trace.html`, and `study_models.html`. |
 | [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom `BaseCommand` CLI wrappers delegating to service modules. |
-| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`563` tests total). |
+| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`564` tests total). |
 | [reports/](../reports/), [data/](../data/) | Committed study reports (`ingestion_summary.md`, `model_evaluation.md`), development slices, frozen `eia-2025` / `noaa-2025` packages, and `review_approvals.json`. |
 
 Both `db.study.sqlite3` and `db.sqlite3` are generated locally and gitignored. Views and templates never import sources, approve observations, or fit models.

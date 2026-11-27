@@ -10,7 +10,7 @@
 
 ## Context
 
-Phase 2 completed in PR #40 (`e388708`) with all six EIA-930 record families, 13 NOAA GHCNh stations, three-authority primary temperature composites (`build_study_weather_proxies`), and the read-only [ADR-0009](../../pr-phase0-design/0009-quality-gates.md) quality report ([ingestion_summary.md](../../../reports/ingestion_summary.md)):
+Phase 2 completed in PR #40 (`e388708`) with all six EIA-930 record families, 13 NOAA GHCNh stations, three-authority primary temperature composites (`build_study_weather_proxies`), and the read-only [ADR-0009](../pr-phase0-design/0009-quality-gates.md) quality report ([ingestion_summary.md](../../../reports/ingestion_summary.md)):
 
 - **Target 2025 spine:** `26,280` expected authority-hours (`8,760` each across `SWPP`, `MISO`, and `ERCO`), strictly separated from `2,232` December 2024 warm-up hours (`744` per authority).
 - **Disclosed quality gate failures:** `16` ADR-0009 gate failures remain explicitly retained, including `ERCO` December 2025 `D`/`DF` (`696/744 = 93.55%`), `ERCO` `FUEL_UES` (`94.86%`), `SWPP` bilateral interchange (`738`-hour December outage + `SIKE`), `MISO-SIKE` (`0.47%`), and primary weather station `KMAF` October 2025 (`621/744 = 83.47%`).

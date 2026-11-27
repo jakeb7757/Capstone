@@ -1,5 +1,7 @@
 # Architecture decision index
 
+**Current status (November 27, 2026):** All 59 ADRs (`ADR-0001`–`ADR-0059`, with `ADR-0021` superseding `ADR-0015`) are **Approved** and implemented across Phases 0–5 on `main` (see [PR_PLAN.md](../PR_PLAN.md) and [AI_LOG.md](../../../AI_LOG.md)). The November 18 status note below is preserved as historical context.
+
 **Current task (November 18, 2026):** [ADR-0037](pr-phase1-paired-error-analysis/0037-persisted-paired-error-analysis.md) and its [plan](../PHASE1_RELIABILITY_PLAN.md) were explicitly approved and are implemented/verified on `feat/phase1-paired-error-analysis`. Ordinary 168-hour analysis/reuse and independent source checks passed. The broad suite and final focused guard checks passed; actual commands/version boundaries are in AI_LOG.md. Scoped answer/edit evidence and complete generated-diff inspection are recorded November 18; full/staged inspection and explicit commit/push authorization are confirmed; actual publication outcomes follow through Git history/completion output. Earlier task statuses below preserve historical evidence.
 
 All 21 Phase 0 decisions were explicitly approved by the developer on November 11, 2026. ADR-0015 is superseded by ADR-0021; the other 20 records are current Approved decisions.
