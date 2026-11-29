@@ -52,8 +52,9 @@ At system scale in **GridForecast**, the same dependency chain (`SS -> DM -> BA 
 
 ## Sources Consulted
 
-- Official documentation for Pandas, DuckDB SQL, Microsoft Power BI, Matplotlib, and `scikit-learn` (`StandardScaler`, `LinearRegression`).
-- Course materials and lab templates from **CIDM 6308** (Seminar in Data Analytics) and **CIDM 6312** (Seminar in Information Visualization). *(Specific textbook titles are omitted here and can be added if needed.)*
+- **CIDM 6308 — Seminar in Data Analytics:** Foster Provost & Tom Fawcett, *Data Science for Business: What You Need to Know about Data Mining and Data-Analytic Thinking* (O'Reilly Media, <https://www.oreilly.com/library/view/data-science-for/9781449374273/>); DataCamp courses: *Introduction to SQL*, *Intermediate SQL*, and *Cluster Analysis in Python* (DataCamp, <https://www.datacamp.com/>).
+- **CIDM 6312 — Seminar in Information Visualization:** Jeffrey D. Camm, James J. Cochran, Michael J. Fry, & Jeffrey W. Ohlmann, *Data Visualization: Exploring and Explaining with Data* (Cengage Learning, <https://www.cengage.com/>); DataCamp course: *Data Analysis in Excel* (DataCamp, <https://www.datacamp.com/>).
+- **Official Documentation:** The pandas Development Team, *pandas Documentation* (<https://pandas.pydata.org/docs/>); DuckDB Foundation, *DuckDB Documentation* (<https://duckdb.org/docs/>); Microsoft Corporation, *Power BI Documentation* (<https://learn.microsoft.com/en-us/power-bi/>); The Matplotlib Development Team, *Matplotlib Documentation* (<https://matplotlib.org/stable/>); and scikit-learn Developers, *scikit-learn User Guide (`StandardScaler`, `LinearRegression`)* (<https://scikit-learn.org/stable/user_guide.html>).
 
 ## Connection to My Prior Experience
 
@@ -75,4 +76,4 @@ GridForecast directly pushed me past the gaps identified in Evolution 1. Instead
 ## AI Use
 
 - **ChatGPT:** Used during Evolution 1 to review alignment with assignment requirements and refine wording and formatting of competency descriptions.
-- **Codex (GPT-6) & Antigravity (Gemini 4 Neon):** Assisted with implementing and testing GridForecast's Phase 3–4 analytical engines (`study_reliability.py`, `modeling.py`) under developer-approved ADRs (`0057`, `0058`) and revising this portfolio appraisal to address instructor Evolution 1 feedback and link verified in-repo artifacts.
+- **Codex (GPT-6) & Antigravity (Gemini 4 Neon & Gemini 4 Carbon):** Assisted with implementing and testing GridForecast's Phase 3–4 analytical engines (`study_reliability.py`, `modeling.py`) under developer-approved ADRs (`0057`, `0058`) and revising this portfolio appraisal to address instructor Evolution 1 feedback and link verified in-repo artifacts.

@@ -1,6 +1,6 @@
 # GridForecast Consolidated PR and Recovery Plan
 
-**Last updated:** 2026-11-28 (PRs #49, #50, and #51 merged on `main` at `3859904`, `fa22c86`, and `6d18995`; working on `docs/final-video-and-verification` for PR #52)
+**Last updated:** 2026-11-29 (PRs #49, #50, #51, and #52 merged on `main` at `3859904`, `fa22c86`, `6d18995`, and `fe5f45b`; working on `docs/final-alignment-polish` for PR #53)
 **Hard submission deadline:** Sunday, November 29, 2026, 11:59 p.m. Central
 **Code-freeze checkpoint:** Wednesday, November 25, 2026 (buffer before Thanksgiving Day, Nov 26, and academic deliverable completion)
 
@@ -39,7 +39,7 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 
 ---
 
-## 3. Capability PR Roadmap (PR #37 – PR #52)
+## 3. Capability PR Roadmap (PR #37 – PR #53)
 
 ### Phase 2 — Full-Study Inputs & Quality (PR #37 – PR #40)
 
@@ -64,7 +64,7 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 | **PR #43** | `feat/phase4-availability-and-features` | **Merged** (`db7dbb7`) | Approved ADR-0058 (+ ADR-0004, 0010, 0011) | `ModelRun`, `Prediction`, and `AvailabilityCheck` models + migration `0019_modeling`; constituent-level availability ledger (preceding-local-day noon origin: Central for SWPP/ERCO, fixed UTC−05 for MISO; grid interval end +48h, weather `observed_at_utc + 24h`); exact ADR-0004 17-feature builder (no DF, no target-hour covariates, no interpolation), unit tests (`test_availability`, `test_time`, `test_authority_spine`: `30/30` pass). |
 | **PR #44** | `feat/phase4-regression-and-baseline` | **Merged** (`2e524e5`) | Approved ADR-0058 (+ ADR-0004, 0011, 0019) | Single OLS fit per authority as of `2025-08-31T17:00:00Z` (`55`h embargo, training-only `StandardScaler`, zero validation tuning/refit; `17,182` out-of-sample `Prediction` rows), elapsed-168h seasonal-naive baseline on identical masks (honestly reporting that seasonal-naive achieved lower MAE than OLS across all 3 authorities in both validation and holdout), complete-local-day peak metrics with earliest-tie UTC timing, ADR-0009 monthly `>=90%` conditional gates (flagging MISO `2025-08` `88.84%` and ERCO `2025-12` `83.87%`), committed [model_evaluation.md](../../prototype/reports/model_evaluation.md), `/models/` Django view labeled **Retrospective under availability assumptions**, `test_modeling` (`59/59` combined pass), disposable benchmark (`21.603s` cold / `18.789s` warm / `260.53 ms` fast read / `532.60 ms` `/models/`), docs, and `AI_LOG.md`. **Phase 4 complete.** |
 
-### Phase 5, Prototype Refinements & Academic Deliverables (PR #45 – PR #52)
+### Phase 5, Prototype Refinements & Academic Deliverables (PR #45 – PR #53)
 
 | PR | Branch | Status | Governing ADR | Concrete Deliverables & Scope |
 |---|---|---|---|---|
@@ -75,7 +75,8 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 | **PR #49** | `chore/portfolio-privacy-and-readme` | **Merged** (`3859904`) | — | Remove tracked `portfolio/SS/work/6303-project-3b-django-jakeb7757/db.sqlite3`, replace `portfolio/CN/work/Shields Up and Nessus.pdf` with `X.X.X.X`-redacted copy (paired with off-repo privatization of `jakeb7757/6303` and `jakeb7757/6340`), copy cited Evolve excerpts (`portfolio/SS/work/evolve/`) and CIDM 6355 R coursework (`portfolio/DM/work/cidm6355/`), fix [portfolio/inventory/README.md](../../portfolio/inventory/README.md), consolidate/revise `portfolio/{BA,DM,SS,CN}/README.md` via `git mv` per `feedback/evolution-0..4.md`, create `portfolio/BIO.md`, write root [README.md](../../README.md), and update `PR_PLAN.md`. |
 | **PR #50** | `docs/synthesis-paper-and-slides` | **Merged** (`fa22c86`) | — | Committed [synthesis-paper.md](../../deliverables/synthesis-paper.md) (student-authored thesis & outline grounded in actual prototype metrics and the 1-year CN architectural projection) and [slides.pptx](../../deliverables/slides.pptx). |
 | **PR #51** | `docs/alignment-cleanup` | **Merged** (`6d18995`) | — *(Routine docs)* | Aligned [prototype/README.md](../README.md) dataset provenance table, failure boundaries, and tool approvals; corrected temperature-regime threshold labels in [synthesis-paper.md](../../deliverables/synthesis-paper.md); fixed relative links in ADRs 0057–0058; and synced current status headers. |
-| **PR #52** | `docs/final-video-and-verification` | In Progress | — | Repository-structure compliance cleanup ([README.md](../../README.md) `feedback/` folder & [video-link.md](../../deliverables/video-link.md) links, cross-OS fresh-clone status alignment across Windows/macOS/Linux, updated [slides.pptx](../../deliverables/slides.pptx)), [video-link.md](../../deliverables/video-link.md) (unlisted self-narrated walkthrough), **Comprehension Check #2** in [AI_LOG.md](../../AI_LOG.md), and final verification. |
+| **PR #52** | `docs/final-video-and-verification` | **Merged** (`fe5f45b`) | — | Repository-structure compliance cleanup ([README.md](../../README.md) `feedback/` folder & [video-link.md](../../deliverables/video-link.md) links, cross-OS fresh-clone status alignment across Windows/macOS/Linux, updated [slides.pptx](../../deliverables/slides.pptx)), [video-link.md](../../deliverables/video-link.md) (unlisted self-narrated walkthrough), and final verification. |
+| **PR #53** | `docs/final-alignment-polish` | In Progress | — *(Routine docs)* | Populate course textbooks, DataCamp/Coursera/freeCodeCamp courses, and official documentation/standards with authors and URLs in `portfolio/{BA,DM,SS,CN}/README.md`; remove unused Slide 6 from [slides.pptx](../../deliverables/slides.pptx) (renumbered 8-slide deck); sync merged PR #52 status and PR counts across [README.md](../../README.md), [portfolio/SS/README.md](../../portfolio/SS/README.md), `PR_PLAN.md`, and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); and log in [AI_LOG.md](../../AI_LOG.md). |
 
 ---
 
@@ -87,8 +88,8 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 | **Mon Nov 23** | Completed **PR #41 – PR #48** (Phases 3–5, `review_demo`, README/guide refresh, compact UI/lightbox, startup optimization `451.1s` cold / `1.6s` warm). **Prototype Code Freeze ahead of schedule.** | Full 564-test suite & disposable full-study benchmarks verified on `main` (`552322f`). |
 | **Tue Nov 24** | Completed **PR #49** (`3859904`, `chore/portfolio-privacy-and-readme`: privacy cleanup, `git mv` appraisals, `BIO.md`, root `README.md`, `PR_PLAN.md`) + student authors synthesis paper thesis & outline. | Zero open portfolio feedback/privacy items; paper outline locked. |
 | **Wed Nov 25 – Fri Nov 27** | Completed **PR #50** (`fa22c86`, `docs/synthesis-paper-and-slides`: `deliverables/synthesis-paper.md` + `deliverables/slides.pptx`); completed **PR #51** (`6d18995`, `docs/alignment-cleanup`). *(Thanksgiving buffer Nov 26 preserved.)* | Paper within 5–10 pages; slides complete; docs aligned. |
-| **Sat Nov 28** | Record self-narrated **5–15 min** demo video (`review_demo` live demo + 1-year CN projection), verify no-login playback, commit **PR #52** video link and compliance cleanup. | All deliverables present under `deliverables/` within limits. |
-| **Sun Nov 29** *(Due 11:59 p.m.)* | Complete Comprehension Check #2 (30-min mock closeout & live code edit drill logged in [AI_LOG.md](../../AI_LOG.md)), fresh-clone rehearsal from [prototype/README.md](../README.md), and final link/secret verification. | Final PR merged well before 11:59 p.m. Central. |
+| **Sat Nov 28** | Completed **PR #52** (`fe5f45b`, `docs/final-video-and-verification`): recorded self-narrated **14:08** demo video (`review_demo` live demo + 1-year CN projection), verified no-login playback, and merged video link and compliance cleanup. | All deliverables present under `deliverables/` within limits. |
+| **Sun Nov 29** *(Due 11:59 p.m.)* | Complete **PR #53** (`docs/final-alignment-polish`: populate `Sources Consulted` with authors/URLs, remove unused Slide 6 from `slides.pptx`, sync PR #52 status and PR counts), fresh-clone/link/secret verification, and optional mock closeout drill. | Final PR merged well before 11:59 p.m. Central. |
 
 ---
 

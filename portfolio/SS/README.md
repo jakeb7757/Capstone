@@ -12,7 +12,7 @@ One of my stronger areas in Software Systems is building Django applications tha
 
 ### Version Control, Deployment, and Governed Workflows
 
-I am comfortable using GitHub for branching, staged-diff inspection, and pull requests, and I gained cloud deployment experience in CIDM 6325 using Docker and Google Cloud Run ([Cloud Run Deployment Docs](work/evolve/docs/fueleconomy-cloud-run.md), [Dockerfile](work/evolve/Dockerfile), [cloudbuild.yaml](work/evolve/cloudbuild.yaml)). While the Evolve repository itself did not use pull requests, I later practiced a full feature-branch, staged-diff review, and pull-request workflow across 48 merged pull requests in this GridForecast repository.
+I am comfortable using GitHub for branching, staged-diff inspection, and pull requests, and I gained cloud deployment experience in CIDM 6325 using Docker and Google Cloud Run ([Cloud Run Deployment Docs](work/evolve/docs/fueleconomy-cloud-run.md), [Dockerfile](work/evolve/Dockerfile), [cloudbuild.yaml](work/evolve/cloudbuild.yaml)). While the Evolve repository itself did not use pull requests, I later practiced a full feature-branch, staged-diff review, and pull-request workflow across 52 merged pull requests in this GridForecast repository.
 
 ## Areas of Weakness
 
@@ -35,7 +35,7 @@ Before the capstone, most of my coursework involved small single-purpose applica
 - [Project 3A — Object-Oriented Programming](work/6303-project-3a-oop-classes-jakeb7757/) demonstrates Python classes, attributes, and methods.
 - [Project 3B — Django](work/6303-project-3b-django-jakeb7757/) demonstrates building a basic Django web application with models, views, and templates. *(Note: the coursework `db.sqlite3` file was removed from this repository per Evolution 3 feedback because it contained an admin email and password hash.)*
 - [Evolve Project Excerpts](work/evolve/) (`README.md`, `evolve/settings/`, `evolve_site/`, `Dockerfile`, `cloudbuild.yaml`, `docs/`) demonstrates multi-app Django architecture, environment-based secret/API-key configuration, and Google Cloud Run / Cloud Build deployment in CIDM 6325.
-- **Capstone Prototype & Pull Request History ([GridForecast Prototype](../../prototype/README.md), [Django Guide](../../prototype/docs/DJANGO_GUIDE.md), [ADR Index](../../prototype/docs/decisions/README.md)):** Demonstrates GitHub Pull Request workflows (48 merged PRs on `main`), 59 Architecture Decision Records, 564 automated tests, server-rendered reliability/modeling dashboards (`/` with Matplotlib charts, `/trace/`, `/models/`), and persistent `review_demo` startup (`451.1s` cold / `1.6s` warm).
+- **Capstone Prototype & Pull Request History ([GridForecast Prototype](../../prototype/README.md), [Django Guide](../../prototype/docs/DJANGO_GUIDE.md), [ADR Index](../../prototype/docs/decisions/README.md)):** Demonstrates GitHub Pull Request workflows (52 merged PRs on `main`), 59 Architecture Decision Records, 564 automated tests, server-rendered reliability/modeling dashboards (`/` with Matplotlib charts, `/trace/`, `/models/`), and persistent `review_demo` startup (`451.1s` cold / `1.6s` warm).
 
 ## Integrating Software Systems with the CISBA Curriculum
 
@@ -48,8 +48,9 @@ Both [Evolve](work/evolve/evolve/settings/base.py) (`os.environ.get('SECRET_KEY'
 
 ## Sources Consulted
 
-- Official documentation for Python 3.12, Django 5.x (models, migrations, views, templates, management commands, testing), and Google Cloud Run / Cloud Build.
-- Course materials and guided Django tutorial exercises from **CIDM 6303** (Technical Foundations of CIS, including the guided app exercises in [videos/](work/6303-project-3b-django-jakeb7757/videos/)) and **CIDM 6325** (E-Commerce and Web Development). *(Specific textbook titles are omitted here and can be added if needed.)*
+- **CIDM 6303 — Technical Foundations of CIS:** Foster Provost & Tom Fawcett, *Data Science for Business: What You Need to Know about Data Mining and Data-Analytic Thinking* (O'Reilly Media, <https://www.oreilly.com/library/view/data-science-for/9781449374273/>); DataCamp courses: *Introduction to Python*, *Intermediate Python*, *Data Manipulation with Pandas*, *Python Programming*, and *Intermediate SQL* (DataCamp, <https://www.datacamp.com/>); Quincy Larson & freeCodeCamp Contributors, *Responsive Web Design (HTML and CSS)* (freeCodeCamp, <https://www.freecodecamp.org/learn/>); Google Career Certificates, *Connect and Protect: Networks and Network Security* (Coursera, <https://www.coursera.org/learn/networks-and-network-security>); and CIDM 6303 course materials and guided Django tutorial exercises (West Texas A&M University; see [videos/](work/6303-project-3b-django-jakeb7757/videos/)).
+- **CIDM 6325 — E-Commerce and Web Development:** Matt Layman, *Understand Django* (<https://www.mattlayman.com/understand-django/>).
+- **Official Documentation:** Python Software Foundation, *Python 3.12 Documentation* (<https://docs.python.org/3.12/>); Django Software Foundation, *Django 5.2 Documentation* (<https://docs.djangoproject.com/en/5.2/>); and Google Cloud, *Cloud Run Documentation* (<https://cloud.google.com/run/docs>) and *Cloud Build Documentation* (<https://cloud.google.com/build/docs>).
 
 ## Connection to My Prior Experience
 
@@ -67,4 +68,4 @@ GridForecast directly tested my ability to govern AI-assisted software engineeri
 ## AI Use
 
 - **ChatGPT:** Used during Evolution 3 to review alignment with assignment requirements and refine wording and formatting of competency descriptions.
-- **Codex (GPT-6) & Antigravity (Gemini 4 Neon):** Assisted with implementing GridForecast's Django prototype, test suite, UI layout, startup optimization, and [DJANGO_GUIDE.md](../../prototype/docs/DJANGO_GUIDE.md) under developer-supervised ADRs and staged-diff review, and revising this appraisal to address Evolution 3 feedback.
+- **Codex (GPT-6) & Antigravity (Gemini 4 Neon & Gemini 4 Carbon):** Assisted with implementing GridForecast's Django prototype, test suite, UI layout, startup optimization, and [DJANGO_GUIDE.md](../../prototype/docs/DJANGO_GUIDE.md) under developer-supervised ADRs and staged-diff review, and revising this appraisal to address Evolution 3 feedback.

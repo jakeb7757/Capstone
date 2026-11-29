@@ -48,8 +48,9 @@ In **GridForecast**, that principle connects Data Management directly to Systems
 
 ## Sources Consulted
 
-- Official documentation for MySQL, SQLite, Django ORM models/migrations/constraints, and R data-mining packages (`rpart`, `e1071`, `dplyr`, `clusterSim`, `arules`, `tm`).
-- Course materials, lab scripts, and guided modeling exercises from **CIDM 6350** (Database System Design) and **CIDM 6355** (Data Mining Methods). *(Specific textbook titles are omitted here and can be added if needed.)*
+- **CIDM 6350 — Database System Design:** Instructor-assigned database system readings, ER/EER modeling guides, and SQL lab materials (West Texas A&M University, <https://www.wtamu.edu/>).
+- **CIDM 6355 — Data Mining Methods:** Matthew A. North, *Data Mining for the Masses* (Global Text Project / Open Textbook Library, <https://open.umn.edu/opentextbooks/textbooks/data-mining-for-the-masses>); Gordon S. Linoff & Michael J. A. Berry, *Data Mining Techniques: For Marketing, Sales, and Customer Relationship Management* (Wiley, <https://www.wiley.com/>); DataCamp courses: *Supervised Learning in R: Classification*, *Support Vector Machines in R*, *Responsible AI Practices*, and *Explainable AI Concepts* (DataCamp, <https://www.datacamp.com/>).
+- **Official Documentation:** Oracle Corporation, *MySQL Reference Manual* (<https://dev.mysql.com/doc/>); D. Richard Hipp & SQLite Consortium, *SQLite Documentation* (<https://www.sqlite.org/docs.html>); Django Software Foundation, *Django Models, Migrations, and Constraints Documentation* (<https://docs.djangoproject.com/en/5.2/topics/db/>); Comprehensive R Archive Network (CRAN) package authors, *R Package Documentation (`rpart`, `e1071`, `dplyr`, `clusterSim`, `arules`, `tm`)* (<https://cran.r-project.org/web/packages/>); and Altair Engineering, *RapidMiner AI Studio Documentation* (<https://docs.rapidminer.com/>).
 
 ## Connection to My Prior Experience
 
@@ -67,4 +68,4 @@ Building GridForecast closed much of the ETL gap I identified in Evolution 2. Ma
 ## AI Use
 
 - **ChatGPT:** Used during Evolution 2 to review alignment with assignment requirements and refine wording and formatting of competency descriptions.
-- **Codex (GPT-6) & Antigravity (Gemini 4 Neon):** Assisted with implementing GridForecast's 30-model Django schema, migrations, EIA/NOAA importers, selection verifiers, and ADR-0009 quality audit under developer-approved ADRs (`0002`, `0005`–`0009`, `0050`–`0056`), and revising this appraisal to address Evolution 2 feedback and link verified in-repo work.
+- **Codex (GPT-6) & Antigravity (Gemini 4 Neon & Gemini 4 Carbon):** Assisted with implementing GridForecast's 30-model Django schema, migrations, EIA/NOAA importers, selection verifiers, and ADR-0009 quality audit under developer-approved ADRs (`0002`, `0005`–`0009`, `0050`–`0056`), and revising this appraisal to address Evolution 2 feedback and link verified in-repo work.

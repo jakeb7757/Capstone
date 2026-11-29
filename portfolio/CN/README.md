@@ -51,9 +51,9 @@ I carried that exact lesson into **GridForecast**, where CN acts at two levels:
 
 ## Sources Consulted
 
-- Official documentation for Nmap, Tenable Nessus Essentials, GRC Shields Up, and Wireshark.
-- Security standards and hardening benchmarks referenced in coursework reports (NIST SP 800-171 / Post-Quantum Cryptography standards, CIS Benchmarks, and CMMC concepts).
-- Course materials and lab assignments from **CIDM 6340** (Network Management and Information Security) and **CIDM 6341** (Cybersecurity Planning and Risk Management). *(Specific textbook titles are omitted here and can be added if needed.)*
+- **CIDM 6340 — Network Management and Information Security:** Instructor-assigned course readings and **CMMC Level 1 Audit** materials provided by **Dr. Jennex** (West Texas A&M University, <https://www.wtamu.edu/>); Gordon "Fyodor" Lyon, *Nmap Network Scanning & Reference Guide* (<https://nmap.org/book/man.html>); Gerald Combs & Wireshark Foundation, *Wireshark User's Guide* (<https://www.wireshark.org/docs/wsug_html_chunked/>); Tenable, Inc., *Tenable Nessus Documentation* (<https://docs.tenable.com/nessus.htm>); and Steve Gibson (Gibson Research Corporation), *ShieldsUP! Internet Vulnerability Profiling* (<https://www.grc.com/intro.htm>).
+- **CIDM 6341 — Cybersecurity Planning and Risk Management:** Instructor-assigned cybersecurity planning and risk-management readings (West Texas A&M University, <https://www.wtamu.edu/>); Piriform / CCleaner, *Recuva Documentation* (<https://www.ccleaner.com/recuva>); Openwall Project (Alexander Peslyak), *John the Ripper Documentation* (<https://www.openwall.com/john/doc/>); and Prey, Inc., *Prey Endpoint Tracking & Anti-Theft Documentation* (<https://help.preyproject.com/>).
+- **Security Standards Referenced in Coursework Reports:** Ron Ross et al., *NIST SP 800-171 Rev. 2: Protecting Controlled Unclassified Information in Nonfederal Systems and Organizations* (National Institute of Standards and Technology, <https://csrc.nist.gov/pubs/sp/800/171/r2/upd1/final>); Center for Internet Security, *CIS Critical Security Controls & CIS Benchmarks* (<https://www.cisecurity.org/controls>); and U.S. Department of Defense, *Cybersecurity Maturity Model Certification (CMMC)* (<https://dodcio.defense.gov/CMMC/>).
 
 ## Connection to My Prior Experience
 
@@ -71,4 +71,4 @@ Applying CN thinking during the capstone reinforced two practical habits: treati
 ## AI Use
 
 - **ChatGPT:** Used during Evolution 4 to review alignment with assignment requirements and refine wording and formatting of competency descriptions.
-- **Codex (GPT-6) & Antigravity (Gemini 4 Neon):** Assisted with implementing GridForecast's local security checks (`ADR-0014`), SHA-256 integrity verification (`ADR-0059`), regenerating the `X.X.X.X`-redacted copy of `Shields Up and Nessus.pdf`, and revising this appraisal to address Evolution 4 feedback.
+- **Codex (GPT-6) & Antigravity (Gemini 4 Neon & Gemini 4 Carbon):** Assisted with implementing GridForecast's local security checks (`ADR-0014`), SHA-256 integrity verification (`ADR-0059`), regenerating the `X.X.X.X`-redacted copy of `Shields Up and Nessus.pdf`, and revising this appraisal to address Evolution 4 feedback.

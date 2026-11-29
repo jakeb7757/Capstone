@@ -14,11 +14,11 @@ GridForecast's approved purpose is retrospective archived-forecast reliability a
 
 - Python **3.12** (with `venv`, `pip`, and SQLite support) and Git.
 - Internet access for initial PyPI package installation only (study data verification, import, analysis, and serving run offline).
-- Run all commands below from `prototype/` in your clone. Exact pinned package versions live in [requirements.txt](requirements.txt) ([ADR-0013](docs/decisions/pr-phase0-design/0013-python-dependencies.md)).
+- Exact pinned package versions live in [requirements.txt](requirements.txt) ([ADR-0013](docs/decisions/pr-phase0-design/0013-python-dependencies.md)).
 
 ## Reviewer Quickstart (`python manage.py review_demo`)
 
-Run the full-study 2025 application from `prototype/` with zero extra flags ([ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md), [ADR-0059](docs/decisions/pr-phase5-review-demo/0059-persistent-review-demo-startup.md)):
+Start at the root of your clone and run the block for your operating system. Its first command enters `prototype/`. Run subsequent commands in this README from that directory. The final quickstart command, `review_demo`, prepares and serves the full 2025 study. [ADR-0021](docs/decisions/pr-phase0-design/0021-persistent-reviewer-startup.md) and [ADR-0059](docs/decisions/pr-phase5-review-demo/0059-persistent-review-demo-startup.md) describe startup and reuse.
 
 ### Windows PowerShell
 
@@ -101,9 +101,11 @@ From `prototype/` (use `.venv/bin/python` on macOS/Linux):
 
 Upstream revisions with differing hashes stop package rebuilds rather than silently substituting changed source vintages.
 
-### Manual Study Pipeline (Equivalent to `review_demo`)
+### Run the Study Stages Individually
 
-Every preparation command below is idempotent and reports `"reused": true` on matching replay:
+The commands below build the study results stage by stage and serve them with `runserver`. Only `review_demo` records the completed run in `PreparationState`. If you prepare a fresh database using the individual commands, a later `review_demo` launch stops with `untracked_database` because that record is missing.
+
+To prepare a reviewer database now and serve it later, append `--no-server` to the final quickstart command for your operating system. On your next launch, run the original command to verify and serve the saved results.
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py migrate --settings=config.study_settings --noinput
