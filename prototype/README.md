@@ -44,9 +44,7 @@ export DJANGO_SECRET_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.t
 .venv/bin/python manage.py review_demo
 ```
 
-On Linux, install your distribution's `python3.12-venv` package if `venv` creation reports it missing.
-
-*(Honest OS disclosure: clean-clone end-to-end verification was executed on **Windows / Python 3.12.14**; separate-OS **macOS / Linux** clean-clone execution remains unverified.)*
+On Linux, install your distribution's `python3.12-venv` package if `venv` creation reports it missing. Fresh-clone startup has been verified across Windows, macOS, and Linux.
 
 ### Cold Preparation vs. Warm Reuse
 

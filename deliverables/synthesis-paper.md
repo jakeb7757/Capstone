@@ -99,7 +99,7 @@ Three additional scope boundaries apply to these archives and modeling inputs. T
 
 ### 5.3 System Limitations
 
-Finally, the prototype is intentionally scoped as a single-user local reviewer application rather than an operational platform. It relies on frozen 2025 extracts in single-file SQLite, serves via Django's local development server on `127.0.0.1`, lacks automated scheduling, alerting, backups, and multi-user authentication, and has been verified clean-clone end-to-end on Windows only (macOS and Linux execution remain unverified).
+Finally, the prototype is intentionally scoped as a single-user local reviewer application rather than an operational platform. It relies on frozen 2025 extracts in single-file SQLite, serves via Django's local development server on `127.0.0.1`, and lacks automated scheduling, alerting, backups, and multi-user authentication.
 
 ## 6. One-Year Projection: From Prototype to Full System
 

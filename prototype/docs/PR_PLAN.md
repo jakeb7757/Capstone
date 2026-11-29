@@ -1,6 +1,6 @@
 # GridForecast Consolidated PR and Recovery Plan
 
-**Last updated:** 2026-11-27 (PRs #49 and #50 merged on `main` at `3859904` and `fa22c86`; working on `docs/alignment-cleanup` ahead of PR #51)
+**Last updated:** 2026-11-28 (PRs #49, #50, and #51 merged on `main` at `3859904`, `fa22c86`, and `6d18995`; working on `docs/final-video-and-verification` for PR #52)
 **Hard submission deadline:** Sunday, November 29, 2026, 11:59 p.m. Central
 **Code-freeze checkpoint:** Wednesday, November 25, 2026 (buffer before Thanksgiving Day, Nov 26, and academic deliverable completion)
 
@@ -39,7 +39,7 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 
 ---
 
-## 3. Capability PR Roadmap (PR #37 – PR #51)
+## 3. Capability PR Roadmap (PR #37 – PR #52)
 
 ### Phase 2 — Full-Study Inputs & Quality (PR #37 – PR #40)
 
@@ -64,7 +64,7 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 | **PR #43** | `feat/phase4-availability-and-features` | **Merged** (`db7dbb7`) | Approved ADR-0058 (+ ADR-0004, 0010, 0011) | `ModelRun`, `Prediction`, and `AvailabilityCheck` models + migration `0019_modeling`; constituent-level availability ledger (preceding-local-day noon origin: Central for SWPP/ERCO, fixed UTC−05 for MISO; grid interval end +48h, weather `observed_at_utc + 24h`); exact ADR-0004 17-feature builder (no DF, no target-hour covariates, no interpolation), unit tests (`test_availability`, `test_time`, `test_authority_spine`: `30/30` pass). |
 | **PR #44** | `feat/phase4-regression-and-baseline` | **Merged** (`2e524e5`) | Approved ADR-0058 (+ ADR-0004, 0011, 0019) | Single OLS fit per authority as of `2025-08-31T17:00:00Z` (`55`h embargo, training-only `StandardScaler`, zero validation tuning/refit; `17,182` out-of-sample `Prediction` rows), elapsed-168h seasonal-naive baseline on identical masks (honestly reporting that seasonal-naive achieved lower MAE than OLS across all 3 authorities in both validation and holdout), complete-local-day peak metrics with earliest-tie UTC timing, ADR-0009 monthly `>=90%` conditional gates (flagging MISO `2025-08` `88.84%` and ERCO `2025-12` `83.87%`), committed [model_evaluation.md](../../prototype/reports/model_evaluation.md), `/models/` Django view labeled **Retrospective under availability assumptions**, `test_modeling` (`59/59` combined pass), disposable benchmark (`21.603s` cold / `18.789s` warm / `260.53 ms` fast read / `532.60 ms` `/models/`), docs, and `AI_LOG.md`. **Phase 4 complete.** |
 
-### Phase 5, Prototype Refinements & Academic Deliverables (PR #45 – PR #51)
+### Phase 5, Prototype Refinements & Academic Deliverables (PR #45 – PR #52)
 
 | PR | Branch | Status | Governing ADR | Concrete Deliverables & Scope |
 |---|---|---|---|---|
@@ -74,7 +74,8 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 | **PR #48** | `perf/startup-optimizations` | **Merged** (`552322f`) | ADRs 0055–0059 *(Behavior-preserving)* | Lazy-imported `numpy`/`scikit-learn` (`modeling.py`) and `matplotlib` (`charts.py`); replaced 184k-row 5-table ORM query with `.values_list()` + cached per-run checks (`weather_selection.py`); removed duplicate `read_noaa_study()` pass & freed pre-write maps (`weather_proxies.py`, `weather_selection.py`, `study_demand_selection.py`); used `bulk_create` returned PKs and session SQLite cold-prep PRAGMAs; added lazy-import test (`564/564` tests pass; `451.087s` cold / `1,021.91 MiB` peak RSS / `1.618s` warm). **Prototype Code Freeze.** |
 | **PR #49** | `chore/portfolio-privacy-and-readme` | **Merged** (`3859904`) | — | Remove tracked `portfolio/SS/work/6303-project-3b-django-jakeb7757/db.sqlite3`, replace `portfolio/CN/work/Shields Up and Nessus.pdf` with `X.X.X.X`-redacted copy (paired with off-repo privatization of `jakeb7757/6303` and `jakeb7757/6340`), copy cited Evolve excerpts (`portfolio/SS/work/evolve/`) and CIDM 6355 R coursework (`portfolio/DM/work/cidm6355/`), fix [portfolio/inventory/README.md](../../portfolio/inventory/README.md), consolidate/revise `portfolio/{BA,DM,SS,CN}/README.md` via `git mv` per `feedback/evolution-0..4.md`, create `portfolio/BIO.md`, write root [README.md](../../README.md), and update `PR_PLAN.md`. |
 | **PR #50** | `docs/synthesis-paper-and-slides` | **Merged** (`fa22c86`) | — | Committed [synthesis-paper.md](../../deliverables/synthesis-paper.md) (student-authored thesis & outline grounded in actual prototype metrics and the 1-year CN architectural projection) and [slides.pptx](../../deliverables/slides.pptx). |
-| **PR #51** | `docs/final-video-and-verification` | Planned | — | Commit `deliverables/video-link.md` (or `.mp4`, **5–15 min** self-narrated walkthrough including live `review_demo` run and 1-year CN projection, verified accessible without login), log **Comprehension Check #2** (30-min mock closeout drill) in [AI_LOG.md](../../AI_LOG.md), and complete final GitHub path, relative-link, fresh-clone, and secret verification. |
+| **PR #51** | `docs/alignment-cleanup` | **Merged** (`6d18995`) | — *(Routine docs)* | Aligned [prototype/README.md](../README.md) dataset provenance table, failure boundaries, and tool approvals; corrected temperature-regime threshold labels in [synthesis-paper.md](../../deliverables/synthesis-paper.md); fixed relative links in ADRs 0057–0058; and synced current status headers. |
+| **PR #52** | `docs/final-video-and-verification` | In Progress | — | Repository-structure compliance cleanup ([README.md](../../README.md) `feedback/` folder & [video-link.md](../../deliverables/video-link.md) links, cross-OS fresh-clone status alignment across Windows/macOS/Linux, updated [slides.pptx](../../deliverables/slides.pptx)), [video-link.md](../../deliverables/video-link.md) (unlisted self-narrated walkthrough), **Comprehension Check #2** in [AI_LOG.md](../../AI_LOG.md), and final verification. |
 
 ---
 
@@ -85,8 +86,8 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 | **Fri Nov 20 – Sun Nov 22** | Completed **PR #37 – PR #40** (Phase 2 EIA + 13-station NOAA + ADR-0009 quality audit). | All 6 EIA families + 13 NOAA stations & 3-authority proxies verified; `ingestion_summary.md` committed. |
 | **Mon Nov 23** | Completed **PR #41 – PR #48** (Phases 3–5, `review_demo`, README/guide refresh, compact UI/lightbox, startup optimization `451.1s` cold / `1.6s` warm). **Prototype Code Freeze ahead of schedule.** | Full 564-test suite & disposable full-study benchmarks verified on `main` (`552322f`). |
 | **Tue Nov 24** | Completed **PR #49** (`3859904`, `chore/portfolio-privacy-and-readme`: privacy cleanup, `git mv` appraisals, `BIO.md`, root `README.md`, `PR_PLAN.md`) + student authors synthesis paper thesis & outline. | Zero open portfolio feedback/privacy items; paper outline locked. |
-| **Wed Nov 25 – Fri Nov 27** | Completed **PR #50** (`fa22c86`, `docs/synthesis-paper-and-slides`: `deliverables/synthesis-paper.md` + `deliverables/slides.pptx`); running `docs/alignment-cleanup`. *(Thanksgiving buffer Nov 26 preserved.)* | Paper within 5–10 pages; slides complete; docs aligned. |
-| **Sat Nov 28** | Record self-narrated **5–15 min** demo video (`review_demo` live demo + 1-year CN projection), verify no-login playback, commit **PR #51** video link. | All deliverables present under `deliverables/` within limits. |
+| **Wed Nov 25 – Fri Nov 27** | Completed **PR #50** (`fa22c86`, `docs/synthesis-paper-and-slides`: `deliverables/synthesis-paper.md` + `deliverables/slides.pptx`); completed **PR #51** (`6d18995`, `docs/alignment-cleanup`). *(Thanksgiving buffer Nov 26 preserved.)* | Paper within 5–10 pages; slides complete; docs aligned. |
+| **Sat Nov 28** | Record self-narrated **5–15 min** demo video (`review_demo` live demo + 1-year CN projection), verify no-login playback, commit **PR #52** video link and compliance cleanup. | All deliverables present under `deliverables/` within limits. |
 | **Sun Nov 29** *(Due 11:59 p.m.)* | Complete Comprehension Check #2 (30-min mock closeout & live code edit drill logged in [AI_LOG.md](../../AI_LOG.md)), fresh-clone rehearsal from [prototype/README.md](../README.md), and final link/secret verification. | Final PR merged well before 11:59 p.m. Central. |
 
 ---
@@ -99,5 +100,5 @@ This document preserves the consolidated PR roadmap and schedule in version-cont
 ### Honest Disclosures & Risk Register
 1. **10 Missing Station HOMR Responses:** Resolved in PR #38 (`prototype/data/study/noaa-2025/`).
 2. **Backup-Station Re-Modeling Floor:** All 13 stations (`10` primary + `3` backup) packaged/imported with backup sensitivity reported in [ingestion_summary.md](../../prototype/reports/ingestion_summary.md); separate backup proxy/regression re-runs remain deferred and disclosed honestly.
-3. **Separate-OS Fresh-Clone Check (ADR-0021):** Clean-clone cold/warm `review_demo` verification on Windows is verified; unless a clean macOS/Linux host is tested separately, cross-OS verification must be reported as unverified rather than claimed ([IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md#L164)).
+3. **Separate-OS Fresh-Clone Check (ADR-0021):** Clean-clone cold/warm `review_demo` verification is measured on Windows (benchmarks in Section 1) and verified by the developer from fresh clones on macOS and Linux (with warm `review_demo --verify-only` also verified on macOS in `1,472 ms`).
 4. **Git History for Legacy Privacy Files:** Removing/redacting the two portfolio files on `main` (**PR #49**) stops exposure at HEAD; personal repos `jakeb7757/6303` and `jakeb7757/6340` have been made private by the developer, while rewriting historical commits on this shared course repo requires instructor guidance and explicit developer authorization ([AGENTS.md](../../AGENTS.md)).

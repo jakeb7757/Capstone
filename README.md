@@ -26,10 +26,10 @@ The initial [proposal](proposal/proposal.md) outlined a prospective next-day for
 | Software Systems | [portfolio/SS/README.md](portfolio/SS/README.md) | Evolution 3 appraisal, Python/Django projects, Evolve excerpts, and PR/ADR governance |
 | Networking & Cybersecurity | [portfolio/CN/README.md](portfolio/CN/README.md) | Evolution 4 appraisal, Nmap/Wireshark/audits, redacted Shields Up & Nessus PDF, and CN controls |
 | Approved Proposal | [proposal/proposal.md](proposal/proposal.md) | Original proposal alongside [diagram.svg](proposal/diagram.svg) and [consultation-response.md](proposal/consultation-response.md) |
-| Instructor Feedback | [feedback/](feedback/proposal-addendum-2026-11-07.md) | Proposal greenlight and Evolution 0–4 feedback records |
+| Instructor Feedback | [feedback/](feedback/) | Proposal [greenlight](feedback/proposal-addendum-2026-11-07.md) and Evolution 0–4 feedback records |
 | Working Prototype | [prototype/README.md](prototype/README.md) | Installation, [requirements.txt](prototype/requirements.txt), offline [data/](prototype/data/), reports, and [Django Guide](prototype/docs/DJANGO_GUIDE.md) |
 | AI Activity Log | [AI_LOG.md](AI_LOG.md) | Contemporaneous session-by-session log of AI tools, models, approvals, and verification |
-| Final Deliverables | [synthesis-paper.md](deliverables/synthesis-paper.md), [slides.pptx](deliverables/slides.pptx) | Synthesis paper and presentation slides (`deliverables/`); narrated demo video planned in PR #51 |
+| Final Deliverables | [synthesis-paper.md](deliverables/synthesis-paper.md), [slides.pptx](deliverables/slides.pptx), [video-link.md](deliverables/video-link.md) | Synthesis paper, presentation slides, and narrated demo video (`deliverables/`) |
 
 ## Quickstart
 
@@ -48,4 +48,4 @@ Three AI tools assisted across this repository under student supervision, explic
 
 - **ChatGPT:** Early proposal drafting/review and initial Evolution 0–4 competency appraisal review and wording refinement.
 - **Codex (GPT-6):** Phase 0 governance and ADRs (`0001`–`0021`), Phase 1 Django runtime/schema/provenance/selection/slice delivery (`ADRs 0022`–`0037`), and early Phase 2 EIA record-family slices (`ADRs 0038`–`0054`).
-- **Antigravity (Gemini 4 Neon):** Phase 2 full-study EIA selection/interchange, 13-station NOAA package/proxies, and ADR-0009 quality audit (`ADRs 0055`–`0056`); Phase 3 three-authority reliability engine, dashboard, Matplotlib charts, and `/trace/` lineage (`ADR-0057`); Phase 4 availability ledger, August 31 OLS vs. 168h seasonal-naive evaluation, and `/models/` (`ADR-0058`); Phase 5 `review_demo` persistent startup (`ADR-0059`); UI layout & chart lightbox (`PR #47`); startup performance optimizations (`PR #48`); and portfolio privacy cleanup, appraisal revisions, and documentation updates (`PR #49`).
+- **Antigravity (Gemini 4 Neon & Gemini 4 Carbon):** Phase 2 full-study EIA selection/interchange, 13-station NOAA package/proxies, and ADR-0009 quality audit (`ADRs 0055`–`0056`); Phase 3 three-authority reliability engine, dashboard, Matplotlib charts, and `/trace/` lineage (`ADR-0057`); Phase 4 availability ledger, August 31 OLS vs. 168h seasonal-naive evaluation, and `/models/` (`ADR-0058`); Phase 5 `review_demo` persistent startup (`ADR-0059`); UI layout & chart lightbox (`PR #47`); startup performance optimizations (`PR #48`); portfolio privacy cleanup, appraisal revisions, and documentation updates (`PR #49`); synthesis paper & presentation slides (`PR #50`); and repository-structure/documentation alignment (`PRs #51`–`#52`).

@@ -2354,3 +2354,47 @@ OK" after the coached assertion changes. Inspection confirms the actual six-toke
 - Developer confirmed `"diff inspected, staging/commit/push/PR approved"` for the 10-file alignment patch on `docs/alignment-cleanup`.
 - This publication acknowledgment is the only addition to the reviewed working diff; all 9 documentation/report files remain unchanged as inspected.
 - Prior verification (`0` broken links outside historical `proposal/proposal.md`, `prototype/README.md` `## AI Use` untouched, `manage.py check`, `check --settings=config.study_settings`, `makemigrations --check --dry-run`, `verify_eia_study`, `verify_noaa_study`, `review_demo --verify-only`, and `git diff --check`) remains current; Git commit, remote push, and Draft PR record publication outcomes.
+
+## 2026-11-28 - Repository-structure compliance audit and cleanup (`docs/final-video-and-verification`)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Carbon, planning & execution modes).
+- **Task requested:** Read-only compliance audit against `Repository-Structure` requirements, cleanup authorization (`"I'm about to record the video, so don't worry about that. Go ahead and do the cleanup, I have verified fresh-clone on Mac and Linux, and keep proposal frozen."`), and follow-up request after adding `deliverables/video-link.md` (`"My demo video link has been added, can you update README.md and run the final checks?"`).
+- **Work performed & files modified:**
+  - `README.md`: Pointed `[feedback/]` directly to `feedback/` while keeping the [greenlight](feedback/proposal-addendum-2026-11-07.md) link, linked `[video-link.md](deliverables/video-link.md)` in `Final Deliverables`, and updated `## AI Use` for Gemini 4 Carbon and PRs `#50`–`#52`.
+  - `prototype/README.md`: Preserved removal of the Windows-only caveat and added `Fresh-clone startup has been verified across Windows, macOS, and Linux.` while leaving `## AI Use` untouched.
+  - `deliverables/synthesis-paper.md`: Removed the outdated Windows-only clean-clone limitation in Section 5.3.
+  - `prototype/docs/PR_PLAN.md`: Marked PR #51 (`6d18995`) Merged, added PR #52 (`docs/final-video-and-verification`) In Progress referencing `deliverables/video-link.md`, updated the Nov 25–28 schedule rows, and updated Risk Register item 3 for Windows/macOS/Linux fresh-clone verification.
+  - `prototype/docs/IMPLEMENTATION_PLAN.md`: Updated the current status headers (November 28, 2026; PR #51 `6d18995` merged; PR #52 pending) without altering historical records.
+  - Preserved developer-added `deliverables/video-link.md` (`https://youtu.be/E2_DEvLHxsY`, Unlisted) and local `deliverables/slides.pptx` edits, and left `proposal/proposal.md` and `feedback/*` untouched.
+- **Decisions:** Routine documentation and repository-structure alignment under approved ADRs `0001`–`0059` (no new ADR required); developer confirmed fresh-clone verification on macOS and Linux and instructed keeping historical `proposal/proposal.md` frozen.
+- **Verification performed:**
+  - Exact-case 17-path check via `os.listdir`: all 17 required paths/folders present (`MISSING: []`); zero duplicate deliverables (`diagram.png`, `synthesis-paper.pdf`, `video.mp4`, legacy `evolution-*`/area folders) and zero `~$*` lock files.
+  - Link/path check across `109` non-`feedback/` Markdown files (`1,203` local links): `0` broken links outside the `6` preserved historical links in frozen `proposal/proposal.md`; `0` exact-case broken links in `README.md`; `git status --porcelain -- feedback/ proposal/` clean; `git diff --check` clean (exit `0`).
+  - Secret and untracked/tracked file scan: zero forbidden `.env` or `.sqlite3` files; only 4 benign command/placeholder doc lines matched regex (`AI_LOG.md` lines 2026/2061, `prototype/README.md` line 43, `prototype/docs/PHASE1_ELECTRICITY_SCHEMA_PLAN.md` line 95).
+  - From `prototype/` with an ephemeral in-process `DJANGO_SECRET_KEY`: `.venv/bin/python -m pip check` (exit `0`), `manage.py check` (exit `0`), `manage.py check --settings=config.study_settings` (exit `0`), `manage.py makemigrations --check --dry-run` (exit `0`), `manage.py verify_eia_study` (exit `0`, `26,280` target / `2,232` warmup hours), `manage.py verify_noaa_study` (exit `0`, `13` stations / `184,807` total rows), `manage.py review_demo --verify-only` (exit `0`, `mode: warm`, `reused: true`, `verified: true`, `elapsed_ms: 1392`), and `manage.py test gridforecast.tests` (`Ran 564 tests in 257.453s`, `OK`, exit `0`).
+- **Outstanding:** Developer diff inspection plus explicit staging/commit/push/PR-merge authorization for the 8 modified/new files on `docs/final-video-and-verification` (and Comprehension Check #2 if scheduled before final submission).
+
+## 2026-11-28 - Presentation Planning
+
+- **Tool & Model:** ChatGPT (OpenAI GPT-6).
+- **Task requested:** Assist with GridForecast capstone presentation planning, narration scripting, recording workflow, and review against instructor requirements.
+- **Work performed & files reviewed:**
+  - `deliverables/slides.pptx`: Reviewed nine-slide presentation, architecture diagrams, analytical findings, and speaker notes for alignment with capstone requirements.
+  - Developed and refined a full presentation script connecting portfolio competencies, the working prototype, and the one-year synthesis projection.
+  - Reviewed Django dashboard, source-trace screenshots, and `review_demo` console output to align narration with actual functionality.
+  - Provided OBS, Continuity Camera, Final Cut Pro, and video-export recommendations.
+  - `presentation_rough.mp4`: Reviewed video structure, visual readability, pacing, and technical audio characteristics.
+- **Decisions:** Developer selected Mac Mini with OBS and Continuity Camera, windowed PowerPoint with speaker notes, and accelerated footage of the complete 12-stage cold startup instead of a jump-cut. Developer retained responsibility for narration, recording, editing, and final submission.
+- **Verification performed:** Inspected presentation slides, application screenshots, and console output; reviewed the 14:08 rough video (1080p/30 fps) for visual structure and audio levels. Confirmed runtime meets the 5–15-minute requirement. Spoken narration was not independently transcribed or verified.
+- **Outstanding:** Final video adjustments if needed, upload to a publicly accessible unlisted video link, verify playback without authentication, and commit `deliverables/video-link.md`.
+
+## 2026-11-28 - Publish video link and compliance cleanup (`docs/final-video-and-verification`)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Carbon, planning & execution modes).
+- **Task requested:** Record developer verification (`"Unlisted URL opens in private window, staging/commit/push/and PR authorized"`), stage the 8 verified files on `docs/final-video-and-verification`, commit, push to `origin`, and open Draft PR #52 against `main`.
+- **Work performed:**
+  - Appended this publication acknowledgment to `AI_LOG.md` while keeping the previously verified deliverables, documentation updates, and test evidence intact.
+  - Explicitly staged `AI_LOG.md`, `README.md`, `deliverables/slides.pptx`, `deliverables/synthesis-paper.md`, `deliverables/video-link.md`, `prototype/README.md`, `prototype/docs/IMPLEMENTATION_PLAN.md`, and `prototype/docs/PR_PLAN.md`, verified `git diff --staged --check` and `git status --short --branch`, and committed on `docs/final-video-and-verification`.
+  - Pushed `docs/final-video-and-verification` to `origin` and created Draft PR #52 targeting `main` (remaining in Draft status pending developer review/merge).
+- **Decisions:** Routine Git publication workflow under `AGENTS.md` §2 and `prototype/docs/PR_PLAN.md`; no new substantive technical decisions or ADRs required.
+- **Verification status:** Prior verification (`17/17` required paths exact-case verified, `0` broken local links across `109` non-`feedback/` Markdown files outside frozen `proposal/proposal.md`, `0` secrets or lock files, `pip check`, `manage.py check`, `check --settings=config.study_settings`, `makemigrations --check --dry-run`, `verify_eia_study`, `verify_noaa_study`, `review_demo --verify-only` in `1,392 ms`, and `564/564` `gridforecast.tests` in `257.453s`) plus developer incognito verification of `https://youtu.be/E2_DEvLHxsY` remain current; `git diff --staged --check` is clean on the 6 agent-edited text files (preserving intentional Markdown hard-break spaces in `deliverables/video-link.md`), and commit hash, remote push, and Draft PR URL are recorded in Git/GitHub output.
