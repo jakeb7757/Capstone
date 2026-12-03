@@ -33,26 +33,22 @@ You made each fix that the evolution feedback asked for. The client firm's addre
 
 - SWPP reported demand repeats one value for long runs. I found 18 runs of six or more identical hourly values (694 hours, the longest 155 hours). MISO and ERCO have none. Twenty-four of the 25 largest errors in the top-25 table fall in two of these runs. The 33,630 MW hour that you trace in the video is one of them. The remaining hour has a reported demand of 1,505 MW. In these runs the forecast follows its daily curve while the reported value stays fixed, so the errors come from the reporting, not from the forecast. Your quality checks include a stale-run check for weather proxies but none for demand. The annual SWPP figures change little without these hours, but the table that the analyst starts from does.
 - The OLS bias is almost equal to its MAE in every partition, so the model overpredicts systematically. The two demand-lag coefficients nearly cancel, which leaves the level of demand to the intercept and the annual seasonal terms. Those terms were fit on January to August only, that is, on two-thirds of the annual cycle, so they carry the summer level into the autumn and winter hours. The four hypotheses in §5.1 of the paper do not include this cause.
-- The AI log records that Antigravity drafted the paper from your outline and then revised it. The paper therefore reads in the agent's register more than in yours. State the thesis and the arguments of §3 and §6 in your own words, because those are the claims you defend.
-- Antigravity wrote the Sources Consulted sections of the four appraisals on November 29. Some entries do not fit the course that they sit under, for example a Coursera networking course listed for CIDM 6303. Check each entry against what you used.
+- The AI log records that Antigravity drafted the paper from your outline and then revised it. The paper therefore reads in the agent's register more than in yours. In later writing, state such claims in your own words, because you are the one who defends them.
+- Antigravity wrote the Sources Consulted sections of the four appraisals on November 29. Some entries do not fit the course that they sit under, for example a Coursera networking course listed for CIDM 6303. If you reuse the appraisals, check each entry against what you used.
 - The build is large for one analyst on one machine: about 20,000 lines of application code, 30 models, and 59 ADRs. The AI log credits the coding agents with most of that code, and the greenlight said that you would explain and change it at the debrief.
 
 ## Synthesis
 
 The prototype integrates systems development, data management, and data analytics. Networking and cybersecurity adds the loopback binding, the required secret key, the input allow-list, and the hash checks. The paper treats all four areas, states which ones the prototype integrates, and places production security in the one-year plan with its risks. The slides and the video connect your bio and each portfolio area to the prototype, and the video closes on the portfolio, the prototype, and the paper together.
 
-## Debrief themes
+## Our conversation
 
-On December 2 our conversation covered these areas:
-
-1. Design rationale, including the scale of the build and the frozen packages.
-2. Technical implementation, including the Django code that the AI log credits to the coding agents.
-3. Data quality and what the error tables mean for an analyst.
-4. The evidence and authorship behind the paper and the appraisals.
-5. The one-year plan, its limits, and professional readiness.
+On December 2 we discussed the scale of the build and the frozen packages, the Django code, the data quality behind the error tables, the authorship of the paper and the appraisals, and your one-year plan. The greenlight asked you to explain the Django code that the coding agents wrote. You followed a request through `gridforecast/views.py` and `selectors.py`, from the filter check to the rendered page, and you explained how an EIA hour-ending timestamp becomes a MISO hour. Antigravity drafted the paper from your outline, and you defended its argument in your own terms.
 
 ## Most important next step
 
-Add a repeated-value and outlier check for reported demand, flag or exclude the affected hours, and report the count, as you already do for the weather proxies. Until then, the analyst's top-25 table shows reporting failures as forecast misses.
+If you continue this work, add a repeated-value and outlier check for reported demand first. Flag or exclude the affected hours and report the count, as you already do for the weather proxies. Until then, the analyst's top-25 table shows reporting failures as forecast misses.
+
+This advice is for your work after the course. I have finished evaluating your capstone, and I will not review a revision.
 
 Dr. Babb
