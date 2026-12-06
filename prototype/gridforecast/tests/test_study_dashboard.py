@@ -1,6 +1,7 @@
 """HTTP, filter, Matplotlib PNG, and /trace/ lineage tests for study dashboard (ADR-0057)."""
 
 from contextlib import ExitStack
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ from gridforecast.models import (
     SourceRetrieval, StationHour, WeatherContributor, WeatherProxyDefinition, WeatherProxyRun,
     WeatherSelectionDecision,
 )
+from gridforecast.selectors import display_fraction
 from gridforecast.tests.test_study_reliability import StudyReliabilityFixtureMixin
 from gridforecast.views import (
     hour_trace_detail, hour_trace_lookup, reliability_chart, reliability_results,
@@ -45,7 +47,6 @@ def _forbid_study_preparation():
         "gridforecast.weather_proxies.build_study_weather_proxies",
         "gridforecast.ingestion.eia_study_demand.import_study_demand",
         "gridforecast.ingestion.noaa_study_import.import_noaa_study",
-        "gridforecast.reliability.build_reliability_slice",
     ):
         stack.enter_context(patch(target, side_effect=AssertionError("HTTP must never prepare study data")))
     return stack
@@ -153,11 +154,24 @@ class StudyDashboardFixtureMixin(StudyReliabilityFixtureMixin):
         )
 
 
+class DisplayTests(SimpleTestCase):
+    def test_exact_rounding_sign_zero_and_missing_without_mutation(self):
+        cases = [(1, 3, "0.33"), (1, 8, "0.13"), (-1, 8, "-0.13"),
+                 (0, 3, "0.00"), (-1, 1000, "0.00"), (10**60 + 1, 1, str(10**60 + 1) + ".00")]
+        for numerator, denominator, expected in cases:
+            value = {"numerator": numerator, "denominator": denominator}
+            before = deepcopy(value)
+            with self.subTest(value=value):
+                self.assertEqual(display_fraction(value), expected)
+                self.assertEqual(value, before)
+        self.assertIsNone(display_fraction(None))
+
+
 class StudyRouteModeAndMethodTests(SimpleTestCase):
-    def test_dashboard_mode_settings_preserve_slice_default_and_enable_study_mode(self):
-        self.assertEqual(default_settings.GRIDFORECAST_DASHBOARD_MODE, "slice")
+    def test_dashboard_mode_settings_default_to_study_mode(self):
+        self.assertEqual(default_settings.GRIDFORECAST_DASHBOARD_MODE, "study")
         self.assertEqual(study_settings.GRIDFORECAST_DASHBOARD_MODE, "study")
-        self.assertEqual(settings.GRIDFORECAST_DASHBOARD_MODE, "slice")
+        self.assertEqual(settings.GRIDFORECAST_DASHBOARD_MODE, "study")
 
     def test_named_routes_resolve_and_reject_unsafe_methods_with_405(self):
         self.assertEqual(reverse("reliability-results"), "/")

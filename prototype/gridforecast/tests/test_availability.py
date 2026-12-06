@@ -11,7 +11,7 @@ from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from gridforecast import availability as av
-from gridforecast.ingestion.eia_import import PARSER_NAME as DEVELOPMENT_D_PARSER
+from gridforecast.ingestion.eia_study_demand import DEVELOPMENT_D_PARSER
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.ingestion.noaa_study import STATIONS_13
 from gridforecast.models import (

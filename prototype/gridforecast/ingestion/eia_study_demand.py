@@ -12,8 +12,9 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from gridforecast.models import (
-    Authority, AuthorityHour, BilateralInterchangeObservation, ImportRun, QualityIssue, SeriesDefinition,
-    SourceArtifact, SourceRecord, SourceRetrieval,
+    AggregateGenerationObservation, Authority, AuthorityHour, BilateralInterchangeObservation, DemandObservation,
+    FuelGenerationObservation, ImportRun, PublishedForecastObservation, QualityIssue, SeriesDefinition,
+    SourceArtifact, SourceRecord, SourceRetrieval, TotalInterchangeObservation,
 )
 from gridforecast.models.electricity import (
     BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
@@ -22,15 +23,6 @@ from gridforecast.models.provenance import _raw_tree_valid
 from gridforecast.models.revisions import CANDIDATE_FIELDS
 
 from .eia_csv import BALANCE_CONTRACT, INTERCHANGE_CONTRACT, NUMERIC_CONTRACT, TIMESTAMP_CONVENTION, EIAInputError, json_bytes
-from .eia_import import (
-    BILATERAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_BI_PARSER,
-    FUEL_PARSER_NAME as DEVELOPMENT_FUEL_PARSER,
-    FUEL_NUMERIC_CONTRACT, FUEL_SERIES,
-    GENERATION_PARSER_NAME as DEVELOPMENT_GENERATION_PARSER,
-    GENERATION_NUMERIC_CONTRACT, GENERATION_SERIES, PARSER_NAME as DEVELOPMENT_PARSER, SERIES,
-    TOTAL_INTERCHANGE_NUMERIC_CONTRACT, TOTAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_TI_PARSER,
-    TOTAL_INTERCHANGE_SERIES, _require_top_level_import, _save, _series, _verify_summary,
-)
 from .eia_study import (
     AUTHORITIES, BILATERAL_COUNTERPARTIES, CSV_CONTRACTS, DEMAND_FIELDS, GENERATION_FIELDS, TARGET_END,
     TARGET_START, TI_BALANCE_PAYLOAD_COLUMNS, TOTAL_INTERCHANGE_FIELDS, WARMUP_START, _scope,
@@ -43,6 +35,45 @@ from .identity import configuration_identity
 
 PARSER_NAME = "eia930-study-demand-forecast"
 PARSER_VERSION = "1"
+DEVELOPMENT_D_PARSER = "eia930-balance-slice"
+DEVELOPMENT_PARSER = DEVELOPMENT_D_PARSER
+DEVELOPMENT_GENERATION_PARSER = "eia930-balance-ng-slice"
+DEVELOPMENT_FUEL_PARSER = "eia930-balance-fuel-slice"
+DEVELOPMENT_TI_PARSER = "eia930-balance-ti-slice"
+DEVELOPMENT_BI_PARSER = "eia930-interchange-bi-slice"
+DEVELOPMENT_NOAA_PARSER = "noaa-ghcnh-station-slice"
+DEVELOPMENT_EIA_PARSERS = (
+    DEVELOPMENT_D_PARSER,
+    DEVELOPMENT_GENERATION_PARSER,
+    DEVELOPMENT_FUEL_PARSER,
+    DEVELOPMENT_TI_PARSER,
+    DEVELOPMENT_BI_PARSER,
+)
+DEVELOPMENT_PARSERS = (*DEVELOPMENT_EIA_PARSERS, DEVELOPMENT_NOAA_PARSER)
+GENERATION_FIELD = "Net Generation (MW)"
+GENERATION_NUMERIC_CONTRACT = "whole-mw-adr0038-v1"
+FUEL_NUMERIC_CONTRACT = "whole-mw-adr0041-v1"
+TOTAL_INTERCHANGE_FIELD = "Total Interchange (MW)"
+TOTAL_INTERCHANGE_NUMERIC_CONTRACT = "whole-mw-adr0044-v1"
+SERIES = (
+    ("demand", "D", "Demand (MW)", DemandObservation,
+     "EIA Form 930 reported demand (D), MW.", "demand_candidates"),
+    ("published_forecast", "DF", "Demand Forecast (MW)", PublishedForecastObservation,
+     "EIA Form 930 archived published demand forecast (DF), MW; issue time unknown.", "forecast_candidates"),
+)
+GENERATION_SERIES = (
+    ("aggregate_generation", "NG", GENERATION_FIELD, AggregateGenerationObservation,
+     "EIA Form 930 reported aggregate net generation (NG), MW.", "aggregate_generation_candidates"),
+)
+FUEL_SERIES = tuple(
+    (SeriesDefinition.Family.FUEL_GENERATION, product, balance_field, FuelGenerationObservation,
+     f"EIA Form 930 reported {balance_field}, MW.", "fuel_generation_candidates")
+    for product, (balance_field, _) in FUEL_GENERATION_SOURCE_FIELDS.items()
+)
+TOTAL_INTERCHANGE_SERIES = (
+    (SeriesDefinition.Family.TOTAL_INTERCHANGE, "TI", TOTAL_INTERCHANGE_FIELD, TotalInterchangeObservation,
+     "EIA Form 930 reported total interchange (TI), MW.", "total_interchange_candidates"),
+)
 PRODUCTS = {product: (family, model, description) for family, product, _, model, description, _ in SERIES}
 GENERATION_PRODUCTS = {
     product: (family, model, description) for family, product, _, model, description, _ in GENERATION_SERIES
@@ -60,6 +91,36 @@ IMPORT_ISSUE_CODES = (QualityIssue.Code.MISSING, QualityIssue.Code.INVALID_NUMER
 BILATERAL_PARSER_NAME = "eia930-study-bilateral-interchange"
 BILATERAL_PARSER_VERSION = "1"
 BILATERAL_DATASET = "eia-study-bilateral-interchange"
+
+
+def _save(instance):
+    instance.full_clean()
+    instance.save()
+    return instance
+
+
+def _series(authority, family, product, description, create, *, counterparty=""):
+    key = dict(authority=authority, family=family, product=product, counterparty_code=counterparty)
+    series = SeriesDefinition.objects.filter(**key).first()
+    if series is None:
+        if not create:
+            raise EIAInputError("reuse_corrupt", "Retained series definition is absent.")
+        return _save(SeriesDefinition(**key, units="MW", description=description))
+    if series.units != "MW" or series.description != description:
+        raise EIAInputError("definition_conflict", "Existing series definition is incompatible; nothing rewritten.")
+    series.full_clean()
+    return series
+
+
+def _verify_summary(run, summary):
+    if run.record_count != summary["source_record_count"] or json_bytes(run.validation_summary) != json_bytes(summary):
+        raise EIAInputError("reuse_corrupt", "Retained original summary disagrees with the declared load.")
+    return dict(run.validation_summary, reused=True)
+
+
+def _require_top_level_import():
+    if transaction.get_connection().in_atomic_block:
+        raise EIAInputError("outer_transaction", "Run the import executor outside an enclosing transaction.")
 
 
 @dataclass(frozen=True)

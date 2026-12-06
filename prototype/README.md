@@ -48,7 +48,7 @@ On Linux, install your distribution's `python3.12-venv` package if `venv` creati
 
 ### Cold Preparation vs. Warm Reuse
 
-- **Zero-flag study dispatch:** [manage.py](manage.py) defaults `DJANGO_SETTINGS_MODULE` to `config.study_settings` (`db.study.sqlite3`, `GRIDFORECAST_DASHBOARD_MODE = "study"`) when invoking `review_demo` without `--settings`, keeping `config.settings` (`db.sqlite3`) and automated tests untouched.
+- **Zero-flag study dispatch:** [manage.py](manage.py) defaults `DJANGO_SECRET_KEY`/`DJANGO_SETTINGS_MODULE` dispatch so invoking `review_demo` without `--settings` uses `config.study_settings` (`db.study.sqlite3`), leaving `config.settings` (`db.sqlite3`) and automated tests untouched; both configurations set `GRIDFORECAST_DASHBOARD_MODE = "study"` following [ADR-0062](docs/decisions/pr-retire-phase1-slice/0062-retire-phase1-development-slice.md).
 - **Cold start / upgrade recovery (`db.study.sqlite3`):** Verifies the frozen EIA-2025 and NOAA-2025 packages offline, applies migrations `0001_initial`–`0022_modeling_residual_and_closer_lag_comparators`, executes or refreshes the 12 idempotent study stages, persists `PreparationState` (`sequence=2`, SHA-256 fingerprint), and serves `http://127.0.0.1:8000/`.
   - *Measured Linux CachyOS benchmarks (`Python 3.14.10`, ADR-0061 6-comparator `--prepare-new-run` recovery):* **`247.563s`** internal (`247,563 ms`, `build_study_modeling` = `62,091 ms`), producing a **`1,360,326,656`-byte (`1,297.31 MiB`)** `db.study.sqlite3` with `3` authorities (`SWPP`, `MISO`, `ERCO`), `28,512` `AuthorityHour` rows (`26,280` 2025 + `2,232` Dec 2024 warm-up), `26,280` `AnalysisHour` rows, `26,280` `AvailabilityCheck` rows, `50,994` `v3` `Prediction` rows (`6 x 8,499`; `85,358` total including retained `34,364` `v2` rows), and `2` `PreparationState` records (`sequence=2` active). *(Earlier Linux cold-start ADR-0060 4-comparator build: `366.790s` internal, `build_study_modeling` = `33,950 ms`, `1,298,857,984` bytes; pre-ADR-0060 Windows `Python 3.12.14` cold build: `451.087s` wall-clock, `1,293,799,424` bytes.)*
 - **Warm start (subsequent launches):** Verifies zero pending migrations, disk SHA-256 digests, configuration digests, run IDs, and `(count, max_id)` watermarks with **zero** reimport, recomputation, or model refitting, then serves immediately.
@@ -73,7 +73,7 @@ All HTTP endpoints are read-only (`@require_safe`) and never import, approve, ca
 - **`DJANGO_DEBUG`:** Defaults to `False`; set `DJANGO_DEBUG=1` only when local diagnostic error pages are needed.
 - **Local-only server & host checks:** `ALLOWED_HOSTS` restricts HTTP hosts to `127.0.0.1` and `localhost`. Stop the local development server with `Ctrl+C`; it is not a production deployment.
 - **Database & templates:** Migrations `0001_initial` through `0022_modeling_residual_and_closer_lag_comparators` seed no source, authority, or observation rows, create no auth/admin/session tables, and retain Django's default template autoescaping.
-- **Separate SQLite files:** `config.study_settings` writes to `db.study.sqlite3` (full 2025 study), while `config.settings` writes to `db.sqlite3` (bounded SWPP development week). `.venv`, `*.sqlite3*`, `.env`, and Python/test caches are gitignored.
+- **Separate SQLite files:** `config.study_settings` writes to `db.study.sqlite3` (full 2025 study), while `config.settings` targets `db.sqlite3` for default management commands (retired Phase 1 development slice removed under [ADR-0062](docs/decisions/pr-retire-phase1-slice/0062-retire-phase1-development-slice.md)). `.venv`, `*.sqlite3*`, `.env`, and Python/test caches are gitignored.
 
 ## Data Sources & Reproducibility
 
@@ -84,9 +84,8 @@ Committed frozen offline packages preserve source bytes, hashes, retrieval metad
 | [data/study/eia-2025/](data/study/eia-2025/README.md) | U.S. Energy Information Administration (Form EIA-930 six-month `BALANCE`/`INTERCHANGE` CSVs + `SWPP`/`MISO`/`ERCO` hourly workbooks); public federal data under [EIA reuse/attribution terms](https://www.eia.gov/about/copyrights_reuse.php) | `2026-10-27` | Filtered to `SWPP`, `MISO`, and `ERCO` over `[2024-12-01T00:00Z, 2026-01-01T00:00Z)` (`26,280` target + `2,232` warm-up hours); preserved original CSV headers/row bytes in `.csv.gz` + parent `.locators.csv.gz` and sparse workbook `.cells.jsonl.gz` (supplying Dec 2024 warm-up and 17 leading Jan 1 UTC hours); shifted UTC hour-ending `-1h` to interval starts on SQLite import (`TI` 7-field `raw_payload` + `raw_row_sha256`), with zero interpolation or auto-selection. |
 | [data/study/noaa-2025/](data/study/noaa-2025/README.md) | NOAA/NCEI Global Historical Climatology Network - Hourly (`GHCNh v1.1` PSVs + HOMR station-identity JSON); `CC0-1.0` public reuse with NOAA subset/access-date attribution | `2026-10-27` (`26` `2024`/`2025` PSVs; `3` SWPP 2025 PSVs re-verified byte-identical `2026-11-17`), `2026-11-17` (`3` SWPP HOMRs), `2026-11-20` (`10` MISO/ERCO/backup HOMRs) | Cropped to `[2024-12-01T00:00Z, 2026-01-01T00:00Z)` (`184,807` raw reports across `10` primary + `3` backup stations) retaining all `329` PSV columns, exact Celsius strings, QC codes, and UTC observation minutes in `.psv.gz` + `.locators.csv.gz` + `.homr.json.gz`; projected `13` validated fields + `raw_sha256` and exact integer tenths `°C` on SQLite import without rounding. |
 | [data/study/review_approvals.json](data/study/review_approvals.json) | Developer-reviewed GridForecast 5-state selection manifest ([ADR-0055](docs/decisions/pr-phase2-eia-study-selection-interchange/0055-frozen-study-selection-and-interchange.md), [ADR-0056](docs/decisions/pr-phase2-noaa-study-package-import/0056-full-study-noaa-package-selection-and-proxies.md)); internal provenance artifact | `2026-11-20` *(recorded)* | Binds streaming SHA-256 digests for `543,685` EIA selections and `123,552` NOAA station-hour decisions while keeping reported blanks and pre-June `SIKE` absent hours undecided. |
-| `data/development/*` ([EIA BALANCE](data/development/eia-swpp-2025-07-07_2025-07-14/README.md), [EIA INTERCHANGE](data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md), [NOAA](data/development/noaa-swpp-2025-07-07_2025-07-14/README.md)) | Same official EIA-930 (`2026-10-27`) and NOAA GHCNh/HOMR (`2026-11-17`) sources and reuse terms | `2026-10-27` (EIA), `2026-11-17` (NOAA) | Bounded 168-hour July 7–13, 2025 `SWPP` extracts used only for `config.settings` development/testing and never loaded by `review_demo`. |
 
-**Synthetic Data Disclosure:** `prototype/data/` contains **zero synthetic data**; all study and development-slice datasets are authentic frozen extracts of official EIA-930 and NOAA GHCNh/HOMR records. Synthetic observations exist **only** as programmatic in-memory and temporary-directory test fixtures inside `prototype/gridforecast/tests/` running against Django's isolated test database.
+**Synthetic Data Disclosure:** `prototype/data/` contains **zero synthetic data**; all study datasets are authentic frozen extracts of official EIA-930 and NOAA GHCNh/HOMR records. Synthetic observations exist **only** as programmatic in-memory and temporary-directory test fixtures inside `prototype/gridforecast/tests/` running against Django's isolated test database.
 
 ### Verify or Rebuild Frozen Packages Offline
 
@@ -124,10 +123,6 @@ To prepare a reviewer database now and serve it later, append `--no-server` to t
 .\.venv\Scripts\python.exe manage.py runserver --settings=config.study_settings 127.0.0.1:8000
 ```
 
-### Bounded SWPP Development-Week Mode (`config.settings` / `db.sqlite3`)
-
-The earlier 168-hour July 7–13, 2025 SWPP slice ([EIA BALANCE](data/development/eia-swpp-2025-07-07_2025-07-14/README.md), [EIA INTERCHANGE](data/development/eia-interchange-swpp-2025-07-07_2025-07-14/README.md), [NOAA](data/development/noaa-swpp-2025-07-07_2025-07-14/README.md)) remains supported under default `config.settings` via `migrate --noinput`, `import_*_slice`, `review_*`, `build_weather_proxies`, `analyze_reliability_slice`, and `runserver 127.0.0.1:8000`. Run `python manage.py <command> --help` or see [DJANGO_GUIDE.md](docs/DJANGO_GUIDE.md) for command arguments.
-
 ## Verification & Tests
 
 From `prototype/`, after creating `.venv` and setting `DJANGO_SECRET_KEY` (use `.venv/bin/python` on macOS/Linux):
@@ -139,7 +134,7 @@ From `prototype/`, after creating `.venv` and setting `DJANGO_SECRET_KEY` (use `
 .\.venv\Scripts\python.exe manage.py test gridforecast.tests
 ```
 
-The full automated suite (`564` tests verified on Linux `Python 3.14.10` in `827.860s` after ADR-0061 changes, plus earlier `564`-test Windows verification) runs against an isolated test database and does not modify `db.sqlite3` or `db.study.sqlite3`.
+The full automated suite (`333` tests verified on Linux `Python 3.14.10` in `167.873s` after [ADR-0062](docs/decisions/pr-retire-phase1-slice/0062-retire-phase1-development-slice.md) slice retirement) runs against an isolated test database and does not modify `db.sqlite3` or `db.study.sqlite3`.
 
 ## Analytical Findings & Honest Limitations
 
@@ -154,7 +149,7 @@ The full automated suite (`564` tests verified on Linux `Python 3.14.10` in `827
 |---|---|
 | [docs/DJANGO_GUIDE.md](docs/DJANGO_GUIDE.md) | Code-grounded walkthrough of models, commands, selectors, views, and common edits |
 | [docs/PHASE0_DESIGN.md](docs/PHASE0_DESIGN.md) | Approved architecture, data-integrity rules, and evaluation design |
-| [docs/decisions/README.md](docs/decisions/README.md) | Index of Architecture Decision Records (ADRs `0001`–`0061`) |
+| [docs/decisions/README.md](docs/decisions/README.md) | Index of Architecture Decision Records (ADRs `0001`–`0062`) |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Phase roadmap and acceptance criteria |
 | [docs/PR_PLAN.md](docs/PR_PLAN.md) | Consolidated PR sequence, measured benchmarks, and schedule |
 | [reports/ingestion_summary.md](reports/ingestion_summary.md) | Full-study ADR-0009 quality gates, gaps, and balance residuals |

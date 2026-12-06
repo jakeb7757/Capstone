@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from gridforecast.ingestion import noaa_study, noaa_study_import
 from gridforecast.ingestion.noaa_psv import (
-    DEFAULT_DIRECTORY, PROJECTED_FIELDS_13, NOAAInputError, compressed, identity, json_bytes, parse_json, psv_records,
+    PROJECTED_FIELDS_13, NOAAInputError, compressed, identity, json_bytes, parse_json, psv_records,
 )
 from gridforecast.ingestion.noaa_study import (
     MANIFEST_NAME, PSV_SOURCES_26, STATIONS_13, STUDY_DIRECTORY, _iter_study_psv, build_noaa_study, read_noaa_study,
@@ -44,8 +44,9 @@ class StudyNOAAFixtures:
         self.output = self.root / "noaa-2025"
         self.psv_dir.mkdir()
         self.homr_dir.mkdir()
-        original = gzip.decompress((settings.BASE_DIR / DEFAULT_DIRECTORY / "KOKC.psv.gz").read_bytes())
-        self.header = next(psv_records(original, STATIONS_13[0].ghcnh_id))["header"]
+        with gzip.open(settings.BASE_DIR / STUDY_DIRECTORY / "KOKC_2025.psv.gz", "rb") as stream:
+            header_line = stream.readline()
+        self.header = next(psv_records(header_line, STATIONS_13[0].ghcnh_id))["header"]
         self.patched_stations = []
         self.patched_psvs = []
         self.build_inputs()

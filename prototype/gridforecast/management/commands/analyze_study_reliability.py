@@ -5,8 +5,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
-from gridforecast.reliability import AnalysisError
-from gridforecast.study_reliability import build_study_reliability, current_study_reliability_runs
+from gridforecast.study_reliability import AnalysisError, build_study_reliability, current_study_reliability_runs
 
 
 class Command(BaseCommand):

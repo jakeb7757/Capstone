@@ -16,18 +16,13 @@ from django.db.models.functions import Abs, Coalesce
 from django.utils import timezone
 from django.utils.timezone import is_naive
 
-from gridforecast.ingestion.eia_import import (
-    BILATERAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_BI_PARSER,
-    FUEL_PARSER_NAME as DEVELOPMENT_FUEL_PARSER,
-    GENERATION_PARSER_NAME as DEVELOPMENT_NG_PARSER,
-    PARSER_NAME as DEVELOPMENT_D_PARSER,
-    TOTAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_TI_PARSER,
-)
 from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START, WARMUP_START
-from gridforecast.ingestion.eia_study_demand import PARSER_NAME as STUDY_DEMAND_PARSER
+from gridforecast.ingestion.eia_study_demand import (
+    DEVELOPMENT_PARSERS,
+    PARSER_NAME as STUDY_DEMAND_PARSER,
+)
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
 from gridforecast.ingestion.identity import configuration_identity
-from gridforecast.ingestion.noaa_import import PARSER_NAME as DEVELOPMENT_NOAA_PARSER
 from gridforecast.ingestion.noaa_study import STATIONS_13
 from gridforecast.ingestion.noaa_study_import import PARSER_NAME as STUDY_NOAA_PARSER
 from gridforecast.models import (
@@ -42,7 +37,6 @@ from gridforecast.models.analysis import (
 from gridforecast.models.provenance import sha256_validator
 from gridforecast.models.revisions import _valid_evidence_snapshot
 from gridforecast.models.weather_review import valid_weather_evidence
-from gridforecast.reliability import AnalysisError, _authority, _instant, _integer, _keys, _require, _same, _series
 from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_value
 
 
@@ -55,14 +49,6 @@ VALID_MONTHS = tuple(f"2025-{month:02d}" for month in range(1, 13))
 STUDY_DATE_MIN = date(2025, 1, 1)
 STUDY_DATE_MAX = date(2025, 12, 31)
 SAMPLE_MODES = ("available", "common")
-DEVELOPMENT_PARSERS = (
-    DEVELOPMENT_D_PARSER,
-    DEVELOPMENT_NG_PARSER,
-    DEVELOPMENT_FUEL_PARSER,
-    DEVELOPMENT_TI_PARSER,
-    DEVELOPMENT_BI_PARSER,
-    DEVELOPMENT_NOAA_PARSER,
-)
 STUDY_REQUIRED_PARSERS = (STUDY_DEMAND_PARSER, STUDY_NOAA_PARSER)
 STUDY_PRODUCTS = (
     ("D", SeriesDefinition.Family.DEMAND, DemandObservation, "demand_candidate_id"),
@@ -97,6 +83,59 @@ def _hash_canonical(hasher, payload):
 
 def _fraction(numerator, denominator):
     return {"numerator": numerator, "denominator": denominator}
+
+
+class AnalysisError(ValueError):
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(message)
+
+
+def _require(condition, message, code="invalid_evidence"):
+    if not condition:
+        raise AnalysisError(code, message)
+
+
+def _same(left, right):
+    return configuration_identity({"value": left})[0] == configuration_identity({"value": right})[0]
+
+
+def _keys(value, names):
+    _require(isinstance(value, dict) and set(value) == set(names), "Unexpected evidence object schema.")
+
+
+def _integer(value, *, minimum=None):
+    _require(type(value) is int and (minimum is None or value >= minimum), "Expected a plain integer in its allowed range.")
+
+
+def _instant(value):
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _authority(value):
+    return {"id": value.pk, "code": value.code, "name": value.name, "operating_clock": value.operating_clock}
+
+
+def _series(value):
+    return {"id": value.pk, "family": value.family, "product": value.product,
+            "units": value.units, "description": value.description}
+
+
+def _validate_sample(sample, count):
+    _keys(sample, ("count", "error_sum_mw", "absolute_error_sum_mw", "absolute_actual_sum_mw",
+                   "mae_mw", "bias_mw", "wape_percent", "metric_reason", "wape_reason"))
+    for field in ("count", "error_sum_mw", "absolute_error_sum_mw", "absolute_actual_sum_mw"):
+        _integer(sample[field], minimum=None if field == "error_sum_mw" else 0)
+    _require(sample["count"] == count and abs(sample["error_sum_mw"]) <= sample["absolute_error_sum_mw"],
+             "Sample count/statistic shape disagrees.")
+    n, absolute, denominator = sample["count"], sample["absolute_error_sum_mw"], sample["absolute_actual_sum_mw"]
+    expected = {"mae_mw": _fraction(absolute, n) if n else None,
+                "bias_mw": _fraction(sample["error_sum_mw"], n) if n else None,
+                "wape_percent": _fraction(100 * absolute, denominator) if n and denominator else None,
+                "metric_reason": "" if n else "no_eligible_pairs",
+                "wape_reason": "no_eligible_pairs" if not n else "" if denominator else "zero_actual_denominator"}
+    _require(all(_same(sample[k], v) for k, v in expected.items()), "Metric fractions/reasons disagree with retained statistics.")
+    _require(n > 0 or sample["error_sum_mw"] == absolute == denominator == 0, "Empty sample has nonempty statistics.")
 
 
 def summarize_pairs_from_sums(count, error_sum_mw, absolute_error_sum_mw, absolute_actual_sum_mw):
@@ -959,8 +998,6 @@ def _validate_exact_gate(gate):
 
 def validate_study_analysis_evidence(run):
     """Validate compact digest-bound full-study AnalysisRun metadata and exact sums."""
-    from gridforecast.reliability import _validate_sample
-
     try:
         _require(run.authority.code in AUTHORITIES, "Unsupported study authority.")
         enforce_full = run.configuration.get("enforce_full_year", True)

@@ -1,6 +1,8 @@
 """Exact-MW, candidate-key and registration contracts (ADRs 0024/0025/0038/0041/0044/0047)."""
 
 from datetime import UTC, datetime, timedelta
+import gzip
+import json
 from unittest.mock import patch
 
 from django.conf import settings
@@ -9,7 +11,8 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import SimpleTestCase, TestCase
 
-from gridforecast.ingestion.eia_csv import DEFAULT_DIRECTORY, package_rows, read_package
+from gridforecast.ingestion.eia_csv import csv_records, interval_start
+from gridforecast.ingestion.eia_study import MANIFEST_NAME, PARENTS, STUDY_DIRECTORY
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw, register_candidate
 from gridforecast.ingestion.identity import configuration_identity
 from gridforecast.models import (
@@ -20,6 +23,36 @@ from gridforecast.models import (
 from gridforecast.models.electricity import (
     BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
 )
+
+
+def _study_swpp_july7_row():
+    directory = settings.BASE_DIR / STUDY_DIRECTORY
+    source = PARENTS[1]
+    manifest = json.loads((directory / MANIFEST_NAME).read_bytes())
+    entry = manifest["sources"][source.name]
+    extract = entry["artifacts"][source.extract_name]
+    target_hour = datetime(2025, 7, 7, tzinfo=UTC)
+    with gzip.open(directory / source.extract_name, "rb") as csv_stream, \
+            gzip.open(directory / source.locator_name, "rb") as loc_stream:
+        csv_iter = csv_records(csv_stream)
+        loc_iter = csv_records(loc_stream)
+        header = next(csv_iter)[1]
+        next(loc_iter)
+        for (ordinal, fields, *_), (_, loc_fields, *_) in zip(csv_iter, loc_iter, strict=True):
+            payload = dict(zip(header, fields, strict=True))
+            if (payload["Balancing Authority"] == "SWPP"
+                    and interval_start(payload["UTC Time at End of Hour"]) == target_hour):
+                locator = f"{source.name}:extract-record:{ordinal}"
+                original_locator = {
+                    "parent_sha256": source.sha256,
+                    "source_file": source.name,
+                    "extract_record": loc_fields[0],
+                    "parent_record": loc_fields[1],
+                    "parent_line_start": loc_fields[2],
+                    "parent_line_end": loc_fields[3],
+                }
+                return target_hour, payload, locator, original_locator, extract, source.sha256
+    raise AssertionError("Expected SWPP 2025-07-07T00:00Z row not found in study EIA package.")
 
 
 class WholeMWTests(SimpleTestCase):
@@ -531,9 +564,7 @@ class FuelGenerationTests(ElectricityFixtures):
                     series.save()
 
     def test_authentic_fuel_candidates_share_the_hour_and_original_source_row(self):
-        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
-        package = read_package(directory / "balance.csv.gz", directory / "records.json", directory / "retrieval.json")
-        start, payload, locator, original_locator = next(package_rows(package))
+        start, payload, locator, original_locator, extract, _ = _study_swpp_july7_row()
         self.assertEqual(start, datetime(2025, 7, 7, tzinfo=UTC))
         self.assertEqual(original_locator["parent_record"], "216567")
         published_fields = {
@@ -543,7 +574,6 @@ class FuelGenerationTests(ElectricityFixtures):
         self.assertEqual(len(FUEL_GENERATION_SOURCE_FIELDS), 16)
         self.assertEqual({bulk for bulk, _ in FUEL_GENERATION_SOURCE_FIELDS.values()}, published_fields)
 
-        extract = package.manifest["extract"]
         artifact = SourceArtifact.objects.create(sha256=extract["sha256"], byte_size=extract["byte_size"])
         run = ImportRun.objects.create(
             artifact=artifact, parser_name="fuel-model-test", parser_version="1",
@@ -796,10 +826,7 @@ class TotalInterchangeTests(ElectricityFixtures):
                 parent.delete()
 
     def test_authentic_reported_total_retains_its_parent_record_and_utc_hour(self):
-        directory = settings.BASE_DIR / DEFAULT_DIRECTORY
-        package = read_package(directory / "balance.csv.gz", directory / "records.json", directory / "retrieval.json")
-        start, payload, locator, original_locator = next(package_rows(package))
-        extract = package.manifest["extract"]
+        start, payload, locator, original_locator, extract, parent_sha256 = _study_swpp_july7_row()
         artifact = SourceArtifact.objects.create(sha256=extract["sha256"], byte_size=extract["byte_size"])
         run = ImportRun.objects.create(
             artifact=artifact, parser_name="interchange-model-test", parser_version="1",
@@ -824,7 +851,7 @@ class TotalInterchangeTests(ElectricityFixtures):
         self.assertEqual(original.raw_payload[self.bulk_field], "15")
         self.assertEqual(original.raw_payload["UTC Time at End of Hour"], "07/07/2025 1:00:00 AM")
         self.assertEqual(original.original_locator["parent_record"], "216567")
-        self.assertEqual(original.original_locator["parent_sha256"], package.manifest["parent"]["sha256"])
+        self.assertEqual(original.original_locator["parent_sha256"], parent_sha256)
 
 
 class BilateralInterchangeTests(ElectricityFixtures):

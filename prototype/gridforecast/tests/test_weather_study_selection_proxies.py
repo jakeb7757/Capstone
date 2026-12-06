@@ -1,18 +1,20 @@
 """Comprehensive tests for migration 0017 ERCO bounds, annual weather selection, and 3-authority proxies."""
 
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 import hashlib
 import io
 import json
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, connection, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from gridforecast import study_demand_selection as eia_review
@@ -20,7 +22,6 @@ from gridforecast import weather_proxies as proxies
 from gridforecast import weather_selection as review
 from gridforecast.ingestion import noaa_study
 from gridforecast.ingestion.identity import configuration_identity
-from gridforecast.ingestion.noaa_import import import_slice
 from gridforecast.ingestion.noaa_psv import identity, json_bytes
 from gridforecast.ingestion.noaa_study_import import import_noaa_study
 from gridforecast.models import (
@@ -29,6 +30,134 @@ from gridforecast.models import (
     WeatherProxyRun, WeatherSelectionDecision, WeatherStation,
 )
 from gridforecast.tests.test_noaa_study import StudyNOAAFixtures
+
+
+class WeatherPolicyTests(SimpleTestCase):
+    def raw(self, **overrides):
+        raw = {"temperature": "0.0", "temperature_Report_Type": "FM15",
+               "temperature_Quality_Code": "", "temperature_Measurement_Code": ""}
+        raw.update(overrides)
+        return raw
+
+    def ranked(self, pk=1, **changes):
+        value = {"id": pk, "observed_at_utc": "2025-07-07T00:30:00Z", "report_type": "FM15",
+                 "source_code": "343", "source_station_id": "synthetic", "parent_record": 2,
+                 "locator": "synthetic:2", "raw_temperature_fields": {"temperature": "0.0", "quality_code": "", "measurement_code": ""},
+                 "diagnostics": {"reasons": []}, "import": {"status": "succeeded", "configuration_sha256": "a" * 64,
+                 "configuration": {"parent_sha256": "b" * 64}}}
+        value.update(changes)
+        return value
+
+    def test_zero_negative_limits_and_allowed_codes(self):
+        for temperature in ("0", "-0.0", "-90", "60.00", "-1.2"):
+            for report in ("FM15", "FM16"):
+                for qc in ("", "1", "5"):
+                    with self.subTest(temperature=temperature, report=report, qc=qc):
+                        result = review.quality_diagnostics(self.raw(temperature=temperature,
+                            temperature_Report_Type=report, temperature_Quality_Code=qc))
+                        self.assertEqual(result["reasons"], [])
+                        self.assertEqual(result["unflagged_qc"], qc == "")
+
+    def test_numeric_categories_remain_distinct_from_physical_range(self):
+        for token, reason in (("", "numeric_missing"), ("bad", "numeric_invalid_numeric"),
+                ("21.71", "numeric_unsupported_precision"), ("922337203685477580.8", "numeric_out_of_range"),
+                ("60.1", "physical_range"), ("-90.1", "physical_range")):
+            with self.subTest(token=token):
+                self.assertEqual(review.quality_diagnostics(self.raw(temperature=token))["reasons"], [reason])
+
+    def test_multiple_rejection_reasons_and_no_code_trimming(self):
+        result = review.quality_diagnostics(self.raw(temperature="bad", temperature_Report_Type="FM12",
+            temperature_Quality_Code=" 5", temperature_Measurement_Code="E"))
+        self.assertEqual(result["reasons"], ["numeric_invalid_numeric", "report_type", "quality_code", "measurement_code"])
+        for code in ("1", "5", "6", "7", "8", "E"):
+            self.assertIn("measurement_code", review.quality_diagnostics(self.raw(temperature_Measurement_Code=code))["reasons"])
+        self.assertIn("quality_code", review.quality_diagnostics(self.raw(temperature_Quality_Code="unknown"))["reasons"])
+
+    def test_latest_point_precedes_report_type_preference(self):
+        a = self.ranked(1, report_type="FM16")
+        b = self.ranked(2, observed_at_utc="2025-07-07T00:31:00Z")
+        self.assertEqual(review.ranked_proposal([a, b])[3], 2)
+
+    def test_fm16_then_greater_lexical_source_then_numeric_parent_row(self):
+        cases = [
+            (self.ranked(1), self.ranked(2, report_type="FM16")),
+            (self.ranked(1), self.ranked(2, source_code="999")),
+            (self.ranked(1, parent_record=9), self.ranked(2, parent_record=10)),
+        ]
+        for a, b in cases:
+            self.assertEqual(review.ranked_proposal([b, a])[3], 2)
+
+    def test_equal_duplicates_retained_but_raw_conflict_blocks_before_filtering(self):
+        a, b = self.ranked(1), self.ranked(2)
+        self.assertEqual(review.ranked_proposal([a, b])[3], 2)
+        for field, replacement in (("temperature", "0.00"), ("quality_code", "7"), ("measurement_code", "E")):
+            changed = deepcopy(b)
+            changed["raw_temperature_fields"][field] = replacement
+            changed["diagnostics"]["reasons"] = ["quality_code"]
+            conflict, blockers, outcome, selected = review.ranked_proposal([a, changed])
+            self.assertEqual(len(conflict), 1)
+            self.assertIn("conflicting_raw_identity", blockers)
+            self.assertEqual((outcome, selected), ("unresolved", None))
+
+    def test_rejected_latest_report_does_not_displace_usable_point(self):
+        a = self.ranked(1)
+        b = self.ranked(2, observed_at_utc="2025-07-07T00:59:00Z", diagnostics={"reasons": ["quality_code"]})
+        self.assertEqual(review.ranked_proposal([a, b])[3], 1)
+        self.assertEqual(review.ranked_proposal([b])[2:], ("excluded", None))
+        self.assertEqual(review.ranked_proposal([])[2:], ("excluded", None))
+
+    def test_pending_or_failed_alternative_blocks_even_when_rejected(self):
+        for status in ("pending", "failed"):
+            b = self.ranked(2, observed_at_utc="2025-07-07T00:59:00Z",
+                diagnostics={"reasons": ["report_type"]}, **{"import": {"status": status}})
+            self.assertIn("import_not_succeeded", review.ranked_proposal([self.ranked(), b])[1])
+
+
+class ExactProxyTests(SimpleTestCase):
+    def test_zero_one_two_three_station_values_and_exact_thirds(self):
+        for values, numerator, denominator in (([], None, None), ([278], None, None),
+                ([278, 228], 506, 20), ([278, 228, 278], 784, 30), ([100, -100], 0, 20), ([-100, -200, -300], -600, 30)):
+            with self.subTest(values=values):
+                result = proxies.proxy_value(values)
+                self.assertEqual(result["contributor_count"], len(values))
+                self.assertEqual((result["temperature_numerator"], result["temperature_denominator"]), (numerator, denominator))
+                self.assertEqual(result["exclusion_reason"], "" if denominator else "insufficient_primaries")
+        self.assertEqual(Fraction(784, 30), Fraction(392, 15))
+
+    def test_unreviewed_units_or_out_of_range_values_are_rejected(self):
+        for values in ([27.8, 22.8], [None], [True, 0], [-901, 0], [601, 0], [0, 0, 0, 0]):
+            with self.subTest(values=values):
+                with self.assertRaises(proxies.WeatherProxyError):
+                    proxies.proxy_value(values)
+
+
+class DefinitionClockTests(TestCase):
+    def test_fall_back_local_hours_remain_distinct_canonical_utc_points(self):
+        authority = Authority.objects.create(code="SWPP", name="Synthetic clock", operating_clock="America/Chicago")
+        central = ZoneInfo("America/Chicago")
+        first = datetime(2025, 11, 2, 1, tzinfo=central, fold=0)
+        second = datetime(2025, 11, 2, 1, tzinfo=central, fold=1)
+        config = {
+            "version": "synthetic-clock",
+            "scope": {
+                "authority": "SWPP",
+                "start_utc": first.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                "end_exclusive_utc": second.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            },
+            "primary_count": 3,
+            "minimum_stations": 2,
+        }
+        definition = WeatherProxyDefinition(
+            authority=authority, version="synthetic-clock", start_utc=first, end_utc=second,
+            primary_count=3, minimum_stations=2, configuration=config,
+            configuration_sha256=configuration_identity(config)[1],
+        )
+        definition.full_clean()
+        definition.save()
+        definition.refresh_from_db()
+        self.assertEqual(definition.end_utc - definition.start_utc, timedelta(hours=1))
+        self.assertEqual(definition.start_utc.hour, 6)
+        self.assertEqual(definition.end_utc.hour, 7)
 
 
 class ERCOProxyConstraintTests(TestCase):

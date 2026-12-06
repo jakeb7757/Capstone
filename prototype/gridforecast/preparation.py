@@ -46,7 +46,6 @@ from gridforecast.quality import (
     StudyQualityError,
     evaluate_study_quality,
 )
-from gridforecast.reliability import AnalysisError
 from gridforecast.study_demand_selection import (
     APPROVAL_MANIFEST_SCHEMA,
     APPROVAL_POLICY,
@@ -56,6 +55,7 @@ from gridforecast.study_demand_selection import (
 from gridforecast.study_reliability import (
     STUDY_ALGORITHM as RELIABILITY_ALGORITHM,
     STUDY_CONFIG_SCHEMA as RELIABILITY_CONFIG_SCHEMA,
+    AnalysisError,
     build_study_reliability,
     current_study_reliability_runs,
     study_analysis_configuration,

@@ -11,7 +11,7 @@ from django.test import SimpleTestCase, TransactionTestCase
 
 from gridforecast.ingestion import eia_study_demand as importer
 from gridforecast.ingestion.eia_csv import EIAInputError
-from gridforecast.ingestion.eia_import import PARSER_NAME as DEVELOPMENT_PARSER
+from gridforecast.ingestion.eia_study_demand import DEVELOPMENT_D_PARSER as DEVELOPMENT_PARSER
 from gridforecast.ingestion.eia_study import (
     MANIFEST_NAME, PARENTS, STUDY_DIRECTORY, TARGET_START, StudyDemandRow, StudyDemandSource, read_eia_study_demand,
 )

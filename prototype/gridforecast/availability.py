@@ -12,15 +12,9 @@ from django.db.models import Count, Max
 from django.db.models.functions import Coalesce
 from django.utils.timezone import is_naive
 
-from gridforecast.ingestion.eia_import import (
-    BILATERAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_BI_PARSER,
-    FUEL_PARSER_NAME as DEVELOPMENT_FUEL_PARSER,
-    GENERATION_PARSER_NAME as DEVELOPMENT_NG_PARSER,
-    PARSER_NAME as DEVELOPMENT_D_PARSER,
-    TOTAL_INTERCHANGE_PARSER_NAME as DEVELOPMENT_TI_PARSER,
-)
 from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START, WARMUP_START
 from gridforecast.ingestion.eia_study_demand import (
+    DEVELOPMENT_PARSERS,
     FUEL_IMPORT,
     GENERATION_IMPORT,
     PARSER_NAME as STUDY_DEMAND_PARSER,
@@ -28,7 +22,6 @@ from gridforecast.ingestion.eia_study_demand import (
 )
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
 from gridforecast.ingestion.identity import configuration_identity
-from gridforecast.ingestion.noaa_import import PARSER_NAME as DEVELOPMENT_NOAA_PARSER
 from gridforecast.ingestion.noaa_study import STATIONS_13
 from gridforecast.ingestion.noaa_study_import import PARSER_NAME as STUDY_NOAA_PARSER
 from gridforecast.models import (
@@ -146,15 +139,6 @@ MODELING_SERIES_SPECS = (
         TotalInterchangeObservation,
         "total_interchange_candidate_id",
     ),
-)
-
-DEVELOPMENT_PARSERS = (
-    DEVELOPMENT_D_PARSER,
-    DEVELOPMENT_NG_PARSER,
-    DEVELOPMENT_FUEL_PARSER,
-    DEVELOPMENT_TI_PARSER,
-    DEVELOPMENT_BI_PARSER,
-    DEVELOPMENT_NOAA_PARSER,
 )
 
 STUDY_MODELING_REQUIRED_PARSERS = (

@@ -1,4 +1,0 @@
-# Preserve the exact source and sidecar bytes hashed under ADR-0048.
-/interchange.csv.gz -text
-/records.json -text
-/retrieval.json -text

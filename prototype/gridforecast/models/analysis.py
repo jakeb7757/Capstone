@@ -86,7 +86,7 @@ class AnalysisRun(models.Model):
     def clean(self):
         super().clean()
         # Local import avoids model-discovery/service import cycles.
-        from gridforecast.reliability import AnalysisError, validate_analysis_evidence
+        from gridforecast.study_reliability import AnalysisError, validate_study_analysis_evidence
 
         errors = {}
         for field in ("start_utc", "end_utc", "created_at"):
@@ -109,7 +109,7 @@ class AnalysisRun(models.Model):
         ), errors)
         if not errors:
             try:
-                validate_analysis_evidence(self)
+                validate_study_analysis_evidence(self)
             except AnalysisError as error:
                 errors["input_evidence"] = f"{error.code}: {error}"
         if errors:

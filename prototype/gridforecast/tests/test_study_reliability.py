@@ -28,7 +28,7 @@ from gridforecast.models import (
     WeatherProxyRun, WeatherSelectionDecision, WeatherStation,
 )
 from gridforecast.models.analysis import classify_hour_calendar, classify_temp_regime
-from gridforecast.reliability import AnalysisError
+from gridforecast.study_reliability import AnalysisError
 from gridforecast.weather_proxies import STUDY_ALGORITHM as WEATHER_ALGORITHM, STUDY_PROXY_SPECS, proxy_value
 
 
