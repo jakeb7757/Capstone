@@ -1,10 +1,10 @@
 {% extends "gridforecast/base_study.html" %}
-{% block title %}GridForecast | Phase 4 Regression &amp; Baseline Models{% endblock %}
+{% block title %}GridForecast | Phase 4 Six-Comparator Models &amp; Baseline{% endblock %}
 
 {% block header_title %}
 <span class="brand-eyebrow">GridForecast · Phase 4</span>
-<h1>Lagged OLS vs. 168h seasonal-naive</h1>
-<p class="scope">{{ experiment_label }} · Single Aug 31 fit · Zero published DF predictors</p>
+<h1>OLS, Ridge, Huber, Quantile &Delta;D &amp; HistGBR &Delta;D vs. 168h seasonal-naive</h1>
+<p class="scope">{{ experiment_label }} · Single Aug 31 fit · Closer 96h/72h lags · Zero DF predictors</p>
 {% endblock %}
 
 {% block nav_models_cls %}is-active{% endblock %}
@@ -41,7 +41,7 @@
     </summary>
     <div class="alert-strip-body">
       <h2 id="experiment-disclosure-heading">{{ experiment_label }}</h2>
-      <p>Every result below is a <strong>retrospective experiment under assumed reporting delays</strong> (48h grid interval end, 24h NOAA observation time, preceding-local-day noon origin). Disappointing OLS results against the elapsed-168h seasonal-naive baseline and failed ADR-0009 monthly 90% coverage gates are retained honestly.</p>
+      <p>Every result below is a <strong>retrospective experiment under assumed reporting delays</strong> (48h grid interval end, 24h NOAA observation time, preceding-local-day noon origin). Five parametric models fit once on Jan–Aug train rows (17-feature OLS reference, 15-feature Ridge &amp; HuberRegressor on raw demand omitting <code>annual_sin</code>/<code>annual_cos</code>, and 18-feature QuantileRegressor <code>q=0.5</code> &amp; HistGradientBoostingRegressor <code>loss=absolute_error</code> on weekly residual &Delta;D<sub>t</sub> using <code>D(t-96h)</code> and <code>WeatherProxy(t-72h)</code>) are scored side by side against the elapsed-168h seasonal-naive baseline.</p>
       {% if failed_gates %}
       <p><strong>Failed ADR-0009 monthly conditional sample gates (&lt; 90%):</strong>
         {% for g in failed_gates %}{% if not forloop.first %}; {% endif %}<code>{{ g.authority }} {{ g.month }}</code> ({{ g.common_eligible }}/{{ g.expected }} = {{ g.coverage_percent }}%){% endfor %}.
@@ -68,13 +68,20 @@
             <th scope="col">Partition</th>
             <th scope="col">Common Hrs</th>
             <th scope="col">OLS MAE (MW)</th>
+            <th scope="col">Ridge MAE (MW)</th>
+            <th scope="col">Huber MAE (MW)</th>
+            <th scope="col">Quantile &Delta;D MAE (MW)</th>
+            <th scope="col">HistGBR &Delta;D MAE (MW)</th>
             <th scope="col">Naive MAE (MW)</th>
-            <th scope="col">OLS &minus; Naive (MW)</th>
-            <th scope="col">OLS Bias (MW)</th>
-            <th scope="col">Naive Bias (MW)</th>
+            <th scope="col">Quantile &minus; Naive (MW)</th>
+            <th scope="col">HistGBR &minus; Naive (MW)</th>
             <th scope="col">OLS WAPE (%)</th>
+            <th scope="col">Ridge WAPE (%)</th>
+            <th scope="col">Huber WAPE (%)</th>
+            <th scope="col">Quantile &Delta;D WAPE (%)</th>
+            <th scope="col">HistGBR &Delta;D WAPE (%)</th>
             <th scope="col">Naive WAPE (%)</th>
-            <th scope="col">Outcome</th>
+            <th scope="col">Lowest MAE</th>
           </tr>
         </thead>
         <tbody>
@@ -84,13 +91,20 @@
             <td>{{ row.partition }}</td>
             <td>{{ row.common_count }}</td>
             <td>{{ row.ols_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.ridge_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.huber_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_mae|default_if_none:"Unavailable" }}</td>
             <td>{{ row.naive_mae|default_if_none:"Unavailable" }}</td>
-            <td>{{ row.ols_minus_naive_mae|default_if_none:"Unavailable" }}</td>
-            <td>{{ row.ols_bias|default_if_none:"Unavailable" }}</td>
-            <td>{{ row.naive_bias|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_minus_naive_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_minus_naive_mae|default_if_none:"Unavailable" }}</td>
             <td>{{ row.ols_wape|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.ridge_wape|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.huber_wape|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_wape|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_wape|default_if_none:"Unavailable" }}</td>
             <td>{{ row.naive_wape|default_if_none:"Unavailable" }}</td>
-            <td class="{% if row.ols_beats_naive %}badge-pass{% else %}badge-fail{% endif %}">{{ row.outcome }}</td>
+            <td class="{% if row.any_parametric_beats_naive %}badge-pass{% else %}badge-fail{% endif %}">{{ row.outcome }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -110,12 +124,18 @@
             <th scope="col">Authority</th>
             <th scope="col">Partition</th>
             <th scope="col">Complete / Expected Days</th>
-            <th scope="col">OLS Peak Mag MAE (MW)</th>
-            <th scope="col">Naive Peak Mag MAE (MW)</th>
-            <th scope="col">OLS At-Peak Err (MW)</th>
-            <th scope="col">Naive At-Peak Err (MW)</th>
-            <th scope="col">OLS Timing Err (h)</th>
-            <th scope="col">Naive Timing Err (h)</th>
+            <th scope="col">OLS Peak Mag MAE</th>
+            <th scope="col">Ridge Peak Mag MAE</th>
+            <th scope="col">Huber Peak Mag MAE</th>
+            <th scope="col">Quantile &Delta;D Peak Mag MAE</th>
+            <th scope="col">HistGBR &Delta;D Peak Mag MAE</th>
+            <th scope="col">Naive Peak Mag MAE</th>
+            <th scope="col">OLS Timing (h)</th>
+            <th scope="col">Ridge Timing (h)</th>
+            <th scope="col">Huber Timing (h)</th>
+            <th scope="col">Quantile &Delta;D Timing (h)</th>
+            <th scope="col">HistGBR &Delta;D Timing (h)</th>
+            <th scope="col">Naive Timing (h)</th>
           </tr>
         </thead>
         <tbody>
@@ -125,10 +145,16 @@
             <td>{{ row.partition }}</td>
             <td>{{ row.peak_eligible_days }} / {{ row.peak_expected_days }} ({{ row.peak_excluded_days }} excl.)</td>
             <td>{{ row.ols_peak_mag_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.ridge_peak_mag_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.huber_peak_mag_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_peak_mag_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_peak_mag_mae|default_if_none:"Unavailable" }}</td>
             <td>{{ row.naive_peak_mag_mae|default_if_none:"Unavailable" }}</td>
-            <td>{{ row.ols_at_peak_err|default_if_none:"Unavailable" }}</td>
-            <td>{{ row.naive_at_peak_err|default_if_none:"Unavailable" }}</td>
             <td>{{ row.ols_timing_err|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.ridge_timing_err|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.huber_timing_err|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_timing_err|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_timing_err|default_if_none:"Unavailable" }}</td>
             <td>{{ row.naive_timing_err|default_if_none:"Unavailable" }}</td>
           </tr>
           {% endfor %}
@@ -137,9 +163,9 @@
     </div>
   </section>
 
-  <section aria-labelledby="three-way-heading">
+  <section aria-labelledby="seven-way-heading">
     <div class="section-head">
-      <h2 id="three-way-heading">Separately qualified 3-way intersection with archived EIA DF</h2>
+      <h2 id="seven-way-heading">Separately qualified 7-way intersection with archived EIA DF</h2>
       <p class="muted">{{ experiment_label }} · Archived DF is read post-fit solely for comparison on common rows where archived DF is also valid.</p>
     </div>
     <div class="table-scroll">
@@ -148,25 +174,35 @@
           <tr>
             <th scope="col">Authority</th>
             <th scope="col">Partition</th>
-            <th scope="col">3-Way Hrs (Dropped Missing DF)</th>
-            <th scope="col">OLS MAE (MW)</th>
-            <th scope="col">Naive MAE (MW)</th>
-            <th scope="col">Archived DF MAE (MW)</th>
-            <th scope="col">OLS WAPE (%)</th>
+            <th scope="col">7-Way Hrs (Dropped Missing DF)</th>
+            <th scope="col">OLS MAE</th>
+            <th scope="col">Ridge MAE</th>
+            <th scope="col">Huber MAE</th>
+            <th scope="col">Quantile &Delta;D MAE</th>
+            <th scope="col">HistGBR &Delta;D MAE</th>
+            <th scope="col">Naive MAE</th>
+            <th scope="col">Archived DF MAE</th>
+            <th scope="col">Quantile &Delta;D WAPE (%)</th>
+            <th scope="col">HistGBR &Delta;D WAPE (%)</th>
             <th scope="col">Naive WAPE (%)</th>
             <th scope="col">Archived DF WAPE (%)</th>
           </tr>
         </thead>
         <tbody>
-          {% for row in three_way_rows %}
+          {% for row in seven_way_rows %}
           <tr>
             <td><strong>{{ row.authority }}</strong></td>
             <td>{{ row.partition }}</td>
             <td>{{ row.count }} ({{ row.dropped_missing_df }} dropped)</td>
             <td>{{ row.ols_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.ridge_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.huber_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_mae|default_if_none:"Unavailable" }}</td>
             <td>{{ row.naive_mae|default_if_none:"Unavailable" }}</td>
             <td>{{ row.df_mae|default_if_none:"Unavailable" }}</td>
-            <td>{{ row.ols_wape|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.quantile_wape|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.gbr_wape|default_if_none:"Unavailable" }}</td>
             <td>{{ row.naive_wape|default_if_none:"Unavailable" }}</td>
             <td>{{ row.df_wape|default_if_none:"Unavailable" }}</td>
           </tr>
@@ -241,21 +277,30 @@
   </section>
 
   <section aria-labelledby="coefficients-provenance-heading">
-    <h2 id="coefficients-provenance-heading">Frozen August 31 OLS parameters &amp; ModelRun provenance</h2>
+    <h2 id="coefficients-provenance-heading">Frozen August 31 model parameters, importances &amp; ModelRun provenance</h2>
     <details>
-      <summary>Original-unit &amp; standardized OLS coefficients (fit once on retained train rows as of 2025-08-31T17:00:00Z)</summary>
+      <summary>Original-unit OLS (17f), Ridge (15f), Huber (15f), and Quantile &Delta;D (18f implied raw-Dt) coefficients</summary>
       <div class="table-scroll" style="margin-top: .6rem;">
         <table>
           <thead>
             <tr>
               <th scope="col">Feature</th>
-              <th scope="col">SWPP (Raw Unit)</th>
-              <th scope="col">MISO (Raw Unit)</th>
-              <th scope="col">ERCO (Raw Unit)</th>
+              <th scope="col">SWPP OLS</th>
+              <th scope="col">SWPP Ridge</th>
+              <th scope="col">SWPP Huber</th>
+              <th scope="col">SWPP Quantile</th>
+              <th scope="col">MISO OLS</th>
+              <th scope="col">MISO Ridge</th>
+              <th scope="col">MISO Huber</th>
+              <th scope="col">MISO Quantile</th>
+              <th scope="col">ERCO OLS</th>
+              <th scope="col">ERCO Ridge</th>
+              <th scope="col">ERCO Huber</th>
+              <th scope="col">ERCO Quantile</th>
             </tr>
           </thead>
           <tbody>
-            {% for row in coefficient_rows %}
+            {% for row in parameter_rows %}
             <tr>
               <td><code>{{ row.name }}</code></td>
               {% for val in row.values %}<td><code>{{ val }}</code></td>{% endfor %}
@@ -267,7 +312,34 @@
     </details>
 
     <details style="margin-top: .6rem;">
-      <summary>Persisted ModelRun identities &amp; SHA-256 digests</summary>
+      <summary>HistGBR &Delta;D (18f) training Permutation Feature Importances (MAE MW)</summary>
+      <div class="table-scroll" style="margin-top: .6rem;">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col">SWPP Mean (MW)</th>
+              <th scope="col">SWPP Std (MW)</th>
+              <th scope="col">MISO Mean (MW)</th>
+              <th scope="col">MISO Std (MW)</th>
+              <th scope="col">ERCO Mean (MW)</th>
+              <th scope="col">ERCO Std (MW)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in gbr_importance_rows %}
+            <tr>
+              <td><code>{{ row.name }}</code></td>
+              {% for val in row.values %}<td><code>{{ val }}</code></td>{% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    <details style="margin-top: .6rem;">
+      <summary>Persisted ModelRun identities, hyperparameters &amp; SHA-256 digests</summary>
       <div class="table-scroll" style="margin-top: .6rem;">
         <table>
           <thead>
@@ -275,7 +347,9 @@
               <th scope="col">Authority</th>
               <th scope="col">Run ID</th>
               <th scope="col">Algorithm</th>
-              <th scope="col">Train Fit MAE / Naive</th>
+              <th scope="col">Ridge / Quantile CV Alpha</th>
+              <th scope="col">Huber &sigma; / HistGBR Trees (Min Leaf)</th>
+              <th scope="col">Train Fit MAE (OLS / Ridge / Huber / Quantile / HistGBR / Naive)</th>
               <th scope="col">Availability Rows / Predictions</th>
               <th scope="col">Config / Input / Result SHA-256</th>
             </tr>
@@ -286,7 +360,9 @@
               <td>{{ item.authority }}</td>
               <td>{{ item.run_id }}</td>
               <td><code>{{ item.algorithm_version }}</code></td>
-              <td>{{ item.training_ols_mae }} / {{ item.training_naive_mae }} ({{ item.training_fit_count }} hrs)</td>
+              <td><code>{{ item.ridge_alpha }}</code> / <code>{{ item.quantile_alpha }}</code></td>
+              <td>{{ item.huber_sigma }} / {{ item.gbr_n_iter }} ({{ item.gbr_min_leaf }})</td>
+              <td>{{ item.training_ols_mae }} / {{ item.training_ridge_mae }} / {{ item.training_huber_mae }} / {{ item.training_quantile_mae }} / {{ item.training_gbr_mae }} / {{ item.training_naive_mae }} ({{ item.training_fit_count }} hrs)</td>
               <td>{{ item.availability_check_count }} / {{ item.prediction_row_count }}</td>
               <td><code>{{ item.configuration_sha256|slice:":12" }}</code> / <code>{{ item.input_sha256|slice:":12" }}</code> / <code>{{ item.result_sha256|slice:":12" }}</code></td>
             </tr>

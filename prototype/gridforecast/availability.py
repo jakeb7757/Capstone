@@ -70,6 +70,8 @@ FIRST_SCORED_VALIDATION_UTC = datetime(2025, 9, 1, 5, 0, tzinfo=UTC)
 FIRST_SCORED_HOLDOUT_UTC = datetime(2025, 11, 1, 5, 0, tzinfo=UTC)
 
 DEMAND_LAG_HOURS = 168
+DEMAND_CLOSER_LAG_HOURS = 96
+WEATHER_CLOSER_LAG_HOURS = 72
 DEMAND_WINDOW_MAX_LAG_HOURS = 191
 DEMAND_WINDOW_LENGTH = 24
 HDD_CDD_BASE_C = Fraction(18, 1)
@@ -93,6 +95,20 @@ FEATURE_NAMES = (
     "hdd_18c_lag_168h",
     "cdd_18c_lag_168h",
 )
+
+OMITTED_ANNUAL_FEATURES = ("annual_sin", "annual_cos")
+
+NO_ANNUAL_FEATURE_NAMES = tuple(
+    name for name in FEATURE_NAMES if name not in OMITTED_ANNUAL_FEATURES
+)
+
+CLOSER_LAG_EXTRA_FEATURES = (
+    "demand_diff_96h_168h_mw",
+    "hdd_18c_lag_72h",
+    "cdd_18c_lag_72h",
+)
+
+CLOSER_LAG_FEATURE_NAMES = (*NO_ANNUAL_FEATURE_NAMES, *CLOSER_LAG_EXTRA_FEATURES)
 
 WEEKDAY_FEATURE_NAMES = (
     (1, "dow_tue"),
@@ -308,8 +324,10 @@ def build_feature_row(
     fuel_wnd_lag_168h_mw,
     ti_lag_168h_mw,
     temperature_c_lag_168h,
+    demand_lag_96h_mw=None,
+    temperature_c_lag_72h=None,
 ):
-    """Construct the exact ADR-0004 17-feature vector with zero interpolation or DF inputs."""
+    """Construct exact ADR-0004 17-feature vector, plus optional ADR-0061 closer-lag predictors."""
     utc_dt = _require_whole_utc_hour(interval_start_utc)
     cal = classify_hour_calendar(utc_dt, authority)
     local_date = cal["local_date"]
@@ -336,6 +354,11 @@ def build_feature_row(
         "temperature_c_lag_168h must be numeric.",
         "invalid_feature",
     )
+    _require(
+        (demand_lag_96h_mw is None) == (temperature_c_lag_72h is None),
+        "demand_lag_96h_mw and temperature_c_lag_72h must both be supplied or both omitted.",
+        "invalid_feature",
+    )
 
     hour_angle = 2.0 * math.pi * (local_hour / 24.0)
     day_of_year = local_date.timetuple().tm_yday
@@ -360,17 +383,101 @@ def build_feature_row(
         "hdd_18c_lag_168h": max(18.0 - temp_float, 0.0),
         "cdd_18c_lag_168h": max(temp_float - 18.0, 0.0),
     }
+
+    if demand_lag_96h_mw is not None:
+        _require(type(demand_lag_96h_mw) is int, "demand_lag_96h_mw must be an exact integer.", "invalid_feature")
+        _require(
+            isinstance(temperature_c_lag_72h, (Fraction, int, float)) and not isinstance(temperature_c_lag_72h, bool),
+            "temperature_c_lag_72h must be numeric.",
+            "invalid_feature",
+        )
+        temp_72_float = float(temperature_c_lag_72h)
+        _require(math.isfinite(temp_72_float), "temperature_c_lag_72h must be finite.", "invalid_feature")
+        row["demand_diff_96h_168h_mw"] = float(demand_lag_96h_mw - demand_lag_168h_mw)
+        row["hdd_18c_lag_72h"] = max(18.0 - temp_72_float, 0.0)
+        row["cdd_18c_lag_72h"] = max(temp_72_float - 18.0, 0.0)
+
     return row
 
 
-def feature_vector_tuple(feature_row):
-    """Project a feature dictionary onto the canonical ordered 17-tuple."""
-    return tuple(float(feature_row[name]) for name in FEATURE_NAMES)
+def feature_vector_tuple(feature_row, feature_names=FEATURE_NAMES):
+    """Project a feature dictionary onto the requested canonical ordered feature tuple."""
+    return tuple(float(feature_row[name]) for name in feature_names)
 
 
 def _add_reason(reasons, reason):
     if reason not in reasons:
         reasons.append(reason)
+
+
+def _evaluate_weather_proxy_lag(
+    weather_lookup,
+    lag_dt,
+    *,
+    lag_suffix,
+    missing_reason,
+    origin_utc,
+    weather_delay_hours,
+    reasons,
+    failed_constituents,
+):
+    """Evaluate regional weather proxy and every contributor report timestamp for one lag."""
+    weather_entry = weather_lookup.get(lag_dt)
+    contributors_summary = []
+    latest_observed = None
+    latest_available = None
+    weather_ok = False
+    temp_val = None
+
+    if weather_entry and weather_entry["eligible"]:
+        temp_val = weather_entry["temperature_c"]
+        contributors = weather_entry["contributors"]
+        if not contributors:
+            _add_reason(reasons, missing_reason)
+        else:
+            all_contrib_ok = True
+            for contrib in contributors:
+                obs_dt = contrib["observed_at_utc"].astimezone(UTC)
+                family_name = f"NOAA_{contrib['ghcnh_id']}" if not lag_suffix else f"NOAA_{contrib['ghcnh_id']}_{lag_suffix}"
+                w_check = check_constituent_cutoff(
+                    family_name,
+                    obs_dt,
+                    origin_utc,
+                    kind="weather",
+                    delay_hours=weather_delay_hours,
+                )
+                avail_dt = w_check["assumed_available_dt"]
+                if latest_observed is None or obs_dt > latest_observed:
+                    latest_observed = obs_dt
+                    latest_available = avail_dt
+                contributors_summary.append({
+                    "station_ghcnh_id": contrib["ghcnh_id"],
+                    "observed_at_utc": _iso_z(obs_dt),
+                    "assumed_available_at_utc": _iso_z(avail_dt),
+                    "passed": w_check["passed"],
+                })
+                if not w_check["passed"]:
+                    all_contrib_ok = False
+                    _add_reason(reasons, "weather_constituent_after_origin")
+                    failed_constituents.append({
+                        "family": family_name,
+                        "kind": "weather",
+                        "source_timestamp_utc": _iso_z(obs_dt),
+                        "assumed_available_at_utc": _iso_z(avail_dt),
+                        "origin_utc": _iso_z(origin_utc),
+                        "reason": "after_origin",
+                    })
+            weather_ok = all_contrib_ok
+    else:
+        _add_reason(reasons, missing_reason)
+        failed_constituents.append({
+            "family": f"AuthorityWeatherHour_{lag_suffix or 'lag_168h'}",
+            "kind": "weather",
+            "source_timestamp_utc": _iso_z(lag_dt),
+            "reason": (weather_entry or {}).get("reason", "insufficient_primaries_or_missing"),
+        })
+
+    return temp_val, contributors_summary, latest_observed, latest_available, weather_ok
 
 
 def evaluate_hour_availability(
@@ -515,60 +622,62 @@ def evaluate_hour_availability(
     fuel_wnd_val, fuel_wnd_ok = _check_lag168_series("FUEL_WND", "missing_fuel_wnd_lag_168h")
     ti_val, ti_ok = _check_lag168_series("TI", "missing_total_interchange_lag_168h")
 
-    # 4. Lag-168h regional weather proxy and every WeatherContributor report timestamp.
-    weather_entry = weather_lookup.get(lag_168_dt)
-    weather_contributors_summary = []
-    latest_weather_observed = None
-    latest_weather_available = None
-    weather_ok = False
-    temp_lag_168h = None
-
-    if weather_entry and weather_entry["eligible"]:
-        temp_lag_168h = weather_entry["temperature_c"]
-        contributors = weather_entry["contributors"]
-        if not contributors:
-            _add_reason(reasons, "missing_weather_proxy_lag_168h")
+    # 4. Closer-lag D(t - 96h) grid demand constituent (ADR-0010/0061).
+    lag_96_dt = utc_dt - timedelta(hours=DEMAND_CLOSER_LAG_HOURS)
+    lag_96_d_entry = grid_lookup.get(("D", lag_96_dt))
+    d_lag_96_ok = False
+    if lag_96_d_entry and lag_96_d_entry["eligible"]:
+        check_96 = check_constituent_cutoff(
+            "D_lag_96h", lag_96_dt, origin_utc, kind="grid", delay_hours=grid_delay_hours,
+        )
+        grid_available_instants.append(check_96["assumed_available_dt"])
+        if check_96["passed"]:
+            d_lag_96_ok = True
         else:
-            all_contrib_ok = True
-            for contrib in contributors:
-                obs_dt = contrib["observed_at_utc"].astimezone(UTC)
-                w_check = check_constituent_cutoff(
-                    f"NOAA_{contrib['ghcnh_id']}",
-                    obs_dt,
-                    origin_utc,
-                    kind="weather",
-                    delay_hours=weather_delay_hours,
-                )
-                avail_dt = w_check["assumed_available_dt"]
-                if latest_weather_observed is None or obs_dt > latest_weather_observed:
-                    latest_weather_observed = obs_dt
-                    latest_weather_available = avail_dt
-                weather_contributors_summary.append({
-                    "station_ghcnh_id": contrib["ghcnh_id"],
-                    "observed_at_utc": _iso_z(obs_dt),
-                    "assumed_available_at_utc": _iso_z(avail_dt),
-                    "passed": w_check["passed"],
-                })
-                if not w_check["passed"]:
-                    all_contrib_ok = False
-                    _add_reason(reasons, "weather_constituent_after_origin")
-                    failed_constituents.append({
-                        "family": f"NOAA_{contrib['ghcnh_id']}",
-                        "kind": "weather",
-                        "source_timestamp_utc": _iso_z(obs_dt),
-                        "assumed_available_at_utc": _iso_z(avail_dt),
-                        "origin_utc": _iso_z(origin_utc),
-                        "reason": "after_origin",
-                    })
-            weather_ok = all_contrib_ok
+            _add_reason(reasons, "grid_constituent_after_origin")
+            failed_constituents.append(
+                {k: v for k, v in check_96.items() if k != "assumed_available_dt"} | {"reason": "after_origin"}
+            )
     else:
-        _add_reason(reasons, "missing_weather_proxy_lag_168h")
+        _add_reason(reasons, "missing_demand_lag_96h")
         failed_constituents.append({
-            "family": "AuthorityWeatherHour_lag_168h",
-            "kind": "weather",
-            "source_timestamp_utc": _iso_z(lag_168_dt),
-            "reason": (weather_entry or {}).get("reason", "insufficient_primaries_or_missing"),
+            "family": "D_lag_96h",
+            "kind": "grid",
+            "source_timestamp_utc": _iso_z(lag_96_dt),
+            "reason": (lag_96_d_entry or {}).get("reason", "missing_selected_observation"),
         })
+
+    # 5. Lag-168h and closer lag-72h regional weather proxies + every WeatherContributor timestamp.
+    temp_lag_168h, weather_contributors_summary, latest_w_obs_168, latest_w_avail_168, weather_ok = (
+        _evaluate_weather_proxy_lag(
+            weather_lookup,
+            lag_168_dt,
+            lag_suffix="",
+            missing_reason="missing_weather_proxy_lag_168h",
+            origin_utc=origin_utc,
+            weather_delay_hours=weather_delay_hours,
+            reasons=reasons,
+            failed_constituents=failed_constituents,
+        )
+    )
+    lag_72_dt = utc_dt - timedelta(hours=WEATHER_CLOSER_LAG_HOURS)
+    temp_lag_72h, weather_lag_72h_contributors_summary, latest_w_obs_72, latest_w_avail_72, weather_72_ok = (
+        _evaluate_weather_proxy_lag(
+            weather_lookup,
+            lag_72_dt,
+            lag_suffix="lag_72h",
+            missing_reason="missing_weather_proxy_lag_72h",
+            origin_utc=origin_utc,
+            weather_delay_hours=weather_delay_hours,
+            reasons=reasons,
+            failed_constituents=failed_constituents,
+        )
+    )
+
+    weather_obs_candidates = [dt for dt in (latest_w_obs_168, latest_w_obs_72) if dt is not None]
+    weather_avail_candidates = [dt for dt in (latest_w_avail_168, latest_w_avail_72) if dt is not None]
+    latest_weather_observed = max(weather_obs_candidates) if weather_obs_candidates else None
+    latest_weather_available = max(weather_avail_candidates) if weather_avail_candidates else None
 
     ols_feature_eligible = bool(
         baseline_grid_ok
@@ -578,6 +687,8 @@ def evaluate_hour_availability(
         and fuel_wnd_ok
         and ti_ok
         and weather_ok
+        and d_lag_96_ok
+        and weather_72_ok
     )
     common_eligible = bool(
         structural_eligible and target_demand_present and baseline_eligible and ols_feature_eligible
@@ -595,6 +706,8 @@ def evaluate_hour_availability(
             fuel_wnd_lag_168h_mw=fuel_wnd_val,
             ti_lag_168h_mw=ti_val,
             temperature_c_lag_168h=temp_lag_168h,
+            demand_lag_96h_mw=lag_96_d_entry["value_mw"],
+            temperature_c_lag_72h=temp_lag_72h,
         )
 
     latest_grid_avail = max(grid_available_instants) if grid_available_instants else None
@@ -603,6 +716,8 @@ def evaluate_hour_availability(
         "demand_window_resolved_count": len(demand_window_values),
         "weather_contributor_count": len(weather_contributors_summary),
         "weather_contributors": weather_contributors_summary,
+        "weather_lag_72h_contributor_count": len(weather_lag_72h_contributors_summary),
+        "weather_lag_72h_contributors": weather_lag_72h_contributors_summary,
         "failed_constituents": failed_constituents,
     }
 

@@ -1,4 +1,4 @@
-"""Single-fit lagged OLS regression, 168h seasonal-naive baseline, peak evaluation, and report (ADR-0058)."""
+"""Single-fit Phase 4 models (OLS, Ridge, Huber, residual Quantile & HistGBR), 168h seasonal-naive, peak evaluation, and report (ADRs 0058, 0060, 0061)."""
 
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -16,10 +16,14 @@ from django.utils.timezone import is_naive
 
 from gridforecast.availability import (
     AvailabilityError,
+    CLOSER_LAG_EXTRA_FEATURES,
+    CLOSER_LAG_FEATURE_NAMES,
     DEVELOPMENT_PARSERS,
     FEATURE_NAMES,
     FIT_CUTOFF_UTC,
     HOLDOUT_START,
+    NO_ANNUAL_FEATURE_NAMES,
+    OMITTED_ANNUAL_FEATURES,
     STUDY_MODELING_REQUIRED_PARSERS,
     VALIDATION_START,
     compute_modeling_live_watermarks,
@@ -46,26 +50,51 @@ from gridforecast.models import (
 from gridforecast.models.modeling import (
     EXPERIMENT_LABEL,
     GRID_DELAY_HOURS,
+    LINEAR_RAW_COMPARATORS,
     MODEL_COMPARATORS,
+    PARAMETRIC_COMPARATORS,
     WEATHER_DELAY_HOURS,
 )
 from gridforecast.models.revisions import _valid_evidence_snapshot
 from gridforecast.weather_proxies import STUDY_PROXY_SPECS
 
 
-STUDY_MODEL_ALGORITHM = "study-2025-ols-seasonal-naive-v1"
-MODEL_CONFIG_SCHEMA = "gridforecast-study-modeling-config-v1"
-MODEL_RESULT_SCHEMA = "gridforecast-study-modeling-result-v1"
+STUDY_MODEL_ALGORITHM = "study-2025-six-comparator-v3"
+MODEL_CONFIG_SCHEMA = "gridforecast-study-modeling-config-v3"
+MODEL_RESULT_SCHEMA = "gridforecast-study-modeling-result-v3"
 STUDY_BATCH_SIZE = 5000
 ADR0009_CONDITIONAL_MONTHLY_THRESHOLD_PCT = 90
 EXPERIMENT_DISPLAY_LABEL = "Retrospective under availability assumptions"
 
+RIDGE_ALPHA_CANDIDATES = ("0.1", "1.0", "10.0", "100.0")
+RIDGE_DEFAULT_ALPHA = "10.0"
+RIDGE_CV_SPLITS = 5
+RIDGE_MIN_CV_TRAIN_ROWS = 12
+HUBER_EPSILON = "1.35"
+HUBER_ALPHA = "1.0"
+HUBER_MAX_ITER = 1000
+HUBER_TOL = "0.00001"
+
+QUANTILE_ALPHA_CANDIDATES = ("0.01", "0.1", "1.0", "5.0")
+QUANTILE_DEFAULT_ALPHA = "0.1"
+QUANTILE_Q = "0.5"
+
+HIST_GBR_LEARNING_RATE = "0.05"
+HIST_GBR_MAX_ITER = 150
+HIST_GBR_MAX_DEPTH = 4
+HIST_GBR_MIN_SAMPLES_LEAF = 50
+HIST_GBR_L2_REG = "1.0"
+HIST_GBR_RANDOM_STATE = 20250831
+HIST_GBR_PERM_REPEATS = 5
+
+ALL_PARAMETER_FEATURES = (*FEATURE_NAMES, *CLOSER_LAG_EXTRA_FEATURES)
+
 MODELING_CAVEATS = (
     "Retrospective under availability assumptions: 48h grid and 24h weather reporting delays are design assumptions, not verified historical release timestamps.",
-    "Each authority fits StandardScaler and OLS once as of 2025-08-31T17:00:00Z with a 55-hour training embargo [2025-08-29T17:00Z, 2025-09-01T00:00Z) and zero validation tuning or refitting.",
-    "Published EIA-930 Demand Forecast (DF) is strictly excluded from regression predictors and shown separately on the 3-way intersection as a currently archived comparator with unverified issue times.",
+    "Each authority fits StandardScaler and five parametric comparators once as of 2025-08-31T17:00:00Z with a 55-hour training embargo [2025-08-29T17:00Z, 2025-09-01T00:00Z): 17-feature OLS, 15-feature Ridge and HuberRegressor on raw demand (omitting annual_sin/annual_cos), and 18-feature QuantileRegressor (q=0.5) and HistGradientBoostingRegressor (loss='absolute_error') on residual weekly differences (Dt - D(t-168h)) using D(t-96h) and WeatherProxy(t-72h), with zero validation tuning or refitting.",
+    "Published EIA-930 Demand Forecast (DF) is strictly excluded from regression predictors and shown separately on the 7-way intersection as a currently archived comparator with unverified issue times.",
     "FUEL_WNB is 100% structurally non-reporting across SWPP, MISO, and ERCO; wind generation share uses active FUEL_WND / positive aggregate NG without zero-filling.",
-    "Failed ADR-0009 monthly >=90% conditional regression sample gates (including ERCO December 2025) and disappointing OLS-vs-baseline results are retained honestly without threshold waivers.",
+    "Failed ADR-0009 monthly >=90% conditional regression sample gates (including ERCO December 2025) and any losses against the 168h seasonal-naive baseline are retained honestly without threshold waivers.",
 )
 
 
@@ -152,12 +181,89 @@ def study_modeling_configuration(
         "grid_delay_hours": GRID_DELAY_HOURS,
         "weather_delay_hours": WEATHER_DELAY_HOURS,
         "features": list(FEATURE_NAMES),
+        "no_annual_features": list(NO_ANNUAL_FEATURE_NAMES),
+        "closer_lag_features": list(CLOSER_LAG_FEATURE_NAMES),
+        "omitted_annual_features": list(OMITTED_ANNUAL_FEATURES),
         "comparators": list(MODEL_COMPARATORS),
         "scaler": "StandardScaler(training_only)",
-        "estimator": "LinearRegression(fit_intercept=True)",
+        "estimators": {
+            "ols_lagged": {
+                "estimator": "LinearRegression(fit_intercept=True)",
+                "target": "raw_demand_mw",
+                "features": list(FEATURE_NAMES),
+            },
+            "ridge_lagged": {
+                "estimator": "Ridge(fit_intercept=True, solver='svd')",
+                "target": "raw_demand_mw",
+                "features": list(NO_ANNUAL_FEATURE_NAMES),
+                "alpha_candidates": list(RIDGE_ALPHA_CANDIDATES),
+                "default_small_sample_alpha": RIDGE_DEFAULT_ALPHA,
+                "cv_strategy": f"TimeSeriesSplit(n_splits={RIDGE_CV_SPLITS}, metric='mae', train_only=True)",
+            },
+            "huber_lagged": {
+                "estimator": "HuberRegressor(fit_intercept=True)",
+                "target": "raw_demand_mw",
+                "features": list(NO_ANNUAL_FEATURE_NAMES),
+                "epsilon": HUBER_EPSILON,
+                "alpha": HUBER_ALPHA,
+                "max_iter": HUBER_MAX_ITER,
+                "tol": HUBER_TOL,
+            },
+            "quantile_delta_lagged": {
+                "estimator": "QuantileRegressor(quantile=0.5, fit_intercept=True, solver='highs')",
+                "target": "delta_demand_168h_mw",
+                "features": list(CLOSER_LAG_FEATURE_NAMES),
+                "quantile": QUANTILE_Q,
+                "alpha_candidates": list(QUANTILE_ALPHA_CANDIDATES),
+                "default_small_sample_alpha": QUANTILE_DEFAULT_ALPHA,
+                "cv_strategy": f"TimeSeriesSplit(n_splits={RIDGE_CV_SPLITS}, metric='mae', train_only=True)",
+            },
+            "hist_gbr_delta_lagged": {
+                "estimator": "HistGradientBoostingRegressor(loss='absolute_error')",
+                "target": "delta_demand_168h_mw",
+                "features": list(CLOSER_LAG_FEATURE_NAMES),
+                "learning_rate": HIST_GBR_LEARNING_RATE,
+                "max_iter": HIST_GBR_MAX_ITER,
+                "max_depth": HIST_GBR_MAX_DEPTH,
+                "min_samples_leaf": HIST_GBR_MIN_SAMPLES_LEAF,
+                "l2_regularization": HIST_GBR_L2_REG,
+                "random_state": HIST_GBR_RANDOM_STATE,
+            },
+        },
         "baseline": "seasonal_naive_elapsed_168h",
         "peak_tie_rule": "earliest_utc_interval_start",
         "df_excluded_from_predictors": True,
+    }
+
+
+def _scaler_json(scaler, feature_names, fit_row_count):
+    return {
+        "fit_partition": "train",
+        "fit_row_count": fit_row_count,
+        "feature_names": list(feature_names),
+        "means": {name: _dec_str(float(scaler.mean_[idx]), places=10) for idx, name in enumerate(feature_names)},
+        "scales": {name: _dec_str(float(scaler.scale_[idx]), places=10) for idx, name in enumerate(feature_names)},
+    }
+
+
+def _backtransform_linear_params(scaler, model, feature_names):
+    raw_coefs = [
+        0.0 if float(scaler.var_[idx]) == 0.0 else float(model.coef_[idx]) / float(scaler.scale_[idx])
+        for idx in range(len(feature_names))
+    ]
+    raw_intercept = float(model.intercept_) - sum(
+        raw_coefs[idx] * float(scaler.mean_[idx]) for idx in range(len(feature_names))
+    )
+    return {
+        "feature_names": list(feature_names),
+        "standardized_intercept": _dec_str(float(model.intercept_), places=10),
+        "standardized_coefficients": {
+            name: _dec_str(float(model.coef_[idx]), places=10) for idx, name in enumerate(feature_names)
+        },
+        "original_unit_intercept": _dec_str(raw_intercept, places=10),
+        "original_unit_coefficients": {
+            name: _dec_str(raw_coefs[idx], places=10) for idx, name in enumerate(feature_names)
+        },
     }
 
 
@@ -178,7 +284,7 @@ def fit_authority_ols(train_checks):
     )
 
     x_train = np.array(
-        [feature_vector_tuple(item["feature_values"]) for item in eligible_train],
+        [feature_vector_tuple(item["feature_values"], FEATURE_NAMES) for item in eligible_train],
         dtype=np.float64,
     )
     y_train = np.array(
@@ -191,39 +297,272 @@ def fit_authority_ols(train_checks):
     model = LinearRegression(fit_intercept=True)
     model.fit(x_scaled, y_train)
 
-    raw_coefs = [
-        0.0 if float(scaler.var_[idx]) == 0.0 else float(model.coef_[idx]) / float(scaler.scale_[idx])
-        for idx in range(len(FEATURE_NAMES))
-    ]
-    raw_intercept = float(model.intercept_) - sum(
-        raw_coefs[idx] * float(scaler.mean_[idx]) for idx in range(len(FEATURE_NAMES))
-    )
-
     preprocessing_json = {
         "schema_version": "gridforecast-standard-scaler-v1",
-        "fit_partition": "train",
-        "fit_row_count": len(eligible_train),
-        "feature_names": list(FEATURE_NAMES),
-        "means": {name: _dec_str(float(scaler.mean_[idx]), places=10) for idx, name in enumerate(FEATURE_NAMES)},
-        "scales": {name: _dec_str(float(scaler.scale_[idx]), places=10) for idx, name in enumerate(FEATURE_NAMES)},
+        **_scaler_json(scaler, FEATURE_NAMES, len(eligible_train)),
     }
     coefficients_json = {
         "schema_version": "gridforecast-ols-coefficients-v1",
         "fit_partition": "train",
         "fit_row_count": len(eligible_train),
-        "feature_names": list(FEATURE_NAMES),
-        "standardized_intercept": _dec_str(float(model.intercept_), places=10),
-        "standardized_coefficients": {
-            name: _dec_str(float(model.coef_[idx]), places=10) for idx, name in enumerate(FEATURE_NAMES)
-        },
-        "original_unit_intercept": _dec_str(raw_intercept, places=10),
-        "original_unit_coefficients": {
-            name: _dec_str(raw_coefs[idx], places=10) for idx, name in enumerate(FEATURE_NAMES)
-        },
+        **_backtransform_linear_params(scaler, model, FEATURE_NAMES),
     }
     configuration_identity(preprocessing_json)
     configuration_identity(coefficients_json)
     return scaler, model, preprocessing_json, coefficients_json
+
+
+def _select_alpha_timeseries_cv(x_train, y_target, candidates, default_alpha, estimator_factory):
+    """Select regularization alpha strictly inside chronological training rows via 5-fold TimeSeriesSplit MAE."""
+    import numpy as np
+    from sklearn.model_selection import TimeSeriesSplit
+    from sklearn.preprocessing import StandardScaler
+
+    if len(y_target) < RIDGE_MIN_CV_TRAIN_ROWS:
+        return default_alpha, {
+            "mode": "default_small_sample",
+            "n_splits": 0,
+            "metric": "mae_mw",
+            "candidates": list(candidates),
+            "mean_cv_mae_mw_by_alpha": {},
+            "selected_alpha": default_alpha,
+        }
+
+    tscv = TimeSeriesSplit(n_splits=RIDGE_CV_SPLITS)
+    cv_mae_by_alpha = {}
+    for alpha_str in candidates:
+        alpha_val = float(alpha_str)
+        fold_maes = []
+        for tr_idx, val_idx in tscv.split(x_train):
+            fold_scaler = StandardScaler()
+            fold_x_tr = fold_scaler.fit_transform(x_train[tr_idx])
+            fold_x_val = fold_scaler.transform(x_train[val_idx])
+            fold_est = estimator_factory(alpha_val)
+            fold_est.fit(fold_x_tr, y_target[tr_idx])
+            fold_pred = fold_est.predict(fold_x_val)
+            fold_maes.append(float(np.mean(np.abs(fold_pred - y_target[val_idx]))))
+        cv_mae_by_alpha[alpha_str] = _dec_str(sum(fold_maes) / float(len(fold_maes)), places=6)
+
+    selected_alpha = min(
+        candidates,
+        key=lambda a: (Decimal(cv_mae_by_alpha[a]), -Decimal(a)),
+    )
+    return selected_alpha, {
+        "mode": "time_series_split_5fold_mae",
+        "n_splits": RIDGE_CV_SPLITS,
+        "metric": "mae_mw",
+        "candidates": list(candidates),
+        "mean_cv_mae_mw_by_alpha": cv_mae_by_alpha,
+        "selected_alpha": selected_alpha,
+    }
+
+
+def fit_authority_models(train_checks):
+    """Fit training-only OLS (17f), Ridge (15f), Huber (15f), Quantile delta (18f), and HistGBR delta (18f)."""
+    import numpy as np
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    from sklearn.inspection import permutation_importance
+    from sklearn.linear_model import HuberRegressor, LinearRegression, QuantileRegressor, Ridge
+    from sklearn.preprocessing import StandardScaler
+    from threadpoolctl import threadpool_limits
+
+    eligible_train = [
+        item for item in train_checks
+        if item["partition"] == "train" and item["common_eligible"] is True
+    ]
+    if eligible_train and all("interval_start_utc" in item for item in eligible_train):
+        eligible_train = sorted(eligible_train, key=lambda item: item["interval_start_utc"])
+
+    _require(
+        len(eligible_train) >= 2,
+        f"Need at least 2 common-eligible training rows to fit models; found {len(eligible_train)}.",
+        "insufficient_training_rows",
+    )
+
+    x_train_17 = np.array(
+        [feature_vector_tuple(item["feature_values"], FEATURE_NAMES) for item in eligible_train],
+        dtype=np.float64,
+    )
+    x_train_15 = np.array(
+        [feature_vector_tuple(item["feature_values"], NO_ANNUAL_FEATURE_NAMES) for item in eligible_train],
+        dtype=np.float64,
+    )
+    x_train_18 = np.array(
+        [feature_vector_tuple(item["feature_values"], CLOSER_LAG_FEATURE_NAMES) for item in eligible_train],
+        dtype=np.float64,
+    )
+    y_train = np.array(
+        [float(item["target_demand_mw"]) for item in eligible_train],
+        dtype=np.float64,
+    )
+    d_lag168_train = np.array(
+        [float(item["feature_values"]["demand_lag_168h_mw"]) for item in eligible_train],
+        dtype=np.float64,
+    )
+    y_delta_train = y_train - d_lag168_train
+
+    # 1. 17-feature OLS reference (ADR-0004 / ADR-0058)
+    scaler_17 = StandardScaler()
+    x_17_scaled = scaler_17.fit_transform(x_train_17)
+    ols_model = LinearRegression(fit_intercept=True)
+    ols_model.fit(x_17_scaled, y_train)
+
+    # 2. 15-feature Ridge & HuberRegressor on raw demand (ADR-0060)
+    selected_ridge_alpha, ridge_cv_meta = _select_alpha_timeseries_cv(
+        x_train_15,
+        y_train,
+        RIDGE_ALPHA_CANDIDATES,
+        RIDGE_DEFAULT_ALPHA,
+        lambda alpha_val: Ridge(alpha=alpha_val, fit_intercept=True, solver="svd"),
+    )
+    scaler_15 = StandardScaler()
+    x_15_scaled = scaler_15.fit_transform(x_train_15)
+
+    ridge_model = Ridge(alpha=float(selected_ridge_alpha), fit_intercept=True, solver="svd")
+    ridge_model.fit(x_15_scaled, y_train)
+
+    huber_model = HuberRegressor(
+        epsilon=float(HUBER_EPSILON),
+        alpha=float(HUBER_ALPHA),
+        max_iter=HUBER_MAX_ITER,
+        tol=float(HUBER_TOL),
+        fit_intercept=True,
+    )
+    huber_model.fit(x_15_scaled, y_train)
+    _require(
+        math.isfinite(float(huber_model.scale_)),
+        "HuberRegressor produced a non-finite scale parameter.",
+        "non_finite_model_param",
+    )
+
+    # 3. 18-feature closer-lag QuantileRegressor & HistGradientBoostingRegressor on weekly delta Dt - D(t-168h) (ADR-0061)
+    selected_q_alpha, quantile_cv_meta = _select_alpha_timeseries_cv(
+        x_train_18,
+        y_delta_train,
+        QUANTILE_ALPHA_CANDIDATES,
+        QUANTILE_DEFAULT_ALPHA,
+        lambda alpha_val: QuantileRegressor(
+            quantile=float(QUANTILE_Q), alpha=alpha_val, fit_intercept=True, solver="highs",
+        ),
+    )
+    scaler_18 = StandardScaler()
+    x_18_scaled = scaler_18.fit_transform(x_train_18)
+
+    quantile_model = QuantileRegressor(
+        quantile=float(QUANTILE_Q),
+        alpha=float(selected_q_alpha),
+        fit_intercept=True,
+        solver="highs",
+    )
+    quantile_model.fit(x_18_scaled, y_delta_train)
+    quantile_delta_params = _backtransform_linear_params(scaler_18, quantile_model, CLOSER_LAG_FEATURE_NAMES)
+    quantile_implied_raw_coefs = dict(quantile_delta_params["original_unit_coefficients"])
+    quantile_implied_raw_coefs["demand_lag_168h_mw"] = _dec_str(
+        float(Decimal(quantile_implied_raw_coefs["demand_lag_168h_mw"]) + Decimal("1")),
+        places=10,
+    )
+
+    eff_min_leaf = max(1, min(HIST_GBR_MIN_SAMPLES_LEAF, len(eligible_train) // 3))
+    with threadpool_limits(limits=1):
+        gbr_model = HistGradientBoostingRegressor(
+            loss="absolute_error",
+            learning_rate=float(HIST_GBR_LEARNING_RATE),
+            max_iter=HIST_GBR_MAX_ITER,
+            max_depth=HIST_GBR_MAX_DEPTH,
+            min_samples_leaf=eff_min_leaf,
+            l2_regularization=float(HIST_GBR_L2_REG),
+            random_state=HIST_GBR_RANDOM_STATE,
+        )
+        gbr_model.fit(x_18_scaled, y_delta_train)
+        perm = permutation_importance(
+            gbr_model,
+            x_18_scaled,
+            y_delta_train,
+            scoring="neg_mean_absolute_error",
+            n_repeats=HIST_GBR_PERM_REPEATS,
+            random_state=HIST_GBR_RANDOM_STATE,
+            n_jobs=1,
+        )
+
+    preprocessing_json = {
+        "schema_version": "gridforecast-multi-scaler-v3",
+        "fit_partition": "train",
+        "fit_row_count": len(eligible_train),
+        "scalers": {
+            "features_17": _scaler_json(scaler_17, FEATURE_NAMES, len(eligible_train)),
+            "features_15_no_annual": _scaler_json(scaler_15, NO_ANNUAL_FEATURE_NAMES, len(eligible_train)),
+            "features_18_closer_lags": _scaler_json(scaler_18, CLOSER_LAG_FEATURE_NAMES, len(eligible_train)),
+        },
+        "ridge_cv": ridge_cv_meta,
+        "quantile_cv": quantile_cv_meta,
+    }
+    coefficients_json = {
+        "schema_version": "gridforecast-comparators-v3",
+        "fit_partition": "train",
+        "fit_row_count": len(eligible_train),
+        "omitted_annual_features": list(OMITTED_ANNUAL_FEATURES),
+        "models": {
+            "ols_lagged": {
+                "estimator": "LinearRegression(fit_intercept=True)",
+                "target": "raw_demand_mw",
+                **_backtransform_linear_params(scaler_17, ols_model, FEATURE_NAMES),
+            },
+            "ridge_lagged": {
+                "estimator": "Ridge(fit_intercept=True, solver='svd')",
+                "target": "raw_demand_mw",
+                "selected_alpha": selected_ridge_alpha,
+                **_backtransform_linear_params(scaler_15, ridge_model, NO_ANNUAL_FEATURE_NAMES),
+            },
+            "huber_lagged": {
+                "estimator": "HuberRegressor(fit_intercept=True)",
+                "target": "raw_demand_mw",
+                "epsilon": HUBER_EPSILON,
+                "alpha": HUBER_ALPHA,
+                "scale_sigma": _dec_str(float(huber_model.scale_), places=10),
+                "n_iter": int(huber_model.n_iter_),
+                **_backtransform_linear_params(scaler_15, huber_model, NO_ANNUAL_FEATURE_NAMES),
+            },
+            "quantile_delta_lagged": {
+                "estimator": "QuantileRegressor(quantile=0.5, fit_intercept=True, solver='highs')",
+                "target": "delta_demand_168h_mw",
+                "quantile": QUANTILE_Q,
+                "selected_alpha": selected_q_alpha,
+                **quantile_delta_params,
+                "delta_original_unit_coefficients": dict(quantile_delta_params["original_unit_coefficients"]),
+                "original_unit_coefficients": quantile_implied_raw_coefs,
+            },
+            "hist_gbr_delta_lagged": {
+                "estimator": "HistGradientBoostingRegressor(loss='absolute_error')",
+                "target": "delta_demand_168h_mw",
+                "feature_names": list(CLOSER_LAG_FEATURE_NAMES),
+                "learning_rate": HIST_GBR_LEARNING_RATE,
+                "max_iter": HIST_GBR_MAX_ITER,
+                "max_depth": HIST_GBR_MAX_DEPTH,
+                "min_samples_leaf": eff_min_leaf,
+                "l2_regularization": HIST_GBR_L2_REG,
+                "random_state": HIST_GBR_RANDOM_STATE,
+                "n_iter": int(gbr_model.n_iter_),
+                "permutation_importance_mean_mae_mw": {
+                    name: _dec_str(float(perm.importances_mean[idx]), places=6)
+                    for idx, name in enumerate(CLOSER_LAG_FEATURE_NAMES)
+                },
+                "permutation_importance_std_mae_mw": {
+                    name: _dec_str(float(perm.importances_std[idx]), places=6)
+                    for idx, name in enumerate(CLOSER_LAG_FEATURE_NAMES)
+                },
+            },
+        },
+    }
+    configuration_identity(preprocessing_json)
+    configuration_identity(coefficients_json)
+    fitted = {
+        "ols_lagged": (scaler_17, ols_model, FEATURE_NAMES, "raw"),
+        "ridge_lagged": (scaler_15, ridge_model, NO_ANNUAL_FEATURE_NAMES, "raw"),
+        "huber_lagged": (scaler_15, huber_model, NO_ANNUAL_FEATURE_NAMES, "raw"),
+        "quantile_delta_lagged": (scaler_18, quantile_model, CLOSER_LAG_FEATURE_NAMES, "delta_168h"),
+        "hist_gbr_delta_lagged": (scaler_18, gbr_model, CLOSER_LAG_FEATURE_NAMES, "delta_168h"),
+    }
+    return fitted, preprocessing_json, coefficients_json
 
 
 def summarize_hourly_predictions(pairs):
@@ -666,27 +1005,63 @@ def _build_or_reuse_single_authority(
             "prediction_count": p_cnt,
         }
 
-    # Fit StandardScaler + OLS strictly on retained training rows.
+    # Fit StandardScaler + all 5 parametric comparators on retained training rows.
     import numpy as np
+    from threadpoolctl import threadpool_limits
 
-    scaler, model, preprocessing_json, coefficients_json = fit_authority_ols(checks)
+    fitted_models, preprocessing_json, coefficients_json = fit_authority_models(checks)
 
     # In-sample training fit diagnostics (not stored in out-of-sample Prediction table).
     train_eligible = [c for c in checks if c["partition"] == "train" and c["common_eligible"]]
-    x_train = np.array([feature_vector_tuple(c["feature_values"]) for c in train_eligible], dtype=np.float64)
-    y_train_preds = model.predict(scaler.transform(x_train))
-    train_pairs = [(c["target_demand_mw"], float(pred)) for c, pred in zip(train_eligible, y_train_preds)]
-    train_naive_pairs = [(c["target_demand_mw"], float(c["demand_lag_168h_mw"])) for c in train_eligible]
+    train_pairs_by_comp = {
+        "seasonal_naive_168h": [(c["target_demand_mw"], float(c["demand_lag_168h_mw"])) for c in train_eligible],
+    }
+    with threadpool_limits(limits=1):
+        for comp, (comp_scaler, comp_model, comp_features, target_mode) in fitted_models.items():
+            x_tr = np.array(
+                [feature_vector_tuple(c["feature_values"], comp_features) for c in train_eligible],
+                dtype=np.float64,
+            )
+            raw_tr_preds = comp_model.predict(comp_scaler.transform(x_tr))
+            if target_mode == "delta_168h":
+                y_tr_preds = [
+                    float(c["feature_values"]["demand_lag_168h_mw"]) + float(pred)
+                    for c, pred in zip(train_eligible, raw_tr_preds)
+                ]
+            else:
+                y_tr_preds = [float(pred) for pred in raw_tr_preds]
+            train_pairs_by_comp[comp] = [
+                (c["target_demand_mw"], pred_val) for c, pred_val in zip(train_eligible, y_tr_preds)
+            ]
 
     # Score out-of-sample validation & holdout predictions on identical common_eligible rows.
     eval_checks = [c for c in checks if c["partition"] in ("validation", "holdout") and c["common_eligible"]]
+    eval_preds_by_comp = {}
     if eval_checks:
-        x_eval = np.array([feature_vector_tuple(c["feature_values"]) for c in eval_checks], dtype=np.float64)
-        ols_eval_preds = model.predict(scaler.transform(x_eval))
-        for val in ols_eval_preds:
-            _require(math.isfinite(float(val)), f"Non-finite OLS prediction for {authority_code}.", "non_finite_prediction")
+        with threadpool_limits(limits=1):
+            for comp, (comp_scaler, comp_model, comp_features, target_mode) in fitted_models.items():
+                x_ev = np.array(
+                    [feature_vector_tuple(c["feature_values"], comp_features) for c in eval_checks],
+                    dtype=np.float64,
+                )
+                raw_preds = comp_model.predict(comp_scaler.transform(x_ev))
+                resolved = []
+                for c, val in zip(eval_checks, raw_preds):
+                    pred_f = (
+                        float(c["feature_values"]["demand_lag_168h_mw"]) + float(val)
+                        if target_mode == "delta_168h"
+                        else float(val)
+                    )
+                    _require(
+                        math.isfinite(pred_f),
+                        f"Non-finite {comp} prediction for {authority_code}.",
+                        "non_finite_prediction",
+                    )
+                    resolved.append(pred_f)
+                eval_preds_by_comp[comp] = resolved
     else:
-        ols_eval_preds = []
+        for comp in PARAMETRIC_COMPARATORS:
+            eval_preds_by_comp[comp] = []
 
     eval_pred_maps = {
         part: {comp: {} for comp in MODEL_COMPARATORS}
@@ -699,16 +1074,18 @@ def _build_or_reuse_single_authority(
         if c["partition"] in ("validation", "holdout"):
             eval_checks_by_part[c["partition"]][c["interval_start_utc"]] = c
 
-    for c, ols_pred_val in zip(eval_checks, ols_eval_preds):
+    for idx, c in enumerate(eval_checks):
         part = c["partition"]
         utc_dt = c["interval_start_utc"]
         act = int(c["target_demand_mw"])
-        naive_pred_val = float(c["demand_lag_168h_mw"])
-        ols_pred_f = float(ols_pred_val)
-        eval_pred_maps[part]["ols_lagged"][utc_dt] = ols_pred_f
-        eval_pred_maps[part]["seasonal_naive_168h"][utc_dt] = naive_pred_val
+        row_preds = {
+            comp: eval_preds_by_comp[comp][idx] for comp in PARAMETRIC_COMPARATORS
+        }
+        row_preds["seasonal_naive_168h"] = float(c["demand_lag_168h_mw"])
 
-        for comp, pred_f in (("ols_lagged", ols_pred_f), ("seasonal_naive_168h", naive_pred_val)):
+        for comp in MODEL_COMPARATORS:
+            pred_f = row_preds[comp]
+            eval_pred_maps[part][comp][utc_dt] = pred_f
             err_f = pred_f - float(act)
             prediction_specs.append({
                 "authority_hour_id": c["authority_hour_id"],
@@ -722,21 +1099,22 @@ def _build_or_reuse_single_authority(
                 "absolute_error_mw": abs(err_f),
             })
 
-    # Build hourly + complete-local-day peak summaries and 3-way archived DF intersections.
+    # Build hourly + complete-local-day peak summaries and 7-way archived DF intersections.
     partition_summaries = {}
+    seven_way_comparators = (*MODEL_COMPARATORS, "archived_df")
     for part in ("validation", "holdout"):
         p_start, p_end = _partition_window_bounds(part, target_start, target_end, validation_start, holdout_start)
         part_checks = eval_checks_by_part[part]
         part_eligible = [c for c in part_checks.values() if c["common_eligible"]]
 
-        hourly_2way = {
+        hourly_common = {
             comp: summarize_hourly_predictions([
                 (c["target_demand_mw"], eval_pred_maps[part][comp][c["interval_start_utc"]])
                 for c in part_eligible
             ])
             for comp in MODEL_COMPARATORS
         }
-        peaks_2way = evaluate_complete_local_day_peaks(
+        peaks_common = evaluate_complete_local_day_peaks(
             part_checks,
             eval_pred_maps[part],
             authority,
@@ -745,60 +1123,75 @@ def _build_or_reuse_single_authority(
             comparators=MODEL_COMPARATORS,
         )
 
-        # Separately qualified 3-way intersection including currently archived DF.
-        part_3way_checks = {}
-        part_3way_preds = {"ols_lagged": {}, "seasonal_naive_168h": {}, "archived_df": {}}
+        # Separately qualified 7-way intersection including currently archived DF.
+        part_7way_checks = {}
+        part_7way_preds = {comp: {} for comp in seven_way_comparators}
         dropped_for_missing_df = 0
         for utc_dt, c in part_checks.items():
             df_val = df_by_utc.get(utc_dt)
             if c["common_eligible"] and df_val is not None:
-                part_3way_checks[utc_dt] = c
-                part_3way_preds["ols_lagged"][utc_dt] = eval_pred_maps[part]["ols_lagged"][utc_dt]
-                part_3way_preds["seasonal_naive_168h"][utc_dt] = eval_pred_maps[part]["seasonal_naive_168h"][utc_dt]
-                part_3way_preds["archived_df"][utc_dt] = float(df_val)
+                part_7way_checks[utc_dt] = c
+                for comp in MODEL_COMPARATORS:
+                    part_7way_preds[comp][utc_dt] = eval_pred_maps[part][comp][utc_dt]
+                part_7way_preds["archived_df"][utc_dt] = float(df_val)
             else:
                 if c["common_eligible"]:
                     dropped_for_missing_df += 1
-                part_3way_checks[utc_dt] = {**c, "common_eligible": False}
+                part_7way_checks[utc_dt] = {**c, "common_eligible": False}
 
-        hourly_3way = {
+        hourly_7way = {
             comp: summarize_hourly_predictions([
-                (part_3way_checks[utc_dt]["target_demand_mw"], part_3way_preds[comp][utc_dt])
-                for utc_dt in sorted(part_3way_preds[comp])
+                (part_7way_checks[utc_dt]["target_demand_mw"], part_7way_preds[comp][utc_dt])
+                for utc_dt in sorted(part_7way_preds[comp])
             ])
-            for comp in ("ols_lagged", "seasonal_naive_168h", "archived_df")
+            for comp in seven_way_comparators
         }
-        peaks_3way = evaluate_complete_local_day_peaks(
-            part_3way_checks,
-            part_3way_preds,
+        peaks_7way = evaluate_complete_local_day_peaks(
+            part_7way_checks,
+            part_7way_preds,
             authority,
             partition_start_utc=p_start,
             partition_end_utc=p_end,
-            comparators=("ols_lagged", "seasonal_naive_168h", "archived_df"),
+            comparators=seven_way_comparators,
         )
 
-        # Explicit honest OLS-vs-baseline comparison on identical 2-way common sample.
-        ols_mae_str = hourly_2way["ols_lagged"]["mae_mw"]
-        naive_mae_str = hourly_2way["seasonal_naive_168h"]["mae_mw"]
-        if ols_mae_str is not None and naive_mae_str is not None:
-            ols_mae_dec = Decimal(ols_mae_str)
-            naive_mae_dec = Decimal(naive_mae_str)
-            ols_beats_naive = ols_mae_dec < naive_mae_dec
-            mae_diff = _dec_str(float(ols_mae_dec - naive_mae_dec), places=6)
-        else:
-            ols_beats_naive = None
-            mae_diff = None
+        # Explicit honest model-vs-baseline comparisons on identical common sample.
+        naive_mae_str = hourly_common["seasonal_naive_168h"]["mae_mw"]
+        vs_seasonal_naive = {}
+        for comp in PARAMETRIC_COMPARATORS:
+            comp_mae_str = hourly_common[comp]["mae_mw"]
+            if comp_mae_str is not None and naive_mae_str is not None:
+                comp_mae_dec = Decimal(comp_mae_str)
+                naive_mae_dec = Decimal(naive_mae_str)
+                beats = comp_mae_dec < naive_mae_dec
+                diff_str = _dec_str(float(comp_mae_dec - naive_mae_dec), places=6)
+            else:
+                beats = None
+                diff_str = None
+            vs_seasonal_naive[comp] = {
+                "beats_seasonal_naive_hourly_mae": beats,
+                "minus_naive_mae_mw": diff_str,
+            }
+
+        available_maes = [
+            (Decimal(hourly_common[comp]["mae_mw"]), comp)
+            for comp in ("seasonal_naive_168h", *PARAMETRIC_COMPARATORS)
+            if hourly_common[comp]["mae_mw"] is not None
+        ]
+        best_comparator = min(available_maes, key=lambda pair: pair[0])[1] if available_maes else None
 
         partition_summaries[part] = {
             "window": {"start_utc": _iso_z(p_start), "end_exclusive_utc": _iso_z(p_end)},
-            "hourly_common_sample": hourly_2way,
-            "ols_beats_seasonal_naive_hourly_mae": ols_beats_naive,
-            "ols_minus_naive_mae_mw": mae_diff,
-            "complete_local_day_peaks": peaks_2way,
-            "archived_df_three_way_intersection": {
+            "hourly_common_sample": hourly_common,
+            "vs_seasonal_naive": vs_seasonal_naive,
+            "best_comparator": best_comparator,
+            "ols_beats_seasonal_naive_hourly_mae": vs_seasonal_naive["ols_lagged"]["beats_seasonal_naive_hourly_mae"],
+            "ols_minus_naive_mae_mw": vs_seasonal_naive["ols_lagged"]["minus_naive_mae_mw"],
+            "complete_local_day_peaks": peaks_common,
+            "archived_df_intersection": {
                 "dropped_common_hours_missing_df": dropped_for_missing_df,
-                "hourly": hourly_3way,
-                "complete_local_day_peaks": peaks_3way,
+                "hourly": hourly_7way,
+                "complete_local_day_peaks": peaks_7way,
             },
         }
 
@@ -834,8 +1227,10 @@ def _build_or_reuse_single_authority(
         "adr0009_conditional_monthly_gates": conditional_gates,
         "training_fit": {
             "fit_cutoff_utc": _iso_z(fit_cutoff_utc),
-            "ols_lagged": summarize_hourly_predictions(train_pairs),
-            "seasonal_naive_168h": summarize_hourly_predictions(train_naive_pairs),
+            **{
+                comp: summarize_hourly_predictions(train_pairs_by_comp[comp])
+                for comp in MODEL_COMPARATORS
+            },
         },
         "partitions": partition_summaries,
         "caveats": list(MODELING_CAVEATS),
@@ -1178,17 +1573,28 @@ def _fmt2(dec_str):
     return format(Decimal("0.00") if val == 0 else val, ",.2f")
 
 
+COMPARATOR_DISPLAY_NAMES = {
+    "ols_lagged": "OLS (17f)",
+    "ridge_lagged": "Ridge (15f)",
+    "huber_lagged": "Huber (15f)",
+    "quantile_delta_lagged": "Quantile ΔD (18f)",
+    "hist_gbr_delta_lagged": "HistGBR ΔD (18f)",
+    "seasonal_naive_168h": "Seasonal-Naive (168h)",
+}
+LINEAR_PARAMETER_COMPARATORS = (*LINEAR_RAW_COMPARATORS, "quantile_delta_lagged")
+
+
 def render_model_evaluation_markdown(runs_by_authority):
     """Render deterministic prototype/reports/model_evaluation.md from verified ModelRuns."""
     lines = [
         "# GridForecast Phase 4 Model Evaluation Report",
         "",
-        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority OLS regression (`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo) vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058`).",
+        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority models (`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo): 17-feature OLS, 15-feature Ridge & HuberRegressor on raw demand (`annual_sin`/`annual_cos` omitted), and 18-feature QuantileRegressor (`q=0.5`) & HistGradientBoostingRegressor (`loss='absolute_error'`) on weekly delta `Dt - D(t-168h)` using `D(t-96h)` and `WeatherProxy(t-72h)` vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058, 0060, 0061`).",
         "",
         "## 1. Headline Holdout & Validation Comparison (Identical Common-Sample Rows)",
         "",
-        "| Authority | Partition | Common Hrs | OLS MAE (MW) | Seasonal-Naive MAE (MW) | OLS − Naive (MW) | OLS WAPE (%) | Naive WAPE (%) | Outcome |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---|",
+        "| Authority | Partition | Common Hrs | OLS MAE | Ridge MAE | Huber MAE | Quantile ΔD MAE | HistGBR ΔD MAE | Naive MAE | Quantile − Naive | HistGBR − Naive | OLS WAPE | Ridge WAPE | Huber WAPE | Quantile ΔD WAPE | HistGBR ΔD WAPE | Naive WAPE | Lowest MAE |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
 
     for code in AUTHORITIES:
@@ -1197,26 +1603,31 @@ def render_model_evaluation_markdown(runs_by_authority):
             continue
         for part in ("validation", "holdout"):
             pdata = run.results["partitions"][part]
-            ols = pdata["hourly_common_sample"]["ols_lagged"]
-            naive = pdata["hourly_common_sample"]["seasonal_naive_168h"]
-            beats = pdata["ols_beats_seasonal_naive_hourly_mae"]
-            outcome = (
-                "OLS lower MAE" if beats is True
-                else "Seasonal-naive lower MAE (OLS lost)" if beats is False
-                else "Tie / Unavailable"
-            )
+            hc = pdata["hourly_common_sample"]
+            vs = pdata["vs_seasonal_naive"]
+            best = pdata.get("best_comparator")
+            outcome = COMPARATOR_DISPLAY_NAMES.get(best, "Tie / Unavailable")
+            if best == "seasonal_naive_168h":
+                outcome = "Seasonal-naive (168h) lowest MAE"
             lines.append(
-                f"| `{code}` | `{part}` | {ols['count']:,} | {_fmt2(ols['mae_mw'])} | "
-                f"{_fmt2(naive['mae_mw'])} | {_fmt2(pdata['ols_minus_naive_mae_mw'])} | "
-                f"{_fmt2(ols['wape_percent'])} | {_fmt2(naive['wape_percent'])} | {outcome} |"
+                f"| `{code}` | `{part}` | {hc['ols_lagged']['count']:,} | "
+                f"{_fmt2(hc['ols_lagged']['mae_mw'])} | {_fmt2(hc['ridge_lagged']['mae_mw'])} | "
+                f"{_fmt2(hc['huber_lagged']['mae_mw'])} | {_fmt2(hc['quantile_delta_lagged']['mae_mw'])} | "
+                f"{_fmt2(hc['hist_gbr_delta_lagged']['mae_mw'])} | {_fmt2(hc['seasonal_naive_168h']['mae_mw'])} | "
+                f"{_fmt2(vs['quantile_delta_lagged']['minus_naive_mae_mw'])} | "
+                f"{_fmt2(vs['hist_gbr_delta_lagged']['minus_naive_mae_mw'])} | "
+                f"{_fmt2(hc['ols_lagged']['wape_percent'])} | {_fmt2(hc['ridge_lagged']['wape_percent'])} | "
+                f"{_fmt2(hc['huber_lagged']['wape_percent'])} | {_fmt2(hc['quantile_delta_lagged']['wape_percent'])} | "
+                f"{_fmt2(hc['hist_gbr_delta_lagged']['wape_percent'])} | {_fmt2(hc['seasonal_naive_168h']['wape_percent'])} | "
+                f"{outcome} |"
             )
 
     lines.extend([
         "",
         "## 2. Complete-Local-Day Peak Metrics (Earliest-Tie UTC Rule)",
         "",
-        "| Authority | Partition | Complete Days (Excl.) | OLS Peak Mag MAE (MW) | Naive Peak Mag MAE (MW) | OLS At-Peak Err (MW) | Naive At-Peak Err (MW) | OLS Timing Err (h) | Naive Timing Err (h) |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|",
+        "| Authority | Partition | Complete Days (Excl.) | OLS Peak Mag MAE | Ridge Peak Mag MAE | Huber Peak Mag MAE | Quantile ΔD Peak Mag MAE | HistGBR ΔD Peak Mag MAE | Naive Peak Mag MAE | OLS Timing (h) | Ridge Timing (h) | Huber Timing (h) | Quantile ΔD Timing (h) | HistGBR ΔD Timing (h) | Naive Timing (h) |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for code in AUTHORITIES:
         run = runs_by_authority.get(code)
@@ -1224,36 +1635,47 @@ def render_model_evaluation_markdown(runs_by_authority):
             continue
         for part in ("validation", "holdout"):
             pk = run.results["partitions"][part]["complete_local_day_peaks"]
-            ols_pk = pk["comparators"]["ols_lagged"]
-            naive_pk = pk["comparators"]["seasonal_naive_168h"]
+            c = pk["comparators"]
             lines.append(
                 f"| `{code}` | `{part}` | {pk['eligible_days']} / {pk['expected_local_days']} ({pk['excluded_days']} excl.) | "
-                f"{_fmt2(ols_pk['mean_peak_magnitude_error_mw'])} | {_fmt2(naive_pk['mean_peak_magnitude_error_mw'])} | "
-                f"{_fmt2(ols_pk['mean_error_at_actual_peak_mw'])} | {_fmt2(naive_pk['mean_error_at_actual_peak_mw'])} | "
-                f"{_fmt2(ols_pk['mean_peak_timing_error_hours'])} | {_fmt2(naive_pk['mean_peak_timing_error_hours'])} |"
+                f"{_fmt2(c['ols_lagged']['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(c['ridge_lagged']['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(c['huber_lagged']['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(c['quantile_delta_lagged']['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(c['hist_gbr_delta_lagged']['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(c['seasonal_naive_168h']['mean_peak_magnitude_error_mw'])} | "
+                f"{_fmt2(c['ols_lagged']['mean_peak_timing_error_hours'])} | "
+                f"{_fmt2(c['ridge_lagged']['mean_peak_timing_error_hours'])} | "
+                f"{_fmt2(c['huber_lagged']['mean_peak_timing_error_hours'])} | "
+                f"{_fmt2(c['quantile_delta_lagged']['mean_peak_timing_error_hours'])} | "
+                f"{_fmt2(c['hist_gbr_delta_lagged']['mean_peak_timing_error_hours'])} | "
+                f"{_fmt2(c['seasonal_naive_168h']['mean_peak_timing_error_hours'])} |"
             )
 
     lines.extend([
         "",
-        "## 3. Separately Qualified 3-Way Comparison Including Currently Archived EIA DF",
+        "## 3. Separately Qualified 7-Way Comparison Including Currently Archived EIA DF",
         "",
         "Archived EIA `DF` has unverified historical issue times and is strictly excluded from regression predictors.",
         "",
-        "| Authority | Partition | 3-Way Hrs (Dropped Missing DF) | OLS MAE (MW) | Seasonal-Naive MAE (MW) | Archived DF MAE (MW) | OLS WAPE (%) | Naive WAPE (%) | Archived DF WAPE (%) |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|",
+        "| Authority | Partition | 7-Way Hrs (Dropped Missing DF) | OLS MAE | Ridge MAE | Huber MAE | Quantile ΔD MAE | HistGBR ΔD MAE | Naive MAE | Archived DF MAE | Quantile ΔD WAPE | HistGBR ΔD WAPE | Naive WAPE | Archived DF WAPE |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for code in AUTHORITIES:
         run = runs_by_authority.get(code)
         if run is None:
             continue
         for part in ("validation", "holdout"):
-            tw = run.results["partitions"][part]["archived_df_three_way_intersection"]
-            h = tw["hourly"]
+            iw = run.results["partitions"][part]["archived_df_intersection"]
+            h = iw["hourly"]
             lines.append(
-                f"| `{code}` | `{part}` | {h['ols_lagged']['count']:,} ({tw['dropped_common_hours_missing_df']:,} dropped) | "
-                f"{_fmt2(h['ols_lagged']['mae_mw'])} | {_fmt2(h['seasonal_naive_168h']['mae_mw'])} | "
-                f"{_fmt2(h['archived_df']['mae_mw'])} | {_fmt2(h['ols_lagged']['wape_percent'])} | "
-                f"{_fmt2(h['seasonal_naive_168h']['wape_percent'])} | {_fmt2(h['archived_df']['wape_percent'])} |"
+                f"| `{code}` | `{part}` | {h['ols_lagged']['count']:,} ({iw['dropped_common_hours_missing_df']:,} dropped) | "
+                f"{_fmt2(h['ols_lagged']['mae_mw'])} | {_fmt2(h['ridge_lagged']['mae_mw'])} | "
+                f"{_fmt2(h['huber_lagged']['mae_mw'])} | {_fmt2(h['quantile_delta_lagged']['mae_mw'])} | "
+                f"{_fmt2(h['hist_gbr_delta_lagged']['mae_mw'])} | {_fmt2(h['seasonal_naive_168h']['mae_mw'])} | "
+                f"{_fmt2(h['archived_df']['mae_mw'])} | {_fmt2(h['quantile_delta_lagged']['wape_percent'])} | "
+                f"{_fmt2(h['hist_gbr_delta_lagged']['wape_percent'])} | {_fmt2(h['seasonal_naive_168h']['wape_percent'])} | "
+                f"{_fmt2(h['archived_df']['wape_percent'])} |"
             )
 
     lines.extend([
@@ -1302,23 +1724,71 @@ def render_model_evaluation_markdown(runs_by_authority):
 
     lines.extend([
         "",
-        "## 6. Frozen August 31 Original-Unit OLS Parameters & Provenance",
+        "## 6. Frozen August 31 Model Parameters, Importances & Provenance",
         "",
-        "| Feature / Parameter | SWPP | MISO | ERCO |",
-        "|---|---:|---:|---:|",
+        "| Authority | Ridge Alpha (CV) | Huber Scale (sigma) | Quantile Alpha (CV) | HistGBR Trees | HistGBR Min Leaf |",
+        "|---|---:|---:|---:|---:|---:|",
     ])
-    intercept_row = ["`(Intercept)`"] + [
-        runs_by_authority[c].coefficients["original_unit_intercept"] if c in runs_by_authority else "—"
-        for c in AUTHORITIES
-    ]
-    lines.append("| " + " | ".join(intercept_row) + " |")
-    for feat in FEATURE_NAMES:
-        feat_row = [f"`{feat}`"] + [
-            runs_by_authority[c].coefficients["original_unit_coefficients"].get(feat, "—")
-            if c in runs_by_authority else "—"
-            for c in AUTHORITIES
-        ]
-        lines.append("| " + " | ".join(feat_row) + " |")
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is None:
+            continue
+        models_meta = run.coefficients["models"]
+        ridge_meta = models_meta["ridge_lagged"]
+        huber_meta = models_meta["huber_lagged"]
+        quant_meta = models_meta["quantile_delta_lagged"]
+        gbr_meta = models_meta["hist_gbr_delta_lagged"]
+        lines.append(
+            f"| `{code}` | `{ridge_meta['selected_alpha']}` (`{run.preprocessing['ridge_cv']['mode']}`) | "
+            f"`{huber_meta['scale_sigma']}` | `{quant_meta['selected_alpha']}` (`{run.preprocessing['quantile_cv']['mode']}`) | "
+            f"{gbr_meta['n_iter']} | {gbr_meta['min_samples_leaf']} |"
+        )
+
+    lines.extend([
+        "",
+        "### Linear Model Original-Unit Coefficients (Implied Raw-Dt Equivalent for `Quantile ΔD`)",
+        "",
+        "| Feature / Parameter | SWPP OLS (17f) | SWPP Ridge (15f) | SWPP Huber (15f) | SWPP Quantile ΔD (18f) | MISO OLS (17f) | MISO Ridge (15f) | MISO Huber (15f) | MISO Quantile ΔD (18f) | ERCO OLS (17f) | ERCO Ridge (15f) | ERCO Huber (15f) | ERCO Quantile ΔD (18f) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
+    intercept_cells = ["`(Intercept)`"]
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        for comp in LINEAR_PARAMETER_COMPARATORS:
+            intercept_cells.append(
+                run.coefficients["models"][comp]["original_unit_intercept"] if run is not None else "—"
+            )
+    lines.append("| " + " | ".join(intercept_cells) + " |")
+    for feat in ALL_PARAMETER_FEATURES:
+        feat_cells = [f"`{feat}`"]
+        for code in AUTHORITIES:
+            run = runs_by_authority.get(code)
+            for comp in LINEAR_PARAMETER_COMPARATORS:
+                if run is None:
+                    feat_cells.append("—")
+                else:
+                    val = run.coefficients["models"][comp]["original_unit_coefficients"].get(feat)
+                    feat_cells.append(val if val is not None else "— (omitted)")
+        lines.append("| " + " | ".join(feat_cells) + " |")
+
+    lines.extend([
+        "",
+        "### HistGBR ΔD (18f) Training Permutation Feature Importances (MAE MW)",
+        "",
+        "| Feature | SWPP Mean (MW) | SWPP Std (MW) | MISO Mean (MW) | MISO Std (MW) | ERCO Mean (MW) | ERCO Std (MW) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for feat in CLOSER_LAG_FEATURE_NAMES:
+        imp_cells = [f"`{feat}`"]
+        for code in AUTHORITIES:
+            run = runs_by_authority.get(code)
+            if run is None:
+                imp_cells.extend(["—", "—"])
+            else:
+                gbr_meta = run.coefficients["models"]["hist_gbr_delta_lagged"]
+                imp_cells.append(gbr_meta["permutation_importance_mean_mae_mw"].get(feat, "—"))
+                imp_cells.append(gbr_meta["permutation_importance_std_mae_mw"].get(feat, "—"))
+        lines.append("| " + " | ".join(imp_cells) + " |")
 
     lines.extend([
         "",

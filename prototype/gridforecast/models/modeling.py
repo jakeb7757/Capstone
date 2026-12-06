@@ -1,4 +1,4 @@
-"""Immutable Phase 4 modeling, constituent availability ledger, and prediction models (ADR-0058)."""
+"""Immutable Phase 4 modeling, constituent availability ledger, and prediction models (ADRs 0058, 0060, 0061)."""
 
 from datetime import UTC, datetime, timedelta
 import math
@@ -17,7 +17,10 @@ from .weather_proxies import WeatherProxyRun
 EXPERIMENT_LABEL = "retrospective_under_availability_assumptions"
 MODEL_PARTITIONS = ("train", "validation", "holdout")
 EVALUATION_PARTITIONS = ("validation", "holdout")
-MODEL_COMPARATORS = ("ols_lagged", "seasonal_naive_168h")
+LINEAR_RAW_COMPARATORS = ("ols_lagged", "ridge_lagged", "huber_lagged")
+RESIDUAL_DELTA_COMPARATORS = ("quantile_delta_lagged", "hist_gbr_delta_lagged")
+PARAMETRIC_COMPARATORS = (*LINEAR_RAW_COMPARATORS, *RESIDUAL_DELTA_COMPARATORS)
+MODEL_COMPARATORS = (*PARAMETRIC_COMPARATORS, "seasonal_naive_168h")
 GRID_DELAY_HOURS = 48
 WEATHER_DELAY_HOURS = 24
 
@@ -54,7 +57,7 @@ def _validate_aware_datetime(value, field, errors):
 
 
 class ModelRun(models.Model):
-    """Immutable per-authority fixed-fit OLS and baseline evaluation run (ADRs 0004/0011/0019/0058)."""
+    """Immutable per-authority fixed-fit parametric and baseline evaluation run (ADRs 0004/0011/0019/0058/0060/0061)."""
 
     authority = models.ForeignKey(Authority, on_delete=models.PROTECT)
     weather_proxy_run = models.ForeignKey(WeatherProxyRun, on_delete=models.PROTECT)
@@ -375,7 +378,7 @@ class AvailabilityCheck(models.Model):
 
 
 class Prediction(models.Model):
-    """Normalized immutable out-of-sample comparator prediction row (ADR-0058)."""
+    """Normalized immutable out-of-sample comparator prediction row (ADRs 0058, 0060, 0061)."""
 
     run = models.ForeignKey(ModelRun, on_delete=models.PROTECT, related_name="predictions")
     availability_check = models.ForeignKey(

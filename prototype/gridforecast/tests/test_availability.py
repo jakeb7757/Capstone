@@ -49,7 +49,7 @@ class PureAvailabilityAndFeatureTests(SimpleTestCase):
         self.swpp = Authority(code="SWPP", name="SWPP", operating_clock=Authority.OperatingClock.CENTRAL)
         self.miso = Authority(code="MISO", name="MISO", operating_clock=Authority.OperatingClock.FIXED_EST)
 
-    def _complete_grid_and_weather_lookups(self, target_utc, *, weather_obs_dt=None):
+    def _complete_grid_and_weather_lookups(self, target_utc, *, weather_obs_dt=None, weather_72_obs_dt=None):
         grid_lookup = {
             ("D", target_utc): {"eligible": True, "value_mw": 35000, "reason": ""},
         }
@@ -57,12 +57,16 @@ class PureAvailabilityAndFeatureTests(SimpleTestCase):
             dt = target_utc - timedelta(hours=lag_h)
             grid_lookup[("D", dt)] = {"eligible": True, "value_mw": 30000 + lag_h, "reason": ""}
         lag_168 = target_utc - timedelta(hours=168)
+        lag_96 = target_utc - timedelta(hours=96)
+        lag_72 = target_utc - timedelta(hours=72)
+        grid_lookup[("D", lag_96)] = {"eligible": True, "value_mw": 31200, "reason": ""}
         grid_lookup[("NG", lag_168)] = {"eligible": True, "value_mw": 40000, "reason": ""}
         grid_lookup[("FUEL_NG", lag_168)] = {"eligible": True, "value_mw": 15000, "reason": ""}
         grid_lookup[("FUEL_WND", lag_168)] = {"eligible": True, "value_mw": 5000, "reason": ""}
         grid_lookup[("TI", lag_168)] = {"eligible": True, "value_mw": -250, "reason": ""}
 
         obs_dt = weather_obs_dt or (lag_168 + timedelta(minutes=52))
+        obs_72_dt = weather_72_obs_dt or (lag_72 + timedelta(minutes=52))
         weather_lookup = {
             lag_168: {
                 "eligible": True,
@@ -72,7 +76,16 @@ class PureAvailabilityAndFeatureTests(SimpleTestCase):
                     {"ghcnh_id": "USW00003928", "observed_at_utc": lag_168 + timedelta(minutes=50)},
                 ],
                 "reason": "",
-            }
+            },
+            lag_72: {
+                "eligible": True,
+                "temperature_c": Fraction(225, 10),
+                "contributors": [
+                    {"ghcnh_id": "USW00013967", "observed_at_utc": obs_72_dt},
+                    {"ghcnh_id": "USW00003928", "observed_at_utc": lag_72 + timedelta(minutes=50)},
+                ],
+                "reason": "",
+            },
         }
         return grid_lookup, weather_lookup
 
@@ -124,6 +137,26 @@ class PureAvailabilityAndFeatureTests(SimpleTestCase):
         self.assertFalse(late_res["ols_feature_eligible"])
         self.assertFalse(late_res["common_eligible"])
         self.assertIn("weather_constituent_after_origin", late_res["rejection_reasons"])
+
+        # Missing D(t-96h) or WeatherProxy(t-72h), or late lag-72h WeatherContributor fails availability.
+        g_no96, w_ok = self._complete_grid_and_weather_lookups(target)
+        del g_no96[("D", target - timedelta(hours=96))]
+        no96_res = av.evaluate_hour_availability(target, self.swpp, grid_lookup=g_no96, weather_lookup=w_ok)
+        self.assertFalse(no96_res["ols_feature_eligible"])
+        self.assertIn("missing_demand_lag_96h", no96_res["rejection_reasons"])
+
+        g_ok, w_no72 = self._complete_grid_and_weather_lookups(target)
+        del w_no72[target - timedelta(hours=72)]
+        no72_res = av.evaluate_hour_availability(target, self.swpp, grid_lookup=g_ok, weather_lookup=w_no72)
+        self.assertFalse(no72_res["ols_feature_eligible"])
+        self.assertIn("missing_weather_proxy_lag_72h", no72_res["rejection_reasons"])
+
+        g_ok, w_late72 = self._complete_grid_and_weather_lookups(
+            target, weather_72_obs_dt=origin - timedelta(hours=23, minutes=59),
+        )
+        late72_res = av.evaluate_hour_availability(target, self.swpp, grid_lookup=g_ok, weather_lookup=w_late72)
+        self.assertFalse(late72_res["ols_feature_eligible"])
+        self.assertIn("weather_constituent_after_origin", late72_res["rejection_reasons"])
 
     def test_nonpositive_ng_rejected_while_negative_ti_allowed(self):
         target = datetime(2025, 7, 10, 12, tzinfo=UTC)
@@ -207,6 +240,37 @@ class PureAvailabilityAndFeatureTests(SimpleTestCase):
         self.assertEqual(row_18["hdd_18c_lag_168h"], 0.0)
         self.assertEqual(row_18["cdd_18c_lag_168h"], 0.0)
         self.assertEqual(len(av.feature_vector_tuple(row_18)), 17)
+        self.assertEqual(len(av.NO_ANNUAL_FEATURE_NAMES), 15)
+        self.assertNotIn("annual_sin", av.NO_ANNUAL_FEATURE_NAMES)
+        self.assertNotIn("annual_cos", av.NO_ANNUAL_FEATURE_NAMES)
+        vec_15 = av.feature_vector_tuple(row_18, av.NO_ANNUAL_FEATURE_NAMES)
+        self.assertEqual(len(vec_15), 15)
+        self.assertEqual(
+            vec_15,
+            tuple(float(row_18[name]) for name in av.FEATURE_NAMES if name not in av.OMITTED_ANNUAL_FEATURES),
+        )
+
+        # Closer-lag 18-feature projection adds demand_diff_96h_168h_mw, hdd_18c_lag_72h, cdd_18c_lag_72h.
+        row_closer = av.build_feature_row(
+            mon_dt,
+            self.miso,
+            demand_lag_168h_mw=3000,
+            demand_window_24h_mw=[3000] * 24,
+            ng_lag_168h_mw=5000,
+            fuel_ng_lag_168h_mw=2500,
+            fuel_wnd_lag_168h_mw=1000,
+            ti_lag_168h_mw=0,
+            temperature_c_lag_168h=Fraction(180, 10),
+            demand_lag_96h_mw=3450,
+            temperature_c_lag_72h=Fraction(235, 10),  # 23.5 C -> HDD=0, CDD=5.5
+        )
+        self.assertEqual(len(av.CLOSER_LAG_FEATURE_NAMES), 18)
+        self.assertNotIn("annual_sin", av.CLOSER_LAG_FEATURE_NAMES)
+        self.assertNotIn("annual_cos", av.CLOSER_LAG_FEATURE_NAMES)
+        self.assertEqual(row_closer["demand_diff_96h_168h_mw"], 450.0)
+        self.assertEqual(row_closer["hdd_18c_lag_72h"], 0.0)
+        self.assertAlmostEqual(row_closer["cdd_18c_lag_72h"], 5.5, places=12)
+        self.assertEqual(len(av.feature_vector_tuple(row_closer, av.CLOSER_LAG_FEATURE_NAMES)), 18)
 
 
 class ModelingSchemaAndDatabaseAvailabilityTests(TestCase):
@@ -579,6 +643,41 @@ class ModelingSchemaAndDatabaseAvailabilityTests(TestCase):
             absolute_error_mw=150.5,
         )
         pred.full_clean()
+
+        for extra_comp in ("ridge_lagged", "huber_lagged", "quantile_delta_lagged", "hist_gbr_delta_lagged"):
+            extra_pred = Prediction.objects.create(
+                run=run,
+                availability_check=ac,
+                authority_hour=target_hr,
+                comparator=extra_comp,
+                interval_start_utc=target_hr.interval_start_utc,
+                partition="validation",
+                local_date=date(2024, 12, 31),
+                actual_mw=30100,
+                predicted_mw=30200.0,
+                error_mw=100.0,
+                absolute_error_mw=100.0,
+            )
+            extra_pred.full_clean()
+
+        bad_pred = Prediction(
+            run=run,
+            availability_check=ac,
+            authority_hour=target_hr,
+            comparator="xgboost_lagged",
+            interval_start_utc=target_hr.interval_start_utc,
+            partition="validation",
+            local_date=date(2024, 12, 31),
+            actual_mw=30100,
+            predicted_mw=30200.0,
+            error_mw=100.0,
+            absolute_error_mw=100.0,
+        )
+        with self.assertRaises(ValidationError) as err:
+            bad_pred.full_clean()
+        self.assertIn("comparator", err.exception.message_dict)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            bad_pred.save()
 
         # Non-finite or inconsistent Prediction values fail clean().
         pred.error_mw = 999.0

@@ -1,4 +1,4 @@
-"""Tests for Phase 4 single-fit OLS, 168h seasonal-naive baseline, peak metrics, and /models/ view (ADR-0058)."""
+"""Tests for Phase 4 single-fit OLS, Ridge, Huber, residual Quantile & HistGBR, 168h seasonal-naive baseline, peak metrics, and /models/ view (ADRs 0058, 0060, 0061)."""
 
 from contextlib import ExitStack
 from datetime import UTC, date, datetime, timedelta
@@ -83,8 +83,11 @@ class PureModelingUnitTests(SimpleTestCase):
                 fuel_wnd_lag_168h_mw=3000 + idx * 10,
                 ti_lag_168h_mw=-100 + idx,
                 temperature_c_lag_168h=15 + (idx % 10),
+                demand_lag_96h_mw=20200 + idx * 110,
+                temperature_c_lag_72h=17 + (idx % 8),
             )
             rows.append({
+                "interval_start_utc": dt,
                 "partition": "train",
                 "common_eligible": True,
                 "feature_values": feat,
@@ -102,12 +105,14 @@ class PureModelingUnitTests(SimpleTestCase):
             fuel_wnd_lag_168h_mw=1000000,
             ti_lag_168h_mw=500000,
             temperature_c_lag_168h=45,
+            demand_lag_96h_mw=9999999,
+            temperature_c_lag_72h=45,
         )
         mixed_rows = [
             *rows,
-            {"partition": "train", "common_eligible": False, "feature_values": outlier_feat, "target_demand_mw": 9999999},
-            {"partition": "validation", "common_eligible": True, "feature_values": outlier_feat, "target_demand_mw": 9999999},
-            {"partition": "holdout", "common_eligible": True, "feature_values": outlier_feat, "target_demand_mw": 9999999},
+            {"interval_start_utc": datetime(2025, 7, 2, 1, tzinfo=UTC), "partition": "train", "common_eligible": False, "feature_values": outlier_feat, "target_demand_mw": 9999999},
+            {"interval_start_utc": datetime(2025, 9, 10, 12, tzinfo=UTC), "partition": "validation", "common_eligible": True, "feature_values": outlier_feat, "target_demand_mw": 9999999},
+            {"interval_start_utc": datetime(2025, 11, 10, 12, tzinfo=UTC), "partition": "holdout", "common_eligible": True, "feature_values": outlier_feat, "target_demand_mw": 9999999},
         ]
 
         scaler_a, model_a, prep_a, coef_a = md.fit_authority_ols(rows)
@@ -115,14 +120,54 @@ class PureModelingUnitTests(SimpleTestCase):
         self.assertEqual(prep_a, prep_b)
         self.assertEqual(coef_a, coef_b)
 
-        # Back-transformed original-unit coefficients match standardized prediction on arbitrary row.
-        x_probe = av.feature_vector_tuple(rows[5]["feature_values"])
-        pred_scaled = float(model_a.predict(scaler_a.transform([x_probe]))[0])
-        pred_raw = float(Decimal(coef_a["original_unit_intercept"])) + sum(
-            float(Decimal(coef_a["original_unit_coefficients"][name])) * val
-            for name, val in zip(av.FEATURE_NAMES, x_probe)
-        )
-        self.assertAlmostEqual(pred_scaled, pred_raw, places=4)
+        # Multi-model fitter (OLS 17f, Ridge/Huber 15f, Quantile/HistGBR 18f) is equally isolated from val/holdout.
+        fitted_a, m_prep_a, m_coef_a = md.fit_authority_models(rows)
+        fitted_b, m_prep_b, m_coef_b = md.fit_authority_models(mixed_rows)
+        self.assertEqual(m_prep_a, m_prep_b)
+        self.assertEqual(m_coef_a, m_coef_b)
+        self.assertEqual(m_prep_a["ridge_cv"]["mode"], "time_series_split_5fold_mae")
+        self.assertEqual(m_prep_a["quantile_cv"]["mode"], "time_series_split_5fold_mae")
+
+        # Feature counts and annual harmonic omissions match ADR-0060/ADR-0061.
+        self.assertEqual(len(m_coef_a["models"]["ols_lagged"]["original_unit_coefficients"]), 17)
+        for comp in ("ridge_lagged", "huber_lagged"):
+            coefs = m_coef_a["models"][comp]["original_unit_coefficients"]
+            self.assertEqual(len(coefs), 15)
+            self.assertNotIn("annual_sin", coefs)
+            self.assertNotIn("annual_cos", coefs)
+        q_coefs = m_coef_a["models"]["quantile_delta_lagged"]["original_unit_coefficients"]
+        self.assertEqual(len(q_coefs), 18)
+        self.assertNotIn("annual_sin", q_coefs)
+        self.assertIn("demand_diff_96h_168h_mw", q_coefs)
+        self.assertEqual(len(m_coef_a["models"]["hist_gbr_delta_lagged"]["permutation_importance_mean_mae_mw"]), 18)
+
+        # Small-sample fallback (<12 train rows) still fits deterministically without CV errors.
+        _, small_prep, _ = md.fit_authority_models(rows[:8])
+        self.assertEqual(small_prep["ridge_cv"]["mode"], "default_small_sample")
+        self.assertEqual(small_prep["ridge_cv"]["selected_alpha"], md.RIDGE_DEFAULT_ALPHA)
+        self.assertEqual(small_prep["quantile_cv"]["mode"], "default_small_sample")
+        self.assertEqual(small_prep["quantile_cv"]["selected_alpha"], md.QUANTILE_DEFAULT_ALPHA)
+
+        # Back-transformed original-unit coefficients match standardized prediction on arbitrary row for all 4 linear models.
+        for comp, (comp_scaler, comp_model, comp_features, target_mode) in fitted_a.items():
+            x_probe = av.feature_vector_tuple(rows[5]["feature_values"], comp_features)
+            pred_raw_model = float(comp_model.predict(comp_scaler.transform([x_probe]))[0])
+            if comp == "hist_gbr_delta_lagged":
+                # Verify deterministic prediction for HistGBR across identical fits.
+                b_scaler, b_model, _, _ = fitted_b[comp]
+                self.assertEqual(pred_raw_model, float(b_model.predict(b_scaler.transform([x_probe]))[0]))
+                continue
+            comp_meta = m_coef_a["models"][comp]
+            if target_mode == "delta_168h":
+                # Implied raw-Dt coefficients equal demand_lag_168h_mw + delta prediction.
+                pred_expected = float(rows[5]["feature_values"]["demand_lag_168h_mw"]) + pred_raw_model
+            else:
+                pred_expected = pred_raw_model
+            pred_coef = float(Decimal(comp_meta["original_unit_intercept"])) + sum(
+                float(Decimal(comp_meta["original_unit_coefficients"][name])) * val
+                for name, val in zip(comp_features, x_probe)
+            )
+            self.assertAlmostEqual(pred_expected, pred_coef, places=4)
 
     def test_hourly_summary_handles_zero_denominator_wape_and_empty_mask(self):
         empty = md.summarize_hourly_predictions([])
@@ -536,14 +581,35 @@ class StudyModelingLifecycleAndViewTests(StudyModelingFixtureMixin, TransactionT
         self.assertTrue(all(r["reused"] for r in res2["runs"].values()))
         self.assertEqual(ModelRun.objects.count(), 3)
 
-        # Check MISO honest OLS loss is retained in results (periodic 168h cycle -> Naive beats OLS).
+        # Verify all 6 comparators were persisted identically on common-eligible evaluation rows.
         miso_run = ModelRun.objects.get(authority=self.authorities["MISO"])
-        self.assertIs(miso_run.results["partitions"]["holdout"]["ols_beats_seasonal_naive_hourly_mae"], False)
+        self.assertEqual(
+            set(Prediction.objects.filter(run=miso_run).values_list("comparator", flat=True).distinct()),
+            {
+                "ols_lagged",
+                "ridge_lagged",
+                "huber_lagged",
+                "quantile_delta_lagged",
+                "hist_gbr_delta_lagged",
+                "seasonal_naive_168h",
+            },
+        )
+        miso_eval_common = AvailabilityCheck.objects.filter(
+            run=miso_run, partition__in=("validation", "holdout"), common_eligible=True,
+        ).count()
+        self.assertEqual(Prediction.objects.filter(run=miso_run).count(), 6 * miso_eval_common)
 
-        # Check SWPP 3-way intersection dropped 1 hour for missing DF.
+        # Check MISO honest OLS loss is retained in results (periodic 168h cycle -> Naive beats OLS).
+        self.assertIs(miso_run.results["partitions"]["holdout"]["ols_beats_seasonal_naive_hourly_mae"], False)
+        self.assertIs(
+            miso_run.results["partitions"]["holdout"]["vs_seasonal_naive"]["ols_lagged"]["beats_seasonal_naive_hourly_mae"],
+            False,
+        )
+
+        # Check SWPP 7-way intersection dropped 1 hour for missing DF.
         swpp_run = ModelRun.objects.get(authority=self.authorities["SWPP"])
         self.assertEqual(
-            swpp_run.results["partitions"]["holdout"]["archived_df_three_way_intersection"]["dropped_common_hours_missing_df"],
+            swpp_run.results["partitions"]["holdout"]["archived_df_intersection"]["dropped_common_hours_missing_df"],
             1,
         )
 
@@ -554,7 +620,7 @@ class StudyModelingLifecycleAndViewTests(StudyModelingFixtureMixin, TransactionT
             self.assertEqual(fast_statuses[code][1], "verified")
             self.assertEqual(live_statuses[code][1], "verified")
 
-        # HTTP 200 on /models/ with SqlWriteBlocker, honest loss label, and required caveats.
+        # HTTP 200 on /models/ with SqlWriteBlocker, 6-comparator headers, and required caveats.
         with _forbid_modeling_preparation(), patch(
             "gridforecast.modeling.current_study_modeling_runs",
             side_effect=lambda *args, **kwargs: orig_current(*args, **self._current_kwargs()),
@@ -567,8 +633,14 @@ class StudyModelingLifecycleAndViewTests(StudyModelingFixtureMixin, TransactionT
             self.assertEqual(resp_head.status_code, 200)
             self.assertEqual(blocker.writes, [])
             self.assertContains(resp_200, md.EXPERIMENT_DISPLAY_LABEL)
-            self.assertContains(resp_200, "Seasonal-naive lower MAE (OLS lost)")
+            self.assertContains(resp_200, "Ridge MAE (MW)")
+            self.assertContains(resp_200, "Huber MAE (MW)")
+            self.assertContains(resp_200, "Quantile &Delta;D MAE (MW)")
+            self.assertContains(resp_200, "HistGBR &Delta;D MAE (MW)")
+            self.assertContains(resp_200, "Permutation Feature Importances")
+            self.assertContains(resp_200, "— (omitted)")
             self.assertContains(resp_200, "Complete-local-day peak errors")
+            self.assertContains(resp_200, "Separately qualified 7-way intersection")
             self.assertEqual(self.client.post(reverse("study-models")).status_code, 405)
 
         # Appending a new SelectionDecision makes SWPP stale.
@@ -599,7 +671,12 @@ class StudyModelingLifecycleAndViewTests(StudyModelingFixtureMixin, TransactionT
             content = md.render_model_evaluation_markdown(runs)
             md_path.write_text(content, encoding="utf-8")
             self.assertIn(md.EXPERIMENT_DISPLAY_LABEL, content)
-            self.assertIn("Seasonal-naive lower MAE (OLS lost)", content)
+            self.assertIn("Ridge MAE", content)
+            self.assertIn("Huber MAE", content)
+            self.assertIn("Quantile ΔD MAE", content)
+            self.assertIn("HistGBR ΔD MAE", content)
+            self.assertIn("HistGBR ΔD (18f) Training Permutation Feature Importances", content)
+            self.assertIn("— (omitted)", content)
 
             # Matching file succeeds without --overwrite; differing file fails without --overwrite.
             md_path.write_text("stale content", encoding="utf-8")

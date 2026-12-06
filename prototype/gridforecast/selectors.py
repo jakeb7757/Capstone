@@ -11,7 +11,7 @@ from django.db import transaction
 from django.urls import reverse
 
 from gridforecast import modeling, reliability, study_reliability
-from gridforecast.availability import FEATURE_NAMES
+from gridforecast.availability import CLOSER_LAG_FEATURE_NAMES, FEATURE_NAMES
 from gridforecast.charts import ALLOWED_CHARTS
 from gridforecast.ingestion.eia_csv import SCOPE
 from gridforecast.ingestion.eia_study import AUTHORITIES
@@ -917,14 +917,14 @@ def _study_models_unavailable(statuses):
 
 @transaction.atomic
 def study_models_page():
-    """Read-only selector for persisted Phase 4 OLS vs. seasonal-naive evaluation (/models/)."""
+    """Read-only selector for persisted Phase 4 six-comparator evaluation (/models/)."""
     statuses = modeling.current_study_modeling_runs(verify_live_inputs=False)
     if any(run is None for run, _ in statuses.values()):
         return _study_models_unavailable(statuses)
 
     runs_by_auth = {code: statuses[code][0] for code in AUTHORITIES}
     headline_rows = []
-    three_way_rows = []
+    seven_way_rows = []
     funnel_rows = []
     failed_gates = []
     provenance_runs = []
@@ -932,6 +932,9 @@ def study_models_page():
     for code in AUTHORITIES:
         run = runs_by_auth[code]
         res = run.results
+        models_coef = run.coefficients["models"]
+        ridge_cv = run.preprocessing["ridge_cv"]
+        quant_cv = run.preprocessing["quantile_cv"]
         provenance_runs.append({
             "authority": code,
             "authority_label": AUTHORITY_LABELS[code],
@@ -946,22 +949,47 @@ def study_models_page():
             "prediction_row_count": res["prediction_row_count"],
             "training_fit_count": res["training_fit"]["ols_lagged"]["count"],
             "training_ols_mae": _fmt_decimal_str(res["training_fit"]["ols_lagged"]["mae_mw"]),
+            "training_ridge_mae": _fmt_decimal_str(res["training_fit"]["ridge_lagged"]["mae_mw"]),
+            "training_huber_mae": _fmt_decimal_str(res["training_fit"]["huber_lagged"]["mae_mw"]),
+            "training_quantile_mae": _fmt_decimal_str(res["training_fit"]["quantile_delta_lagged"]["mae_mw"]),
+            "training_gbr_mae": _fmt_decimal_str(res["training_fit"]["hist_gbr_delta_lagged"]["mae_mw"]),
             "training_naive_mae": _fmt_decimal_str(res["training_fit"]["seasonal_naive_168h"]["mae_mw"]),
+            "ridge_alpha": models_coef["ridge_lagged"]["selected_alpha"],
+            "ridge_cv_mode": ridge_cv["mode"],
+            "huber_epsilon": models_coef["huber_lagged"]["epsilon"],
+            "huber_alpha": models_coef["huber_lagged"]["alpha"],
+            "huber_sigma": _fmt_decimal_str(models_coef["huber_lagged"]["scale_sigma"]),
+            "huber_n_iter": models_coef["huber_lagged"]["n_iter"],
+            "quantile_alpha": models_coef["quantile_delta_lagged"]["selected_alpha"],
+            "quantile_cv_mode": quant_cv["mode"],
+            "gbr_n_iter": models_coef["hist_gbr_delta_lagged"]["n_iter"],
+            "gbr_min_leaf": models_coef["hist_gbr_delta_lagged"]["min_samples_leaf"],
         })
 
         for part in ("validation", "holdout"):
             pdata = res["partitions"][part]
-            ols = pdata["hourly_common_sample"]["ols_lagged"]
-            naive = pdata["hourly_common_sample"]["seasonal_naive_168h"]
-            beats = pdata["ols_beats_seasonal_naive_hourly_mae"]
-            outcome = (
-                "OLS lower MAE" if beats is True
-                else "Seasonal-naive lower MAE (OLS lost)" if beats is False
-                else "Tie / Unavailable"
+            hc = pdata["hourly_common_sample"]
+            ols = hc["ols_lagged"]
+            ridge = hc["ridge_lagged"]
+            huber = hc["huber_lagged"]
+            quant = hc["quantile_delta_lagged"]
+            gbr = hc["hist_gbr_delta_lagged"]
+            naive = hc["seasonal_naive_168h"]
+            vs = pdata["vs_seasonal_naive"]
+            best = pdata.get("best_comparator")
+            any_beats = any(
+                vs[comp]["beats_seasonal_naive_hourly_mae"] is True
+                for comp in modeling.PARAMETRIC_COMPARATORS
             )
+            if best is None:
+                outcome = "Tie / Unavailable"
+            elif best == "seasonal_naive_168h":
+                outcome = "Seasonal-naive (168h) lowest MAE"
+            else:
+                outcome = f"{modeling.COMPARATOR_DISPLAY_NAMES.get(best, best)} lowest MAE"
+
             pk = pdata["complete_local_day_peaks"]
-            ols_pk = pk["comparators"]["ols_lagged"]
-            naive_pk = pk["comparators"]["seasonal_naive_168h"]
+            pk_c = pk["comparators"]
             headline_rows.append({
                 "authority": code,
                 "authority_label": AUTHORITY_LABELS[code],
@@ -970,37 +998,73 @@ def study_models_page():
                 "ols_mae": _fmt_decimal_str(ols["mae_mw"]),
                 "ols_bias": _fmt_decimal_str(ols["bias_mw"]),
                 "ols_wape": _fmt_decimal_str(ols["wape_percent"]),
-                "ols_wape_reason": ols["wape_reason"],
+                "ols_minus_naive_mae": _fmt_decimal_str(vs["ols_lagged"]["minus_naive_mae_mw"]),
+                "ridge_mae": _fmt_decimal_str(ridge["mae_mw"]),
+                "ridge_bias": _fmt_decimal_str(ridge["bias_mw"]),
+                "ridge_wape": _fmt_decimal_str(ridge["wape_percent"]),
+                "ridge_minus_naive_mae": _fmt_decimal_str(vs["ridge_lagged"]["minus_naive_mae_mw"]),
+                "huber_mae": _fmt_decimal_str(huber["mae_mw"]),
+                "huber_bias": _fmt_decimal_str(huber["bias_mw"]),
+                "huber_wape": _fmt_decimal_str(huber["wape_percent"]),
+                "huber_minus_naive_mae": _fmt_decimal_str(vs["huber_lagged"]["minus_naive_mae_mw"]),
+                "quantile_mae": _fmt_decimal_str(quant["mae_mw"]),
+                "quantile_bias": _fmt_decimal_str(quant["bias_mw"]),
+                "quantile_wape": _fmt_decimal_str(quant["wape_percent"]),
+                "quantile_minus_naive_mae": _fmt_decimal_str(vs["quantile_delta_lagged"]["minus_naive_mae_mw"]),
+                "gbr_mae": _fmt_decimal_str(gbr["mae_mw"]),
+                "gbr_bias": _fmt_decimal_str(gbr["bias_mw"]),
+                "gbr_wape": _fmt_decimal_str(gbr["wape_percent"]),
+                "gbr_minus_naive_mae": _fmt_decimal_str(vs["hist_gbr_delta_lagged"]["minus_naive_mae_mw"]),
                 "naive_mae": _fmt_decimal_str(naive["mae_mw"]),
                 "naive_bias": _fmt_decimal_str(naive["bias_mw"]),
                 "naive_wape": _fmt_decimal_str(naive["wape_percent"]),
-                "ols_minus_naive_mae": _fmt_decimal_str(pdata["ols_minus_naive_mae_mw"]),
-                "ols_beats_naive": beats,
+                "best_comparator": best,
+                "any_parametric_beats_naive": any_beats,
                 "outcome": outcome,
                 "peak_expected_days": pk["expected_local_days"],
                 "peak_eligible_days": pk["eligible_days"],
                 "peak_excluded_days": pk["excluded_days"],
-                "ols_peak_mag_mae": _fmt_decimal_str(ols_pk["mean_peak_magnitude_error_mw"]),
-                "naive_peak_mag_mae": _fmt_decimal_str(naive_pk["mean_peak_magnitude_error_mw"]),
-                "ols_at_peak_err": _fmt_decimal_str(ols_pk["mean_error_at_actual_peak_mw"]),
-                "naive_at_peak_err": _fmt_decimal_str(naive_pk["mean_error_at_actual_peak_mw"]),
-                "ols_timing_err": _fmt_decimal_str(ols_pk["mean_peak_timing_error_hours"]),
-                "naive_timing_err": _fmt_decimal_str(naive_pk["mean_peak_timing_error_hours"]),
+                "ols_peak_mag_mae": _fmt_decimal_str(pk_c["ols_lagged"]["mean_peak_magnitude_error_mw"]),
+                "ridge_peak_mag_mae": _fmt_decimal_str(pk_c["ridge_lagged"]["mean_peak_magnitude_error_mw"]),
+                "huber_peak_mag_mae": _fmt_decimal_str(pk_c["huber_lagged"]["mean_peak_magnitude_error_mw"]),
+                "quantile_peak_mag_mae": _fmt_decimal_str(pk_c["quantile_delta_lagged"]["mean_peak_magnitude_error_mw"]),
+                "gbr_peak_mag_mae": _fmt_decimal_str(pk_c["hist_gbr_delta_lagged"]["mean_peak_magnitude_error_mw"]),
+                "naive_peak_mag_mae": _fmt_decimal_str(pk_c["seasonal_naive_168h"]["mean_peak_magnitude_error_mw"]),
+                "ols_at_peak_err": _fmt_decimal_str(pk_c["ols_lagged"]["mean_error_at_actual_peak_mw"]),
+                "ridge_at_peak_err": _fmt_decimal_str(pk_c["ridge_lagged"]["mean_error_at_actual_peak_mw"]),
+                "huber_at_peak_err": _fmt_decimal_str(pk_c["huber_lagged"]["mean_error_at_actual_peak_mw"]),
+                "quantile_at_peak_err": _fmt_decimal_str(pk_c["quantile_delta_lagged"]["mean_error_at_actual_peak_mw"]),
+                "gbr_at_peak_err": _fmt_decimal_str(pk_c["hist_gbr_delta_lagged"]["mean_error_at_actual_peak_mw"]),
+                "naive_at_peak_err": _fmt_decimal_str(pk_c["seasonal_naive_168h"]["mean_error_at_actual_peak_mw"]),
+                "ols_timing_err": _fmt_decimal_str(pk_c["ols_lagged"]["mean_peak_timing_error_hours"]),
+                "ridge_timing_err": _fmt_decimal_str(pk_c["ridge_lagged"]["mean_peak_timing_error_hours"]),
+                "huber_timing_err": _fmt_decimal_str(pk_c["huber_lagged"]["mean_peak_timing_error_hours"]),
+                "quantile_timing_err": _fmt_decimal_str(pk_c["quantile_delta_lagged"]["mean_peak_timing_error_hours"]),
+                "gbr_timing_err": _fmt_decimal_str(pk_c["hist_gbr_delta_lagged"]["mean_peak_timing_error_hours"]),
+                "naive_timing_err": _fmt_decimal_str(pk_c["seasonal_naive_168h"]["mean_peak_timing_error_hours"]),
             })
 
-            tw = pdata["archived_df_three_way_intersection"]
-            h3 = tw["hourly"]
-            three_way_rows.append({
+            iw = pdata["archived_df_intersection"]
+            h7 = iw["hourly"]
+            seven_way_rows.append({
                 "authority": code,
                 "partition": part.title(),
-                "count": h3["ols_lagged"]["count"],
-                "dropped_missing_df": tw["dropped_common_hours_missing_df"],
-                "ols_mae": _fmt_decimal_str(h3["ols_lagged"]["mae_mw"]),
-                "naive_mae": _fmt_decimal_str(h3["seasonal_naive_168h"]["mae_mw"]),
-                "df_mae": _fmt_decimal_str(h3["archived_df"]["mae_mw"]),
-                "ols_wape": _fmt_decimal_str(h3["ols_lagged"]["wape_percent"]),
-                "naive_wape": _fmt_decimal_str(h3["seasonal_naive_168h"]["wape_percent"]),
-                "df_wape": _fmt_decimal_str(h3["archived_df"]["wape_percent"]),
+                "count": h7["ols_lagged"]["count"],
+                "dropped_missing_df": iw["dropped_common_hours_missing_df"],
+                "ols_mae": _fmt_decimal_str(h7["ols_lagged"]["mae_mw"]),
+                "ridge_mae": _fmt_decimal_str(h7["ridge_lagged"]["mae_mw"]),
+                "huber_mae": _fmt_decimal_str(h7["huber_lagged"]["mae_mw"]),
+                "quantile_mae": _fmt_decimal_str(h7["quantile_delta_lagged"]["mae_mw"]),
+                "gbr_mae": _fmt_decimal_str(h7["hist_gbr_delta_lagged"]["mae_mw"]),
+                "naive_mae": _fmt_decimal_str(h7["seasonal_naive_168h"]["mae_mw"]),
+                "df_mae": _fmt_decimal_str(h7["archived_df"]["mae_mw"]),
+                "ols_wape": _fmt_decimal_str(h7["ols_lagged"]["wape_percent"]),
+                "ridge_wape": _fmt_decimal_str(h7["ridge_lagged"]["wape_percent"]),
+                "huber_wape": _fmt_decimal_str(h7["huber_lagged"]["wape_percent"]),
+                "quantile_wape": _fmt_decimal_str(h7["quantile_delta_lagged"]["wape_percent"]),
+                "gbr_wape": _fmt_decimal_str(h7["hist_gbr_delta_lagged"]["wape_percent"]),
+                "naive_wape": _fmt_decimal_str(h7["seasonal_naive_168h"]["wape_percent"]),
+                "df_wape": _fmt_decimal_str(h7["archived_df"]["wape_percent"]),
             })
 
         loss_by_part = res["sample_loss_summary"]["by_partition"]
@@ -1056,30 +1120,48 @@ def study_models_page():
             ],
         })
 
-    coefficient_rows = [
+    parameter_rows = [
         {
             "name": "(Intercept)",
-            "values": [runs_by_auth[c].coefficients["original_unit_intercept"] for c in AUTHORITIES],
-            "std_values": [runs_by_auth[c].coefficients["standardized_intercept"] for c in AUTHORITIES],
+            "values": [
+                runs_by_auth[c].coefficients["models"][comp]["original_unit_intercept"]
+                for c in AUTHORITIES
+                for comp in modeling.LINEAR_PARAMETER_COMPARATORS
+            ],
         }
     ]
-    for feat in FEATURE_NAMES:
-        coefficient_rows.append({
+    for feat in modeling.ALL_PARAMETER_FEATURES:
+        parameter_rows.append({
             "name": feat,
-            "values": [runs_by_auth[c].coefficients["original_unit_coefficients"][feat] for c in AUTHORITIES],
-            "std_values": [runs_by_auth[c].coefficients["standardized_coefficients"][feat] for c in AUTHORITIES],
+            "values": [
+                runs_by_auth[c].coefficients["models"][comp]["original_unit_coefficients"].get(
+                    feat, "— (omitted)"
+                )
+                for c in AUTHORITIES
+                for comp in modeling.LINEAR_PARAMETER_COMPARATORS
+            ],
         })
+
+    gbr_importance_rows = []
+    for feat in CLOSER_LAG_FEATURE_NAMES:
+        vals = []
+        for code in AUTHORITIES:
+            gbr_meta = runs_by_auth[code].coefficients["models"]["hist_gbr_delta_lagged"]
+            vals.append(_fmt_decimal_str(gbr_meta["permutation_importance_mean_mae_mw"].get(feat)))
+            vals.append(_fmt_decimal_str(gbr_meta["permutation_importance_std_mae_mw"].get(feat)))
+        gbr_importance_rows.append({"name": feat, "values": vals})
 
     return {
         "status": 200,
         "available": True,
         "experiment_label": modeling.EXPERIMENT_DISPLAY_LABEL,
         "headline_rows": headline_rows,
-        "three_way_rows": three_way_rows,
+        "seven_way_rows": seven_way_rows,
         "funnel_rows": funnel_rows,
         "monthly_gate_rows": monthly_gate_rows,
         "failed_gates": failed_gates,
-        "coefficient_rows": coefficient_rows,
+        "parameter_rows": parameter_rows,
+        "gbr_importance_rows": gbr_importance_rows,
         "provenance_runs": provenance_runs,
         "caveats": list(modeling.MODELING_CAVEATS),
     }
