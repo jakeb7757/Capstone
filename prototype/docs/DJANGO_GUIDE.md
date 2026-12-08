@@ -20,8 +20,8 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | [config/wsgi.py](../config/wsgi.py), [config/asgi.py](../config/asgi.py) | Standard WSGI/ASGI application entry points. |
 | [gridforecast/apps.py](../gridforecast/apps.py) | Declares `GridforecastConfig` (`name = "gridforecast"`). |
 | [gridforecast/models/](../gridforecast/models/) | All `30` domain models, re-exported through [models/__init__.py](../gridforecast/models/__init__.py) for Django discovery. |
-| [gridforecast/migrations/](../gridforecast/migrations/) | Versioned schema migrations `0001_initial` through `0022_modeling_residual_and_closer_lag_comparators`. |
-| [gridforecast/ingestion/](../gridforecast/ingestion/) | Frozen package builders/verifiers, EIA CSV/workbook & NOAA PSV readers, provenance identity hashing, whole-MW and tenths-Celsius parsers, and importers. |
+| [gridforecast/migrations/](../gridforecast/migrations/) | Versioned schema migrations `0001_initial` through `0023_eia_api_source_value_fields`. |
+| [gridforecast/ingestion/](../gridforecast/ingestion/) | Frozen package builders/verifiers, EIA CSV/workbook & NOAA PSV readers, opt-in EIA API v2 / NOAA HTTP fetch-to-cache and offline importers (`http_client.py`, `eia_api.py`, `noaa_http.py`), provenance identity hashing, whole-MW and tenths-Celsius parsers, and importers. |
 | [gridforecast/selection.py](../gridforecast/selection.py), [study_demand_selection.py](../gridforecast/study_demand_selection.py) | Explicit revision-selection ledger (`evidence_snapshot`, `record_decision`, `current_selection`) and streaming 5-state EIA study selection. |
 | [gridforecast/weather_selection.py](../gridforecast/weather_selection.py), [weather_proxies.py](../gridforecast/weather_proxies.py) | Weather QC diagnostics, station-hour selection ledger, streaming NOAA study selection, versioned proxy definitions, and exact rational Celsius proxy graphs. |
 | [gridforecast/quality.py](../gridforecast/quality.py) | Read-only ADR-0009 annual/monthly coverage gates, `>24h` contiguous gap inventory, `D - (NG - TI)` accounting residuals, partial fuel/bilateral sums, and backup-station sensitivity. |
@@ -31,8 +31,8 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | [gridforecast/charts.py](../gridforecast/charts.py) | Server-rendered Matplotlib `Agg` PNG chart builders (`monthly_error`, `diurnal_profile`, `temp_regime`) with zero client-side JS libraries. |
 | [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only `@require_safe` views and selector functions enforcing strict `400`/`404`/`503` behavior. |
 | [gridforecast/templates/gridforecast/](../gridforecast/templates/gridforecast/) | Server-rendered HTML templates: `base_study.html`, `study_dashboard.html`, `hour_trace.html`, and `study_models.html`. |
-| [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom `BaseCommand` CLI wrappers delegating to service modules (`19` study commands). |
-| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`333` tests total across `23` modules). |
+| [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom `BaseCommand` CLI wrappers delegating to service modules (`19` study commands + `4` opt-in API fetch/import commands). |
+| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`345` tests total across `25` modules). |
 | [reports/](../reports/), [data/](../data/) | Committed study reports (`ingestion_summary.md`, `model_evaluation.md`), frozen `eia-2025` / `noaa-2025` packages, and `review_approvals.json`. |
 
 Both `db.study.sqlite3` and `db.sqlite3` are generated locally and gitignored. Views and templates never import sources, approve observations, or fit models.
@@ -75,13 +75,13 @@ All observation keys use canonical UTC interval starts. SWPP and ERCO distinguis
 
 ### Migrations
 
-Migrations `0001_initial` through `0022_modeling_residual_and_closer_lag_comparators` manage schema only and seed zero domain rows:
+Migrations `0001_initial` through `0023_eia_api_source_value_fields` manage schema only and seed zero domain rows:
 
 - `0001`–`0003`: Authority/hour spine, provenance, `D`/`DF` candidates, `QualityIssue`, `SelectionDecision`.
 - `0004`–`0007`: Weather stations/reports, `temperature_tenths_c`, weather review ledger, and proxy graph tables.
 - `0008`: Slice/study `AnalysisRun` table.
 - `0009`–`0017`: Aggregate generation, 16 fuel series, total/bilateral interchange, matching `SelectionDecision` pointers, and `0017_weather_proxy_erco_constraints` (4-primary ERCO proxy bounds).
-- `0018`–`0022`: Indexed `AnalysisHour` (`0018_analysis_hour`), Phase 4 `ModelRun`/`AvailabilityCheck`/`Prediction` (`0019_modeling`), Phase 5 `PreparationState` (`0020_preparation_state`), 4-comparator `Prediction.comparator` choices/constraint (`0021_modeling_ridge_huber_comparators`), and 6-comparator residual/closer-lag choices/constraint (`0022_modeling_residual_and_closer_lag_comparators`).
+- `0018`–`0023`: Indexed `AnalysisHour` (`0018_analysis_hour`), Phase 4 `ModelRun`/`AvailabilityCheck`/`Prediction` (`0019_modeling`), Phase 5 `PreparationState` (`0020_preparation_state`), 4-comparator `Prediction.comparator` choices/constraint (`0021_modeling_ridge_huber_comparators`), 6-comparator residual/closer-lag choices/constraint (`0022_modeling_residual_and_closer_lag_comparators`), and `"value"` `source_value_field` choices/constraints for EIA API v2 (`0023_eia_api_source_value_fields`).
 
 Use `makemigrations` after model edits, `sqlmigrate gridforecast <num>` to inspect DDL, `migrate --noinput` to apply, and `showmigrations gridforecast` to inspect state.
 
@@ -127,6 +127,8 @@ Each `Command(BaseCommand)` in `gridforecast/management/commands/` parses argume
 | `generate_study_quality_report` | `evaluate_study_quality()` + `render_ingestion_summary_markdown()` ([quality.py](../gridforecast/quality.py)) writes read-only ADR-0009 audit to [reports/ingestion_summary.md](../reports/ingestion_summary.md). |
 | `analyze_study_reliability` | `build_study_reliability()` / `current_study_reliability_runs()` ([study_reliability.py](../gridforecast/study_reliability.py)) persists/verifies `AnalysisRun` + `26,280` `AnalysisHour` rows. |
 | `run_study_modeling` | `build_study_modeling()`, `current_study_modeling_runs()`, `render_model_evaluation_markdown()` ([modeling.py](../gridforecast/modeling.py)) persists/verifies Phase 4 runs and writes [reports/model_evaluation.md](../reports/model_evaluation.md). |
+| `fetch_eia_api`, `import_eia_api` | Opt-in EIA API v2 fetch-to-cache (`EIA_API_KEY`) and deterministic offline non-selecting import ([eia_api.py](../gridforecast/ingestion/eia_api.py)). |
+| `fetch_noaa_ghcnh`, `import_noaa_api` | Opt-in NOAA NCEI GHCNh/HOMR HTTPS fetch-to-cache and deterministic offline non-selecting import ([noaa_http.py](../gridforecast/ingestion/noaa_http.py)). |
 
 ### Ingestion, provenance, and idempotent replay
 

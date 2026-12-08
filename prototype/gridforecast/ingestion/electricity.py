@@ -64,8 +64,8 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
         SeriesDefinition, SourceRecord, TotalInterchangeObservation,
     )
     from gridforecast.models.electricity import (
-        AGGREGATE_GENERATION_SOURCE_FIELDS, FUEL_GENERATION_SOURCE_FIELDS, TOTAL_INTERCHANGE_SOURCE_FIELDS,
-        _validate_bilateral_source,
+        AGGREGATE_GENERATION_SOURCE_FIELDS, EIA_API_VALUE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
+        TOTAL_INTERCHANGE_SOURCE_FIELDS, _validate_bilateral_source,
     )
     from gridforecast.selection import candidate_model
 
@@ -88,7 +88,10 @@ def register_candidate(*, series, authority_hour, source_record, source_value_fi
             raise ValidationError({"source_value_field": "Identify a reported aggregate generation field."})
         model = AggregateGenerationObservation
     elif series.family == SeriesDefinition.Family.FUEL_GENERATION:
-        if source_value_field not in FUEL_GENERATION_SOURCE_FIELDS[series.product]:
+        if (
+            source_value_field not in FUEL_GENERATION_SOURCE_FIELDS[series.product]
+            and source_value_field != EIA_API_VALUE_FIELD
+        ):
             raise ValidationError({"source_value_field": "Identify a reported field for this fuel product."})
         model = FuelGenerationObservation
     elif series.family == SeriesDefinition.Family.TOTAL_INTERCHANGE:

@@ -10,8 +10,9 @@ from .authorities import Authority, AuthorityHour
 from .provenance import SourceRecord, _reject_evidence_changes, _require_text
 
 
-AGGREGATE_GENERATION_SOURCE_FIELDS = ("Net Generation (MW)", "Net generation")
-TOTAL_INTERCHANGE_SOURCE_FIELDS = ("Total Interchange (MW)", "Total interchange")
+EIA_API_VALUE_FIELD = "value"
+AGGREGATE_GENERATION_SOURCE_FIELDS = ("Net Generation (MW)", "Net generation", EIA_API_VALUE_FIELD)
+TOTAL_INTERCHANGE_SOURCE_FIELDS = ("Total Interchange (MW)", "Total interchange", EIA_API_VALUE_FIELD)
 BILATERAL_INTERCHANGE_FIELD = "Interchange (MW)"
 BILATERAL_COUNTERPARTY_FIELD = "Directly Interconnected Balancing Authority"
 FUEL_GENERATION_SOURCE_FIELDS = {
@@ -36,8 +37,9 @@ FUEL_GENERATION_SOURCE_FIELDS = {
     )
 }
 FUEL_GENERATION_PRODUCTS = tuple(FUEL_GENERATION_SOURCE_FIELDS)
-FUEL_GENERATION_REPORTED_FIELDS = tuple(
-    field for fields in FUEL_GENERATION_SOURCE_FIELDS.values() for field in fields
+FUEL_GENERATION_REPORTED_FIELDS = (
+    *(field for fields in FUEL_GENERATION_SOURCE_FIELDS.values() for field in fields),
+    EIA_API_VALUE_FIELD,
 )
 
 
@@ -125,6 +127,34 @@ def _validate_key(series_id, authority_hour_id, errors):
     return series, hour
 
 
+def _parse_eia_api_interval_start(label):
+    """Parse EIA API v2 UTC hour-ending period (YYYY-MM-DDTHH) to interval start."""
+    match = re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2})", label) if isinstance(label, str) else None
+    if match is None:
+        return None
+    year, month, day, hour = map(int, match.groups())
+    if not 0 <= hour <= 23:
+        return None
+    try:
+        return datetime(year, month, day, hour, tzinfo=UTC) - timedelta(hours=1)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _validate_eia_api_nonbilateral_source(series, hour, payload, errors):
+    if payload.get("respondent") != series.authority.code:
+        errors["source_record"] = "The reporting authority in the source must match the series."
+    if series.family == SeriesDefinition.Family.FUEL_GENERATION:
+        expected_fuel = series.product.removeprefix("FUEL_")
+        if payload.get("fueltype") != expected_fuel:
+            errors["source_record"] = "The reported fuel type in the source must match the series."
+    elif payload.get("type") != series.product:
+        errors["source_record"] = "The reported series type in the source must match the series."
+    start = _parse_eia_api_interval_start(payload.get("period"))
+    if hour is not None and start != hour.interval_start_utc:
+        errors.setdefault("authority_hour", "The source's UTC hour ending must map to the linked hour.")
+
+
 def _validate_bilateral_source(series, hour, source, field, errors):
     from gridforecast.ingestion.eia_csv import EIAInputError, interval_start
     from gridforecast.ingestion.eia_workbook import workbook_interval_start
@@ -141,6 +171,12 @@ def _validate_bilateral_source(series, hour, source, field, errors):
             start = interval_start(payload.get("UTC Time at End of Hour"))
         except EIAInputError:
             pass  # The unmatched hour below reports invalid or unsupported dates.
+    elif any(key in payload for key in ("fromba", "toba")):
+        reporter = payload.get("fromba")
+        expected_field = EIA_API_VALUE_FIELD
+        if payload.get("toba") != series.counterparty_code:
+            errors["source_record"] = "The reported counterparty must match the series."
+        start = _parse_eia_api_interval_start(payload.get("period"))
     else:
         reporter = payload.get("BA")
         expected_field = series.counterparty_code
@@ -179,6 +215,7 @@ def _validate_observation(instance, family, *, source_fields_by_product=None):
             errors["series"] = "Candidate model must match the series family."
         elif (
             source_fields_by_product is not None
+            and instance.source_value_field != EIA_API_VALUE_FIELD
             and instance.source_value_field not in source_fields_by_product.get(series.product, ())
         ):
             errors["source_value_field"] = "Use a reported source field for the series product."
@@ -186,11 +223,11 @@ def _validate_observation(instance, family, *, source_fields_by_product=None):
     record = SourceRecord.objects.select_related("import_run").filter(pk=instance.source_record_id).first()
     if record is not None:
         payload = record.raw_payload
-        if (
-            family == SeriesDefinition.Family.BILATERAL_INTERCHANGE
-            and series is not None and series.family == family and isinstance(payload, dict)
-        ):
-            _validate_bilateral_source(series, hour, record, instance.source_value_field, errors)
+        if series is not None and series.family == family and isinstance(payload, dict):
+            if family == SeriesDefinition.Family.BILATERAL_INTERCHANGE:
+                _validate_bilateral_source(series, hour, record, instance.source_value_field, errors)
+            elif instance.source_value_field == EIA_API_VALUE_FIELD:
+                _validate_eia_api_nonbilateral_source(series, hour, payload, errors)
         if not isinstance(payload, dict) or instance.source_value_field not in payload:
             errors["source_value_field"] = "Identify an existing named field in the raw record."
         else:

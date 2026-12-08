@@ -1,11 +1,12 @@
 .DS_Store
 ~$*.xlsx
 
-# GridForecast's generated local runtime artifacts (ADR-0014).
+# GridForecast's generated local runtime artifacts (ADR-0014, ADR-0063).
 /prototype/.venv/
 /prototype/**/__pycache__/
 /prototype/**/*.py[cod]
 /prototype/.pytest_cache/
+/prototype/data/api_cache/
 /prototype/*.sqlite3
 /prototype/*.sqlite3-*
 /prototype/*.sqlite3.*

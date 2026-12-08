@@ -21,7 +21,7 @@ from gridforecast.models import (
     SourceRecord, TotalInterchangeObservation,
 )
 from gridforecast.models.electricity import (
-    BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
+    BILATERAL_COUNTERPARTY_FIELD, BILATERAL_INTERCHANGE_FIELD, EIA_API_VALUE_FIELD, FUEL_GENERATION_SOURCE_FIELDS,
 )
 
 
@@ -1123,3 +1123,102 @@ class BilateralInterchangeTests(ElectricityFixtures):
             with self.assertRaises(ValidationError) as error:
                 bad.full_clean()
             self.assertIn("authority_hour", error.exception.message_dict)
+
+
+class EIAApiSourceFieldTests(ElectricityFixtures):
+    """Verify Migration 0023 'value' source field and EIA API v2 candidate validators."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.ng_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="aggregate_generation", product="NG", units="MW", description="API NG",
+        )
+        cls.fuel_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="fuel_generation", product="FUEL_WND", units="MW", description="API WND",
+        )
+        cls.ti_series = SeriesDefinition.objects.create(
+            authority=cls.swpp, family="total_interchange", product="TI", units="MW", description="API TI",
+        )
+        cls.bi_series = SeriesDefinition.objects.create(
+            authority=cls.swpp,
+            family="bilateral_interchange",
+            product="BI",
+            counterparty_code="MISO",
+            units="MW",
+            description="API BI",
+        )
+
+    def _api_record(self, payload):
+        return self.make_record(extra=payload)
+
+    def test_accepts_authentic_eia_api_v2_payloads_across_all_six_families(self):
+        # self.hour is 2025-11-02T06:00Z, so UTC hour-ending period is 2025-11-02T07.
+        period = "2025-11-02T07"
+        cases = [
+            (self.demand_series, {"period": period, "respondent": "SWPP", "type": "D", "value": "31200"}),
+            (self.forecast_series, {"period": period, "respondent": "SWPP", "type": "DF", "value": "31050"}),
+            (self.ng_series, {"period": period, "respondent": "SWPP", "type": "NG", "value": "30800"}),
+            (self.fuel_series, {"period": period, "respondent": "SWPP", "fueltype": "WND", "value": "11400"}),
+            (self.ti_series, {"period": period, "respondent": "SWPP", "type": "TI", "value": "-400"}),
+            (self.bi_series, {"period": period, "fromba": "SWPP", "toba": "MISO", "value": "-157"}),
+        ]
+        for series, payload in cases:
+            with self.subTest(family=series.family, product=series.product):
+                record = SourceRecord.objects.create(
+                    import_run=self.import_run,
+                    locator=f"api:{series.family}:{series.product}",
+                    raw_payload=payload,
+                    original_locator={"kind": "synthetic-api"},
+                )
+                candidate = register_candidate(
+                    series=series,
+                    authority_hour=self.hour,
+                    source_record=record,
+                    source_value_field=EIA_API_VALUE_FIELD,
+                )
+                self.assertIsNotNone(candidate)
+                self.assertEqual(candidate.source_value_field, "value")
+                candidate.full_clean()
+
+    def test_rejects_mismatched_api_metadata_and_enforces_check_constraints(self):
+        period = "2025-11-02T07"
+        bad_cases = [
+            (self.ng_series, {"period": period, "respondent": "MISO", "type": "NG", "value": "100"}, "source_record"),
+            (self.ng_series, {"period": period, "respondent": "SWPP", "type": "D", "value": "100"}, "source_record"),
+            (self.fuel_series, {"period": period, "respondent": "SWPP", "fueltype": "COL", "value": "100"}, "source_record"),
+            (self.ti_series, {"period": "2025-11-02T08", "respondent": "SWPP", "type": "TI", "value": "100"}, "authority_hour"),
+            (self.bi_series, {"period": period, "fromba": "SWPP", "toba": "ERCO", "value": "100"}, "source_record"),
+            (self.bi_series, {"period": "bad-period", "fromba": "SWPP", "toba": "MISO", "value": "100"}, "authority_hour"),
+        ]
+        for idx, (series, payload, expected_error_field) in enumerate(bad_cases):
+            with self.subTest(case=idx):
+                record = SourceRecord.objects.create(
+                    import_run=self.import_run,
+                    locator=f"api-bad:{idx}",
+                    raw_payload=payload,
+                    original_locator={"kind": "synthetic-api"},
+                )
+                with self.assertRaises(ValidationError) as error:
+                    register_candidate(
+                        series=series,
+                        authority_hour=self.hour,
+                        source_record=record,
+                        source_value_field=EIA_API_VALUE_FIELD,
+                    )
+                self.assertIn(expected_error_field, error.exception.message_dict)
+
+        bad_record = SourceRecord.objects.create(
+            import_run=self.import_run,
+            locator="api-bad-constraint",
+            raw_payload={"period": period, "respondent": "SWPP", "type": "NG", "other": "100"},
+            original_locator={"kind": "synthetic-api"},
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AggregateGenerationObservation.objects.create(
+                series=self.ng_series,
+                authority_hour=self.hour,
+                source_record=bad_record,
+                source_value_field="other",
+                value_mw=100,
+            )

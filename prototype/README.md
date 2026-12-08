@@ -49,7 +49,7 @@ On Linux, install your distribution's `python3.12-venv` package if `venv` creati
 ### Cold Preparation vs. Warm Reuse
 
 - **Zero-flag study dispatch:** [manage.py](manage.py) defaults `DJANGO_SECRET_KEY`/`DJANGO_SETTINGS_MODULE` dispatch so invoking `review_demo` without `--settings` uses `config.study_settings` (`db.study.sqlite3`), leaving `config.settings` (`db.sqlite3`) and automated tests untouched; both configurations set `GRIDFORECAST_DASHBOARD_MODE = "study"` following [ADR-0062](docs/decisions/pr-retire-phase1-slice/0062-retire-phase1-development-slice.md).
-- **Cold start / upgrade recovery (`db.study.sqlite3`):** Verifies the frozen EIA-2025 and NOAA-2025 packages offline, applies migrations `0001_initial`–`0022_modeling_residual_and_closer_lag_comparators`, executes or refreshes the 12 idempotent study stages, persists `PreparationState` (`sequence=2`, SHA-256 fingerprint), and serves `http://127.0.0.1:8000/`.
+- **Cold start / upgrade recovery (`db.study.sqlite3`):** Verifies the frozen EIA-2025 and NOAA-2025 packages offline, applies migrations `0001_initial`–`0023_eia_api_source_value_fields`, executes or refreshes the 12 idempotent study stages, persists `PreparationState` (`sequence=2`, SHA-256 fingerprint), and serves `http://127.0.0.1:8000/`.
   - *Measured Linux CachyOS benchmarks (`Python 3.14.10`, ADR-0061 6-comparator `--prepare-new-run` recovery):* **`247.563s`** internal (`247,563 ms`, `build_study_modeling` = `62,091 ms`), producing a **`1,360,326,656`-byte (`1,297.31 MiB`)** `db.study.sqlite3` with `3` authorities (`SWPP`, `MISO`, `ERCO`), `28,512` `AuthorityHour` rows (`26,280` 2025 + `2,232` Dec 2024 warm-up), `26,280` `AnalysisHour` rows, `26,280` `AvailabilityCheck` rows, `50,994` `v3` `Prediction` rows (`6 x 8,499`; `85,358` total including retained `34,364` `v2` rows), and `2` `PreparationState` records (`sequence=2` active). *(Earlier Linux cold-start ADR-0060 4-comparator build: `366.790s` internal, `build_study_modeling` = `33,950 ms`, `1,298,857,984` bytes; pre-ADR-0060 Windows `Python 3.12.14` cold build: `451.087s` wall-clock, `1,293,799,424` bytes.)*
 - **Warm start (subsequent launches):** Verifies zero pending migrations, disk SHA-256 digests, configuration digests, run IDs, and `(count, max_id)` watermarks with **zero** reimport, recomputation, or model refitting, then serves immediately.
   - *Measured Linux warm check (`--verify-only`, ADR-0061):* **`762 ms`** internal, preserving bit-for-bit identical `db.study.sqlite3` (`SHA-256: 1c27baac8f2fcae32d636030c89ec73b2db3b62e2ecef7245566069e070e3f15`). *(Earlier Linux ADR-0060 warm check: `738 ms`; pre-ADR-0060 Windows warm benchmarks: `1.618s` wall-clock / `917 ms` internal / `85.68 MiB` RSS.)*
@@ -70,9 +70,10 @@ All HTTP endpoints are read-only (`@require_safe`) and never import, approve, ca
 ## Configuration & Local Security
 
 - **`DJANGO_SECRET_KEY`:** Required and must not be blank; set it in each new shell and never echo or commit it. [.env.example](.env.example) documents environment variables only (no `.env` auto-loading or `python-dotenv` dependency).
+- **`EIA_API_KEY`:** Optional; required only for opt-in `manage.py fetch_eia_api` ([ADR-0063](docs/decisions/pr-api-data-ingest/0063-api-data-ingestion.md)), never for `review_demo`, offline `import_*`, or tests. Set it in your shell only when fetching and never echo or commit it; `api_key` parameters are stripped/redacted from persisted URLs, manifests, sidecars, and errors.
 - **`DJANGO_DEBUG`:** Defaults to `False`; set `DJANGO_DEBUG=1` only when local diagnostic error pages are needed.
 - **Local-only server & host checks:** `ALLOWED_HOSTS` restricts HTTP hosts to `127.0.0.1` and `localhost`. Stop the local development server with `Ctrl+C`; it is not a production deployment.
-- **Database & templates:** Migrations `0001_initial` through `0022_modeling_residual_and_closer_lag_comparators` seed no source, authority, or observation rows, create no auth/admin/session tables, and retain Django's default template autoescaping.
+- **Database & templates:** Migrations `0001_initial` through `0023_eia_api_source_value_fields` seed no source, authority, or observation rows, create no auth/admin/session tables, and retain Django's default template autoescaping.
 - **Separate SQLite files:** `config.study_settings` writes to `db.study.sqlite3` (full 2025 study), while `config.settings` targets `db.sqlite3` for default management commands (retired Phase 1 development slice removed under [ADR-0062](docs/decisions/pr-retire-phase1-slice/0062-retire-phase1-development-slice.md)). `.venv`, `*.sqlite3*`, `.env`, and Python/test caches are gitignored.
 
 ## Data Sources & Reproducibility
@@ -134,7 +135,14 @@ From `prototype/`, after creating `.venv` and setting `DJANGO_SECRET_KEY` (use `
 .\.venv\Scripts\python.exe manage.py test gridforecast.tests
 ```
 
-The full automated suite (`333` tests verified on Linux `Python 3.14.10` in `167.873s` after [ADR-0062](docs/decisions/pr-retire-phase1-slice/0062-retire-phase1-development-slice.md) slice retirement) runs against an isolated test database and does not modify `db.sqlite3` or `db.study.sqlite3`.
+The full automated suite (`345` tests verified on Linux `Python 3.14.10` in `167.674s` under [ADR-0063](docs/decisions/pr-api-data-ingest/0063-api-data-ingestion.md)) runs against an isolated test database and does not modify `db.sqlite3` or `db.study.sqlite3`.
+
+### Opt-In API Data Ingestion (ADR-0063)
+
+`review_demo` and the graded 2025 study remain strictly offline and unchanged. For selective UTC windows or post-2025 retrieval into a separate SQLite database, use the two-stage CLI commands under [ADR-0063](docs/decisions/pr-api-data-ingest/0063-api-data-ingestion.md):
+
+1. **Fetch to gitignored `data/api_cache/`:** `manage.py fetch_eia_api --start-utc YYYY-MM-DDTHH:00:00Z --end-utc YYYY-MM-DDTHH:00:00Z` (requires `EIA_API_KEY` in the shell environment) and `manage.py fetch_noaa_ghcnh --start-utc ... --end-utc ...`.
+2. **Offline verify & non-selecting import:** `manage.py import_eia_api --bundle-dir PATH` and `manage.py import_noaa_api --bundle-dir PATH` (both reject `PreparationState`-tracked `db.study.sqlite3` databases and create `0` selection decisions).
 
 ## Analytical Findings & Honest Limitations
 
@@ -149,7 +157,7 @@ The full automated suite (`333` tests verified on Linux `Python 3.14.10` in `167
 |---|---|
 | [docs/DJANGO_GUIDE.md](docs/DJANGO_GUIDE.md) | Code-grounded walkthrough of models, commands, selectors, views, and common edits |
 | [docs/PHASE0_DESIGN.md](docs/PHASE0_DESIGN.md) | Approved architecture, data-integrity rules, and evaluation design |
-| [docs/decisions/README.md](docs/decisions/README.md) | Index of Architecture Decision Records (ADRs `0001`–`0062`) |
+| [docs/decisions/README.md](docs/decisions/README.md) | Index of Architecture Decision Records (ADRs `0001`–`0063`) |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Phase roadmap and acceptance criteria |
 | [docs/PR_PLAN.md](docs/PR_PLAN.md) | Consolidated PR sequence, measured benchmarks, and schedule |
 | [reports/ingestion_summary.md](reports/ingestion_summary.md) | Full-study ADR-0009 quality gates, gaps, and balance residuals |
