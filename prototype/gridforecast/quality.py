@@ -8,6 +8,9 @@ import re
 
 from django.db.models import F
 
+from gridforecast.demand_quality import (
+    DEFAULT_MIN_STALE_RUN_HOURS, DEMAND_QUALITY_POLICY, detect_demand_anomalies,
+)
 from gridforecast.ingestion.eia_study import AUTHORITIES, BILATERAL_COUNTERPARTIES, TARGET_END, TARGET_START, WARMUP_START
 from gridforecast.ingestion.eia_study_demand import (
     BILATERAL_PARSER_NAME, DEVELOPMENT_PARSERS, FUEL_IMPORT, GENERATION_IMPORT,
@@ -24,7 +27,7 @@ from gridforecast.models.revisions import CANDIDATE_FIELDS
 from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_value
 
 
-SCHEMA_VERSION = "gridforecast-study-quality-report-v1"
+SCHEMA_VERSION = "gridforecast-study-quality-report-v2"
 QUERY_BATCH_SIZE = 5000
 CONTIGUOUS_GAP_MIN_HOURS = 24
 STUDY_EIA_PARSERS = (
@@ -755,6 +758,8 @@ def evaluate_study_quality(
     # 1. Core balance (D, DF, NG, TI) + Paired coverage + Warm-up accounting
     core_balance: dict[str, dict] = {}
     warmup_summary: dict[str, dict] = {}
+    demand_anomalies_by_auth: dict[str, dict] = {}
+    warmup_anomalies_by_auth: dict[str, dict] = {}
     residuals_by_auth: dict[str, dict] = {}
     fuel_report_by_auth: dict[str, dict] = {}
     fuel_sums_by_auth: dict[str, dict] = {}
@@ -853,6 +858,75 @@ def evaluate_study_quality(
             },
         }
         core_balance[auth_code] = auth_core
+
+        # Demand stale-run & outlier diagnostics (ADR-0064, post-selection, read-only)
+        target_anom = detect_demand_anomalies([(hr, core_series_vals["D"].get(hr)) for hr in target_hours])
+        reasons_by_hr = target_anom["reasons_by_hour"]
+        enriched_outliers = []
+        for item in target_anom["outliers"]:
+            utc_hr = datetime.fromisoformat(item["interval_start_utc"].replace("Z", "+00:00")).astimezone(UTC)
+            ng_val = core_series_vals["NG"].get(utc_hr)
+            ti_val = core_series_vals["TI"].get(utc_hr)
+            resid_val = (item["value_mw"] - (ng_val - ti_val)) if (ng_val is not None and ti_val is not None) else None
+            enriched_outliers.append({
+                **item,
+                "forecast_mw": core_series_vals["DF"].get(utc_hr),
+                "ng_mw": ng_val,
+                "ti_mw": ti_val,
+                "accounting_residual_mw": resid_val,
+            })
+
+        monthly_flagged: dict[str, dict] = {}
+        for m_key, m_hrs in month_buckets.items():
+            obs_m = sum(1 for hr in m_hrs if hr in d_target)
+            flagged_m = sum(1 for hr in m_hrs if hr in reasons_by_hr)
+            stale_m = sum(1 for hr in m_hrs if "demand_stale_run" in reasons_by_hr.get(hr, ()))
+            outlier_m = sum(1 for hr in m_hrs if "demand_outlier" in reasons_by_hr.get(hr, ()))
+            clean_obs_m = obs_m - flagged_m
+            m_gate = evaluate_gate(clean_obs_m, len(m_hrs), ADR0009_THRESHOLDS["demand_monthly_pct"])
+            monthly_flagged[m_key] = {
+                "raw_observed": obs_m,
+                "flagged_hours": flagged_m,
+                "stale_run_hours": stale_m,
+                "outlier_hours": outlier_m,
+                "clean_observed": clean_obs_m,
+                "expected": len(m_hrs),
+                "clean_coverage_pct": m_gate["coverage_pct"],
+                "clean_gate_95_passed": m_gate["passed"],
+            }
+
+        clean_d_annual = evaluate_gate(
+            len(d_target) - target_anom["flagged_hours"],
+            len(target_hours),
+            ADR0009_THRESHOLDS["demand_annual_pct"],
+        )
+        demand_anomalies_by_auth[auth_code] = {
+            "policy": target_anom["policy"],
+            "min_stale_run_hours": target_anom["min_stale_run_hours"],
+            "observed_hours": target_anom["observed_hours"],
+            "flagged_hours": target_anom["flagged_hours"],
+            "stale_run_count": target_anom["stale_run_count"],
+            "stale_run_hours": target_anom["stale_run_hours"],
+            "max_stale_run_hours": target_anom["max_stale_run_hours"],
+            "outlier_hours": target_anom["outlier_hours"],
+            "tukey_fence": target_anom["tukey_fence"],
+            "stale_runs": target_anom["stale_runs"],
+            "outliers": enriched_outliers,
+            "raw_d_annual": auth_core["D"]["annual"],
+            "clean_d_annual": clean_d_annual,
+            "monthly": monthly_flagged,
+        }
+
+        d_sid = series_by_key[(auth_code, SeriesDefinition.Family.DEMAND, "D", "")]
+        warmup_d_vals = {hr: val for hr, val in selected_values[d_sid].items() if hr in expected_warmup_set}
+        warmup_anom = detect_demand_anomalies([(hr, warmup_d_vals.get(hr)) for hr in warmup_hours])
+        warmup_anomalies_by_auth[auth_code] = {
+            "observed_hours": warmup_anom["observed_hours"],
+            "flagged_hours": warmup_anom["flagged_hours"],
+            "stale_run_count": warmup_anom["stale_run_count"],
+            "stale_run_hours": warmup_anom["stale_run_hours"],
+            "outlier_hours": warmup_anom["outlier_hours"],
+        }
 
         # Accounting residual: EIA-930 TI is net exports, so Demand approx equals NG - TI -> D - (NG - TI).
         residual_values = [
@@ -1121,6 +1195,16 @@ def evaluate_study_quality(
             "bilateral_sum_vs_ti": bilateral_sums_by_auth,
         },
         "backup_station_sensitivity": backup_sensitivity_report,
+        "demand_anomalies": {
+            "policy": DEMAND_QUALITY_POLICY,
+            "min_stale_run_hours": DEFAULT_MIN_STALE_RUN_HOURS,
+            "total_flagged_hours": sum(v["flagged_hours"] for v in demand_anomalies_by_auth.values()),
+            "total_stale_run_count": sum(v["stale_run_count"] for v in demand_anomalies_by_auth.values()),
+            "total_stale_run_hours": sum(v["stale_run_hours"] for v in demand_anomalies_by_auth.values()),
+            "total_outlier_hours": sum(v["outlier_hours"] for v in demand_anomalies_by_auth.values()),
+            "by_authority": demand_anomalies_by_auth,
+            "warmup_dec_2024": warmup_anomalies_by_auth,
+        },
         "gaps_gt_24h": all_gaps_gt_24h,
         "failed_gates": failed_gates,
         "all_gates_passed": len(failed_gates) == 0,
@@ -1142,6 +1226,13 @@ def render_ingestion_summary_markdown(report: dict) -> str:
     lines.append(f"- **Overall ADR-0009 Gate Status:** **{status_label}**")
     lines.append(f"- **Join Multiplicity Check:** Verified `zero_duplication_verified={join_check['zero_duplication_verified']}` (`{join_check['target_authority_hours']:,}` target hours across 83 EIA series and 13 weather stations with zero row fan-out)")
     lines.append("- **Conditional Regression Sample Gate (>= 90% Monthly):** Explicitly **deferred to Phase 4 (PR #43 / PR #44)** where the 48h grid / 24h weather availability ledger and lagged predictors are materialized; raw paired `D+DF` and `D+DF+Weather` coverage are reported below.")
+    da = report.get("demand_anomalies", {})
+    if da:
+        lines.append(
+            f"- **Reported-Demand Anomaly Diagnostics (ADR-0064):** Flagged **{da.get('total_flagged_hours', 0):,}** target hours "
+            f"(`{da.get('total_stale_run_count', 0)}` contiguous stale runs `>={da.get('min_stale_run_hours', 6)}h` totaling "
+            f"`{da.get('total_stale_run_hours', 0):,}` hrs; `{da.get('total_outlier_hours', 0):,}` outlier hrs) without altering raw `SourceRecord` or `SelectionDecision` rows."
+        )
     lines.append("")
 
     # 1. Executive Failed Gates
@@ -1349,8 +1440,96 @@ def render_ingestion_summary_markdown(report: dict) -> str:
         )
     lines.append("")
 
-    # 10. Honest Caveats
-    lines.append("## 10. Honest Limitations & Analytical Scope Caveats")
+    # 10. Reported-Demand Stale-Run & Outlier Diagnostics (ADR-0064)
+    da = report.get("demand_anomalies")
+    if da:
+        lines.append(f"## 10. Reported-Demand Stale-Run & Outlier Diagnostics (ADR-0064, `{da['policy']}`)")
+        lines.append("")
+        lines.append(
+            f"Post-selection diagnostics detect contiguous `>={da['min_stale_run_hours']}h` identical reported-demand (`D`) runs "
+            "and exact Tukey extreme (`[Q1 - 3*IQR, Q3 + 3*IQR]`) or non-positive (`D <= 0`) outliers without mutating raw source or selection records."
+        )
+        lines.append("")
+        lines.append("| Authority | Stale Runs (>=6h) | Stale Hours | Max Run (h) | Outliers | Total Flagged Hrs | Raw D Annual | Clean D Annual | Warm-Up Flagged |")
+        lines.append("|---|---:|---:|---:|---:|---:|---|---|---:|")
+        for auth in AUTHORITIES:
+            ad = da["by_authority"][auth]
+            wu = da["warmup_dec_2024"][auth]
+            raw_a = ad["raw_d_annual"]
+            cln_a = ad["clean_d_annual"]
+            lines.append(
+                f"| {auth} | {ad['stale_run_count']:,} | {ad['stale_run_hours']:,} | {ad['max_stale_run_hours']:,} | "
+                f"{ad['outlier_hours']:,} | {ad['flagged_hours']:,} | "
+                f"{raw_a['observed']:,}/{raw_a['expected']:,} ({raw_a['coverage_pct']:.2f}%) | "
+                f"{cln_a['observed']:,}/{cln_a['expected']:,} ({cln_a['coverage_pct']:.2f}%) | {wu['flagged_hours']:,} |"
+            )
+        lines.append("")
+
+        all_stale_runs = [
+            (auth, run)
+            for auth in AUTHORITIES
+            for run in da["by_authority"][auth]["stale_runs"]
+        ]
+        if all_stale_runs:
+            lines.append("### Contiguous Repeated-Value Demand Runs (`>= 6` UTC Hours)")
+            lines.append("")
+            lines.append("| Authority | Start (UTC) | Last Hour (UTC) | End Exclusive (UTC) | Hours | Repeated D (MW) |")
+            lines.append("|---|---|---|---|---:|---:|")
+            for auth, run in all_stale_runs:
+                lines.append(
+                    f"| {auth} | `{run['start_utc']}` | `{run['end_utc']}` | `{run['end_exclusive_utc']}` | "
+                    f"{run['hours']:,} | {run['value_mw']:,} |"
+                )
+            lines.append("")
+
+        all_outliers = [
+            (auth, item, da["by_authority"][auth]["tukey_fence"])
+            for auth in AUTHORITIES
+            for item in da["by_authority"][auth]["outliers"]
+        ]
+        if all_outliers:
+            lines.append("### Extreme Demand Outliers (`D <= 0` or Outside `[Q1 - 3*IQR, Q3 + 3*IQR]`)")
+            lines.append("")
+            lines.append("| Authority | UTC Hour | D (MW) | DF (MW) | NG (MW) | TI (MW) | D - (NG - TI) | Trigger | Tukey Fence [Lower, Upper] (MW) |")
+            lines.append("|---|---|---:|---:|---:|---:|---:|---|---|")
+            for auth, item, fence in all_outliers:
+                if fence:
+                    lo = round(fence["lower_mw"]["numerator"] / fence["lower_mw"]["denominator"], 2)
+                    hi = round(fence["upper_mw"]["numerator"] / fence["upper_mw"]["denominator"], 2)
+                    fence_str = f"[{lo:,.2f}, {hi:,.2f}]"
+                else:
+                    fence_str = "N/A"
+                df_s = f"{item['forecast_mw']:,}" if item["forecast_mw"] is not None else "N/A"
+                ng_s = f"{item['ng_mw']:,}" if item["ng_mw"] is not None else "N/A"
+                ti_s = f"{item['ti_mw']:,}" if item["ti_mw"] is not None else "N/A"
+                res_s = f"{item['accounting_residual_mw']:,}" if item["accounting_residual_mw"] is not None else "N/A"
+                lines.append(
+                    f"| {auth} | `{item['interval_start_utc']}` | {item['value_mw']:,} | {df_s} | {ng_s} | {ti_s} | {res_s} | `{item['trigger']}` | {fence_str} |"
+                )
+            lines.append("")
+
+        flagged_months = [
+            (auth, m_key, m_info)
+            for auth in AUTHORITIES
+            for m_key, m_info in sorted(da["by_authority"][auth]["monthly"].items())
+            if m_info["flagged_hours"] > 0
+        ]
+        if flagged_months:
+            lines.append("### Monthly Clean-Demand Coverage (Months with Flagged Hours)")
+            lines.append("")
+            lines.append("| Authority | UTC Month | Raw D | Flagged Hrs (Stale / Outlier) | Clean D | Clean % | >=95% Reference |")
+            lines.append("|---|---|---:|---|---:|---:|---|")
+            for auth, m_key, m_info in flagged_months:
+                ref_status = "PASS" if m_info["clean_gate_95_passed"] else "Below 95%"
+                lines.append(
+                    f"| {auth} | `{m_key}` | {m_info['raw_observed']}/{m_info['expected']} | "
+                    f"{m_info['flagged_hours']} ({m_info['stale_run_hours']} / {m_info['outlier_hours']}) | "
+                    f"{m_info['clean_observed']}/{m_info['expected']} | {m_info['clean_coverage_pct']:.2f}% | {ref_status} |"
+                )
+            lines.append("")
+
+    # 11. Honest Caveats
+    lines.append("## 11. Honest Limitations & Analytical Scope Caveats")
     lines.append("")
     lines.append("1. **Failed gates remain failures:** Passing ingestion/selection checks does not waive ADR-0009 thresholds; `ERCO` December 2025 `D`/`DF` (`93.55%`), `ERCO` `FUEL_UES` (`94.86%`), `SWPP` bilateral interchange (`738h` December outage + `SIKE`), `MISO-SIKE` (`0.47%`), and `KMAF` October 2025 (`83.47%`) are explicitly retained and surfaced alongside downstream metrics.")
     lines.append("2. **Zero fabrication or interpolation:** Missing EIA values retain `QualityIssue(MISSING)` / `absent_source_hour`, insufficient-primary weather hours retain `NULL`, and partial component sums exclude unreported contributors without zero-fill.")

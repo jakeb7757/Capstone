@@ -214,6 +214,9 @@ def _synthetic_quality_summary():
         "expected_warmup_hours": 2232,
         "zero_duplication_verified": True,
         "failed_gate_ids": ["core_D:ERCO:ERCO D:2025-12"],
+        "demand_anomaly_hours": 695,
+        "demand_stale_run_count": 18,
+        "demand_outlier_hours": 1,
     }
 
 

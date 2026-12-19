@@ -516,6 +516,18 @@ class StudyQualityServiceAndCommandTests(TestCase):
         self.assertEqual(erco_sens["mean_diff_c"], 0.0)
         self.assertFalse(WeatherProxyMembership.objects.filter(icao__in=("KAMA", "KIND", "KAUS")).exists())
 
+        # ADR-0064 demand anomaly diagnostics flag constant synthetic runs without altering raw ADR-0009 failed_gates.
+        self.assertEqual(report["schema_version"], "gridforecast-study-quality-report-v2")
+        da = report["demand_anomalies"]
+        self.assertEqual(da["by_authority"]["SWPP"]["stale_run_count"], 1)
+        self.assertEqual(da["by_authority"]["SWPP"]["stale_run_hours"], 48)
+        self.assertEqual(da["by_authority"]["MISO"]["stale_run_hours"], 48)
+        self.assertEqual(da["by_authority"]["ERCO"]["stale_run_hours"], 20)
+        self.assertEqual(da["total_outlier_hours"], 0)
+        md = render_ingestion_summary_markdown(report)
+        self.assertIn("## 10. Reported-Demand Stale-Run & Outlier Diagnostics (ADR-0064", md)
+        self.assertIn("## 11. Honest Limitations & Analytical Scope Caveats", md)
+
     def test_guards_development_db_unresolved_selection_and_stale_weather_proxy(self):
         with self.subTest("rejects development import runs"):
             ImportRun.objects.create(

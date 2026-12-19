@@ -167,6 +167,7 @@ class ExactStudyMetricAndClassificationTests(SimpleTestCase):
                 "local_hour": None,
                 "temp_regime": "",
                 "sample_mode": "available",
+                "demand_quality": "clean",
             },
         )
 
@@ -179,11 +180,13 @@ class ExactStudyMetricAndClassificationTests(SimpleTestCase):
             "local_hour": "17",
             "temp_regime": "hot",
             "sample_mode": "common",
+            "demand_quality": "all",
         })
         self.assertEqual(errors, {})
         self.assertEqual(valid_filters["authority"], "ERCO")
         self.assertEqual(valid_filters["local_hour"], 17)
         self.assertEqual(valid_filters["sample_mode"], "common")
+        self.assertEqual(valid_filters["demand_quality"], "all")
 
         bad_cases = [
             ({"authority": "ERCOT"}, "authority"),
@@ -198,6 +201,7 @@ class ExactStudyMetricAndClassificationTests(SimpleTestCase):
             ({"local_hour": "12.0"}, "local_hour"),
             ({"temp_regime": "tropical"}, "temp_regime"),
             ({"sample_mode": "union"}, "sample_mode"),
+            ({"demand_quality": "dirty"}, "demand_quality"),
         ]
         for raw, error_key in bad_cases:
             with self.subTest(raw=raw):
@@ -800,3 +804,60 @@ class StudyReliabilityCommandTests(StudyReliabilityFixtureMixin, TransactionTest
             verify_payload = json.loads(out_verify.getvalue())
             self.assertTrue(verify_payload["verified"])
             self.assertEqual(verify_payload["authorities"], ["SWPP", "MISO", "ERCO"])
+
+
+class DemandQualityReliabilityTests(StudyReliabilityFixtureMixin, TransactionTestCase):
+    def test_stale_run_and_outlier_persistence_validation_and_filtering(self):
+        # Inject a 6-hour stale run on SWPP (idx 10..15, D=1020, within normal 1000..1047 range) and a non-positive outlier on SWPP (idx 20, D=0).
+        for idx in range(10, 16):
+            cand = self.demand_cands["SWPP"][idx]
+            DemandObservation.objects.filter(pk=cand.pk).update(value_mw=1020)
+            SourceRecord.objects.filter(pk=cand.source_record_id).update(raw_payload={"Demand (MW)": "1020"})
+        cand20 = self.demand_cands["SWPP"][20]
+        DemandObservation.objects.filter(pk=cand20.pk).update(value_mw=0)
+        SourceRecord.objects.filter(pk=cand20.source_record_id).update(raw_payload={"Demand (MW)": "0"})
+
+        out = sr.build_study_reliability(
+            target_start=self.target_start,
+            target_end=self.target_end,
+            enforce_full_year=False,
+            verify_study_runs=False,
+        )
+        swpp_run = AnalysisRun.objects.get(pk=out["runs"]["SWPP"]["run_id"])
+        da = swpp_run.results["demand_anomalies"]
+        self.assertEqual(da["flagged_hours"], 7)
+        self.assertEqual(da["paired_flagged_hours"], 7)
+        self.assertEqual(da["stale_run_count"], 1)
+        self.assertEqual(da["stale_run_hours"], 6)
+        self.assertEqual(da["outlier_hours"], 1)
+        self.assertEqual(da["clean_samples"]["paired"]["count"], 40)
+
+        runs = {
+            code: AnalysisRun.objects.get(pk=out["runs"][code]["run_id"])
+            for code in AUTHORITIES
+        }
+        q_clean = sr.query_study_reliability(runs, filters={**sr.validate_filter_params()[0], "demand_quality": "clean"})
+        q_all = sr.query_study_reliability(runs, filters={**sr.validate_filter_params()[0], "demand_quality": "all"})
+        q_flagged = sr.query_study_reliability(runs, filters={**sr.validate_filter_params()[0], "demand_quality": "flagged"})
+
+        self.assertEqual(q_clean["available_by_authority"]["SWPP"]["paired_hours"], 40)
+        self.assertEqual(q_all["available_by_authority"]["SWPP"]["paired_hours"], 47)
+        self.assertEqual(q_flagged["available_by_authority"]["SWPP"]["paired_hours"], 7)
+        self.assertEqual(q_flagged["available_by_authority"]["MISO"]["paired_hours"], 0)
+        self.assertEqual(len(q_flagged["top_errors"]), 7)
+        self.assertTrue(all(row["demand_anomaly_flagged"] for row in q_flagged["top_errors"]))
+        self.assertTrue(all(not row["demand_anomaly_flagged"] for row in q_clean["top_errors"]))
+
+        # Verify AnalysisHour.clean() rejects mismatched flags/reasons and immutability tampering.
+        swpp_hr = AnalysisHour.objects.get(run=swpp_run, interval_start_utc=self.instants[20])
+        self.assertTrue(swpp_hr.demand_anomaly_flagged)
+        self.assertEqual(swpp_hr.demand_anomaly_reasons, ["demand_outlier"])
+        swpp_hr.demand_anomaly_flagged = False
+        with self.assertRaises(ValidationError):
+            swpp_hr.full_clean()
+
+        excluded_hr = AnalysisHour.objects.get(run=swpp_run, interval_start_utc=self.instants[1])
+        self.assertTrue(excluded_hr.demand_observation_id is not None)
+        excluded_hr.demand_anomaly_reasons = ["bogus_reason"]
+        with self.assertRaises(ValidationError):
+            excluded_hr.full_clean()

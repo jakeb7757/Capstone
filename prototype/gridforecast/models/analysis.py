@@ -7,6 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.utils.timezone import is_naive
 
+from gridforecast.demand_quality import DEMAND_ANOMALY_REASONS
 from gridforecast.ingestion.identity import configuration_identity
 from .authorities import Authority, AuthorityHour
 from .electricity import DemandObservation, PublishedForecastObservation
@@ -145,6 +146,8 @@ class AnalysisHour(models.Model):
     absolute_error_mw = models.BigIntegerField(null=True, blank=True)
     paired = models.BooleanField()
     exclusion_reasons = models.JSONField(default=list, blank=True)
+    demand_anomaly_flagged = models.BooleanField(default=False)
+    demand_anomaly_reasons = models.JSONField(default=list, blank=True)
     authority_weather_hour = models.ForeignKey(AuthorityWeatherHour, on_delete=models.PROTECT)
     temperature_numerator = models.BigIntegerField(null=True, blank=True)
     temperature_denominator = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -214,6 +217,10 @@ class AnalysisHour(models.Model):
                 condition=models.Q(weather_matched=False) | models.Q(paired=True, temperature_numerator__isnull=False),
                 name="analysis_hour_weather_matched_requires_pair",
             ),
+            models.CheckConstraint(
+                condition=models.Q(demand_anomaly_flagged=False) | models.Q(demand_observation__isnull=False),
+                name="analysis_hour_demand_anomaly_requires_demand",
+            ),
         ]
         indexes = [
             models.Index(fields=["run", "utc_month"], name="ah_run_month_idx"),
@@ -221,6 +228,10 @@ class AnalysisHour(models.Model):
             models.Index(fields=["run", "local_hour"], name="ah_run_local_hour_idx"),
             models.Index(fields=["run", "temp_regime"], name="ah_run_temp_regime_idx"),
             models.Index(fields=["run", "paired", "absolute_error_mw"], name="ah_run_paired_abs_err_idx"),
+            models.Index(
+                fields=["run", "paired", "demand_anomaly_flagged", "absolute_error_mw"],
+                name="ah_run_paired_anom_err_idx",
+            ),
         ]
 
     @property
@@ -350,6 +361,18 @@ class AnalysisHour(models.Model):
         if self.weather_matched != expected_weather_matched:
             errors["weather_matched"] = "weather_matched must equal (paired and valid temperature proxy)."
 
+        if (
+            not isinstance(self.demand_anomaly_reasons, list)
+            or any(not isinstance(r, str) or r not in DEMAND_ANOMALY_REASONS for r in self.demand_anomaly_reasons)
+            or len(set(self.demand_anomaly_reasons)) != len(self.demand_anomaly_reasons)
+            or self.demand_anomaly_reasons != sorted(self.demand_anomaly_reasons)
+        ):
+            errors["demand_anomaly_reasons"] = "Demand anomaly reasons must be a sorted list of unique allowed tokens."
+        elif bool(self.demand_anomaly_flagged) != bool(self.demand_anomaly_reasons):
+            errors["demand_anomaly_flagged"] = "demand_anomaly_flagged must match whether demand_anomaly_reasons is non-empty."
+        if self.demand_anomaly_flagged and self.demand_observation_id is None:
+            errors["demand_anomaly_flagged"] = "Demand anomaly flags require a selected demand observation."
+
         _reject_evidence_changes(
             self,
             (
@@ -358,7 +381,9 @@ class AnalysisHour(models.Model):
                 "demand_observation_id", "forecast_observation_id",
                 "demand_decision_id", "forecast_decision_id",
                 "actual_mw", "forecast_mw", "error_mw", "absolute_error_mw",
-                "paired", "exclusion_reasons", "authority_weather_hour_id",
+                "paired", "exclusion_reasons",
+                "demand_anomaly_flagged", "demand_anomaly_reasons",
+                "authority_weather_hour_id",
                 "temperature_numerator", "temperature_denominator",
                 "weather_contributor_count", "weather_matched", "temp_regime",
             ),

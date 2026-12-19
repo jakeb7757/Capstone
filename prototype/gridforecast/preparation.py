@@ -437,12 +437,13 @@ def collect_run_inventory():
 
 
 def summarize_quality_report(report):
-    """Extract float-free ADR-0009 audit summary for PreparationState persistence."""
+    """Extract float-free ADR-0009 and ADR-0064 audit summary for PreparationState persistence."""
     join_check = report["join_multiplicity_check"]
     failed_gate_ids = [
         f"{gate['category']}:{gate['authority']}:{gate['target']}:{gate['scope']}"
         for gate in report["failed_gates"]
     ]
+    demand_anomalies = report.get("demand_anomalies", {})
     return {
         "schema_version": report["schema_version"],
         "all_gates_passed": bool(report["all_gates_passed"]),
@@ -452,6 +453,9 @@ def summarize_quality_report(report):
         "expected_warmup_hours": int(join_check["warmup_authority_hours"]),
         "zero_duplication_verified": bool(join_check["zero_duplication_verified"]),
         "failed_gate_ids": failed_gate_ids,
+        "demand_anomaly_hours": int(demand_anomalies.get("total_flagged_hours", 0)),
+        "demand_stale_run_count": int(demand_anomalies.get("total_stale_run_count", 0)),
+        "demand_outlier_hours": int(demand_anomalies.get("total_outlier_hours", 0)),
     }
 
 

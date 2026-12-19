@@ -16,6 +16,10 @@ from django.db.models.functions import Abs, Coalesce
 from django.utils import timezone
 from django.utils.timezone import is_naive
 
+from gridforecast.demand_quality import (
+    DEFAULT_MIN_STALE_RUN_HOURS, DEMAND_ANOMALY_REASONS, DEMAND_QUALITY_POLICY,
+    detect_demand_anomalies,
+)
 from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START, WARMUP_START
 from gridforecast.ingestion.eia_study_demand import (
     DEVELOPMENT_PARSERS,
@@ -40,15 +44,17 @@ from gridforecast.models.weather_review import valid_weather_evidence
 from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_value
 
 
-STUDY_ALGORITHM = "study-2025-paired-errors-v1"
-STUDY_CONFIG_SCHEMA = "gridforecast-study-reliability-config-v1"
+STUDY_ALGORITHM = "study-2025-paired-errors-v2"
+STUDY_CONFIG_SCHEMA = "gridforecast-study-reliability-config-v2"
 STUDY_INPUT_SCHEMA = "gridforecast-study-reliability-input-v1"
-STUDY_RESULT_SCHEMA = "gridforecast-study-reliability-result-v1"
+STUDY_RESULT_SCHEMA = "gridforecast-study-reliability-result-v2"
 STUDY_BATCH_SIZE = 5000
 VALID_MONTHS = tuple(f"2025-{month:02d}" for month in range(1, 13))
 STUDY_DATE_MIN = date(2025, 1, 1)
 STUDY_DATE_MAX = date(2025, 12, 31)
 SAMPLE_MODES = ("available", "common")
+DEMAND_QUALITY_MODES = ("clean", "all", "flagged")
+DEFAULT_DEMAND_QUALITY = "clean"
 STUDY_REQUIRED_PARSERS = (STUDY_DEMAND_PARSER, STUDY_NOAA_PARSER)
 STUDY_PRODUCTS = (
     ("D", SeriesDefinition.Family.DEMAND, DemandObservation, "demand_candidate_id"),
@@ -68,6 +74,7 @@ STUDY_CAVEATS = (
     "Observed NOAA station combinations are unweighted airport temperature proxies, not balancing-authority-wide meteorological exposure or historical forecasts.",
     "Winter season combines January, February, and December within calendar year 2025 (non-contiguous); cross-authority common hours intersect exact UTC interval starts.",
     "Failed ADR-0009 coverage gates (including ERCO Dec 2025 D/DF at 93.55% and KMAF Oct 2025 at 83.47%) remain explicitly retained without interpolation or exclusion waivers.",
+    "Reported-demand stale runs (>=6 identical consecutive hours) and Tukey 3*IQR / non-positive outliers are flagged on AnalysisHour (ADR-0064), excluded by default (demand_quality=clean), and inspectable via demand_quality=all or flagged.",
 )
 SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 MONTH_RE = re.compile(r"\A2025-(0[1-9]|1[0-2])\Z")
@@ -239,6 +246,8 @@ def study_analysis_configuration(
         "error_sign": "forecast_minus_actual",
         "metric_units": {"mae": "MW", "bias": "MW", "wape": "percent"},
         "quality_policy": "reviewed-conflict-selected-source-or-key-issues-v1",
+        "demand_quality_policy": DEMAND_QUALITY_POLICY,
+        "demand_stale_run_min_hours": DEFAULT_MIN_STALE_RUN_HOURS,
         "sample_policy": "paired-and-weather-matched-v1",
         "temp_regime_policy": "exact-rational-0c-18c-v1",
         "season_policy": "meteorological-calendar-month-v1",
@@ -666,13 +675,19 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
     imports_list, import_statuses = _provenance_summary(import_ids)
 
     electricity_hasher = hashlib.sha256(b"gridforecast-study-reliability-electricity-v1\n")
-    hourly_hasher = hashlib.sha256(b"gridforecast-study-reliability-hourly-v1\n")
+    hourly_hasher = hashlib.sha256(b"gridforecast-study-reliability-hourly-v2\n")
 
     hourly_specs = []
     paired_count = 0
     weather_matched_count = 0
     paired_sums = [0, 0, 0]  # error, abs_error, abs_actual
     wm_sums = [0, 0, 0]
+    clean_paired_count = 0
+    clean_wm_count = 0
+    clean_paired_sums = [0, 0, 0]
+    clean_wm_sums = [0, 0, 0]
+    paired_flagged_count = 0
+    monthly_flagged_counts = Counter()
     exclusion_counts = Counter()
 
     month_buckets = defaultdict(lambda: {"paired": [0, 0, 0, 0], "weather_matched": [0, 0, 0, 0]})
@@ -687,6 +702,7 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
     df_annual_present = 0
     weather_usable_count = 0
 
+    resolved_hours = []
     for hr_id, iv in hours:
         utc_hr = iv.astimezone(UTC)
         cal = classify_hour_calendar(utc_hr, authority)
@@ -745,6 +761,15 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
                 "reasons": fam_reasons,
             })
 
+        resolved_hours.append((hr_id, utc_hr, cal, month_key, family_out, reasons))
+
+    anomaly_report = detect_demand_anomalies([
+        (utc_hr, family_out["D"]["value_mw"])
+        for _, utc_hr, _, _, family_out, _ in resolved_hours
+    ])
+    anomaly_reasons_by_hr = anomaly_report["reasons_by_hour"]
+
+    for hr_id, utc_hr, cal, month_key, family_out, reasons in resolved_hours:
         if family_out["D"]["obs_id"] is not None:
             d_annual_present += 1
             d_monthly_present[month_key] += 1
@@ -757,6 +782,13 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
         forecast_mw = family_out["DF"]["value_mw"]
         error_mw = (forecast_mw - actual_mw) if paired else None
         abs_error_mw = abs(error_mw) if paired else None
+
+        demand_anom_reasons = anomaly_reasons_by_hr.get(utc_hr, [])
+        demand_anom_flagged = bool(demand_anom_reasons)
+        if demand_anom_flagged:
+            monthly_flagged_counts[month_key] += 1
+            if paired:
+                paired_flagged_count += 1
 
         w_row = weather_rows[hr_id]
         t_num = w_row["temperature_numerator"]
@@ -771,6 +803,11 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
             paired_sums[0] += error_mw
             paired_sums[1] += abs_error_mw
             paired_sums[2] += abs(actual_mw)
+            if not demand_anom_flagged:
+                clean_paired_count += 1
+                clean_paired_sums[0] += error_mw
+                clean_paired_sums[1] += abs_error_mw
+                clean_paired_sums[2] += abs(actual_mw)
             for bucket in (
                 month_buckets[month_key]["paired"],
                 season_buckets[cal["season"]]["paired"],
@@ -786,6 +823,11 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
                 wm_sums[0] += error_mw
                 wm_sums[1] += abs_error_mw
                 wm_sums[2] += abs(actual_mw)
+                if not demand_anom_flagged:
+                    clean_wm_count += 1
+                    clean_wm_sums[0] += error_mw
+                    clean_wm_sums[1] += abs_error_mw
+                    clean_wm_sums[2] += abs(actual_mw)
                 for bucket in (
                     month_buckets[month_key]["weather_matched"],
                     season_buckets[cal["season"]]["weather_matched"],
@@ -818,6 +860,8 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
             "absolute_error_mw": abs_error_mw,
             "paired": paired,
             "exclusion_reasons": reasons,
+            "demand_anomaly_flagged": demand_anom_flagged,
+            "demand_anomaly_reasons": demand_anom_reasons,
             "authority_weather_hour_id": w_row["id"],
             "temperature_numerator": t_num,
             "temperature_denominator": t_den,
@@ -948,6 +992,24 @@ def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforc
             "paired": summarize_pairs_from_sums(paired_count, *paired_sums),
             "weather_matched": summarize_pairs_from_sums(weather_matched_count, *wm_sums),
         },
+        "demand_anomalies": {
+            "policy": anomaly_report["policy"],
+            "min_stale_run_hours": anomaly_report["min_stale_run_hours"],
+            "flagged_hours": anomaly_report["flagged_hours"],
+            "paired_flagged_hours": paired_flagged_count,
+            "stale_run_count": anomaly_report["stale_run_count"],
+            "stale_run_hours": anomaly_report["stale_run_hours"],
+            "max_stale_run_hours": anomaly_report["max_stale_run_hours"],
+            "outlier_hours": anomaly_report["outlier_hours"],
+            "tukey_fence": anomaly_report["tukey_fence"],
+            "stale_runs": anomaly_report["stale_runs"],
+            "outliers": anomaly_report["outliers"],
+            "by_month_flagged": dict(sorted(monthly_flagged_counts.items())),
+            "clean_samples": {
+                "paired": summarize_pairs_from_sums(clean_paired_count, *clean_paired_sums),
+                "weather_matched": summarize_pairs_from_sums(clean_wm_count, *clean_wm_sums),
+            },
+        },
         "breakdowns": {
             "by_month": materialize_breakdown(month_buckets),
             "by_season": materialize_breakdown(season_buckets),
@@ -1054,7 +1116,10 @@ def validate_study_analysis_evidence(run):
             _integer(entry["max_id"], minimum=0)
 
         results = run.results
-        _keys(results, ("schema_version", "hourly_rows_sha256", "summary", "samples", "breakdowns", "quality_gates", "caveats"))
+        _keys(results, (
+            "schema_version", "hourly_rows_sha256", "summary", "samples",
+            "demand_anomalies", "breakdowns", "quality_gates", "caveats",
+        ))
         _require(results["schema_version"] == STUDY_RESULT_SCHEMA, "Unsupported study result schema.")
         _require(isinstance(results["hourly_rows_sha256"], str) and bool(SHA256_RE.fullmatch(results["hourly_rows_sha256"])),
                  "Invalid hourly_rows_sha256.")
@@ -1083,6 +1148,30 @@ def validate_study_analysis_evidence(run):
         _keys(results["samples"], ("paired", "weather_matched"))
         _validate_sample(results["samples"]["paired"], summary["paired_hours"])
         _validate_sample(results["samples"]["weather_matched"], summary["weather_matched_hours"])
+
+        da = results["demand_anomalies"]
+        _keys(da, (
+            "policy", "min_stale_run_hours", "flagged_hours", "paired_flagged_hours",
+            "stale_run_count", "stale_run_hours", "max_stale_run_hours", "outlier_hours",
+            "tukey_fence", "stale_runs", "outliers", "by_month_flagged", "clean_samples",
+        ))
+        _require(da["policy"] == DEMAND_QUALITY_POLICY, "Unsupported demand quality policy.")
+        _integer(da["min_stale_run_hours"], minimum=2)
+        for key in ("flagged_hours", "paired_flagged_hours", "stale_run_count", "stale_run_hours", "max_stale_run_hours", "outlier_hours"):
+            _integer(da[key], minimum=0)
+        _require(da["paired_flagged_hours"] <= da["flagged_hours"], "paired_flagged_hours exceeds flagged_hours.")
+        _require(isinstance(da["stale_runs"], list) and len(da["stale_runs"]) == da["stale_run_count"], "stale_runs count disagrees.")
+        _require(isinstance(da["outliers"], list) and len(da["outliers"]) == da["outlier_hours"], "outliers count disagrees.")
+        _require(isinstance(da["by_month_flagged"], dict), "by_month_flagged must be a dict.")
+        _keys(da["clean_samples"], ("paired", "weather_matched"))
+        clean_paired_expected = summary["paired_hours"] - da["paired_flagged_hours"]
+        _require(clean_paired_expected >= 0, "Negative clean paired hour count.")
+        _validate_sample(da["clean_samples"]["paired"], clean_paired_expected)
+        _validate_sample(da["clean_samples"]["weather_matched"], da["clean_samples"]["weather_matched"]["count"])
+        _require(
+            da["clean_samples"]["weather_matched"]["count"] <= summary["weather_matched_hours"],
+            "Clean weather_matched count exceeds raw weather_matched count.",
+        )
 
         breakdowns = results["breakdowns"]
         _keys(breakdowns, ("by_month", "by_season", "by_local_hour", "by_temp_regime"))
@@ -1126,9 +1215,9 @@ def validate_study_analysis_evidence(run):
                  and qg["all_gates_passed"] == (len(qg["failed_gates"]) == 0),
                  "Failed gates flag disagrees.")
         _require(
-            isinstance(results["caveats"], list) and len(results["caveats"]) == 4
+            isinstance(results["caveats"], list) and len(results["caveats"]) == len(STUDY_CAVEATS)
             and all(isinstance(c, str) and c.strip() for c in results["caveats"]),
-            "Retain the four analytical caveats.",
+            "Retain the analytical caveats.",
         )
     except (KeyError, TypeError, ValueError, ObjectDoesNotExist, ValidationError) as error:
         if isinstance(error, AnalysisError):
@@ -1145,13 +1234,14 @@ def _verify_persisted_hourly_rows(run, hourly_specs):
             "authority_hour_id", "interval_start_utc", "utc_month", "local_date", "local_hour", "local_fold",
             "season", "demand_observation_id", "forecast_observation_id", "demand_decision_id",
             "forecast_decision_id", "actual_mw", "forecast_mw", "error_mw", "absolute_error_mw",
-            "paired", "exclusion_reasons", "authority_weather_hour_id", "temperature_numerator",
+            "paired", "exclusion_reasons", "demand_anomaly_flagged", "demand_anomaly_reasons",
+            "authority_weather_hour_id", "temperature_numerator",
             "temperature_denominator", "weather_contributor_count", "weather_matched", "temp_regime",
         )
         .iterator(chunk_size=STUDY_BATCH_SIZE)
     )
     seen = set()
-    hasher = hashlib.sha256(b"gridforecast-study-reliability-hourly-v1\n")
+    hasher = hashlib.sha256(b"gridforecast-study-reliability-hourly-v2\n")
     ordered_actual = {}
     for row in actual_rows:
         hr_id = row[0]
@@ -1163,7 +1253,9 @@ def _verify_persisted_hourly_rows(run, hourly_specs):
             spec["local_hour"], spec["local_fold"], spec["season"], spec["demand_observation_id"],
             spec["forecast_observation_id"], spec["demand_decision_id"], spec["forecast_decision_id"],
             spec["actual_mw"], spec["forecast_mw"], spec["error_mw"], spec["absolute_error_mw"],
-            spec["paired"], spec["exclusion_reasons"], spec["authority_weather_hour_id"],
+            spec["paired"], spec["exclusion_reasons"],
+            spec["demand_anomaly_flagged"], spec["demand_anomaly_reasons"],
+            spec["authority_weather_hour_id"],
             spec["temperature_numerator"], spec["temperature_denominator"], spec["weather_contributor_count"],
             spec["weather_matched"], spec["temp_regime"],
         )
@@ -1354,11 +1446,15 @@ def _fast_verify_authority_run(code, start_utc, end_utc, *, enforce_full_year):
     if live_wm != run.input_evidence["live_watermarks"]:
         return None, "stale_run"
 
-    # Verify AnalysisHour SQL aggregates match run.results["summary"] and run.results["samples"].
+    # Verify AnalysisHour SQL aggregates match run.results["summary"], ["samples"], and ["demand_anomalies"].
     ah_agg = AnalysisHour.objects.filter(run=run).aggregate(
         count=Count("id"),
         paired_count=Count("id", filter=Q(paired=True)),
         wm_count=Count("id", filter=Q(weather_matched=True)),
+        flagged_count=Count("id", filter=Q(demand_anomaly_flagged=True)),
+        paired_flagged_count=Count("id", filter=Q(paired=True, demand_anomaly_flagged=True)),
+        clean_paired_count=Count("id", filter=Q(paired=True, demand_anomaly_flagged=False)),
+        clean_p_abs_err=Coalesce(Sum("absolute_error_mw", filter=Q(paired=True, demand_anomaly_flagged=False)), 0),
         p_err=Coalesce(Sum("error_mw", filter=Q(paired=True)), 0),
         p_abs_err=Coalesce(Sum("absolute_error_mw", filter=Q(paired=True)), 0),
         p_abs_act=Coalesce(Sum(Abs("actual_mw"), filter=Q(paired=True)), 0),
@@ -1372,10 +1468,16 @@ def _fast_verify_authority_run(code, start_utc, end_utc, *, enforce_full_year):
     summary = run.results["summary"]
     p_sample = run.results["samples"]["paired"]
     w_sample = run.results["samples"]["weather_matched"]
+    da = run.results["demand_anomalies"]
+    clean_p_sample = da["clean_samples"]["paired"]
     if (
         ah_agg["count"] != summary["expected_hours"]
         or ah_agg["paired_count"] != summary["paired_hours"]
         or ah_agg["wm_count"] != summary["weather_matched_hours"]
+        or ah_agg["flagged_count"] != da["flagged_hours"]
+        or ah_agg["paired_flagged_count"] != da["paired_flagged_hours"]
+        or ah_agg["clean_paired_count"] != clean_p_sample["count"]
+        or ah_agg["clean_p_abs_err"] != clean_p_sample["absolute_error_sum_mw"]
         or ah_agg["p_err"] != p_sample["error_sum_mw"]
         or ah_agg["p_abs_err"] != p_sample["absolute_error_sum_mw"]
         or ah_agg["p_abs_act"] != p_sample["absolute_actual_sum_mw"]
@@ -1515,6 +1617,11 @@ def validate_filter_params(raw_params=None):
         errors["sample_mode"] = "Sample mode must be 'available' or 'common'."
         sample_mode = "available"
 
+    demand_quality = clean_str("demand_quality") or DEFAULT_DEMAND_QUALITY
+    if demand_quality not in DEMAND_QUALITY_MODES:
+        errors["demand_quality"] = "Demand quality filter must be 'clean', 'all', or 'flagged'."
+        demand_quality = DEFAULT_DEMAND_QUALITY
+
     return {
         "authority": authority,
         "month": month,
@@ -1524,12 +1631,21 @@ def validate_filter_params(raw_params=None):
         "local_hour": local_hour,
         "temp_regime": temp_regime,
         "sample_mode": sample_mode,
+        "demand_quality": demand_quality,
     }, errors
 
 
-def _summarize_row_group(rows):
+def _row_matches_demand_quality(row, demand_quality):
+    if demand_quality == "clean":
+        return not row["demand_anomaly_flagged"]
+    if demand_quality == "flagged":
+        return bool(row["demand_anomaly_flagged"])
+    return True
+
+
+def _summarize_row_group(rows, *, demand_quality=DEFAULT_DEMAND_QUALITY):
     expected = len(rows)
-    paired_rows = [r for r in rows if r["paired"]]
+    paired_rows = [r for r in rows if r["paired"] and _row_matches_demand_quality(r, demand_quality)]
     wm_rows = [r for r in paired_rows if r["weather_matched"]]
     p_err = sum(r["error_mw"] for r in paired_rows)
     p_abs = sum(r["absolute_error_mw"] for r in paired_rows)
@@ -1548,7 +1664,7 @@ def _summarize_row_group(rows):
     }
 
 
-def _build_breakdowns(rows_by_auth, authorities, allowed_paired_instants=None):
+def _build_breakdowns(rows_by_auth, authorities, allowed_paired_instants=None, *, demand_quality=DEFAULT_DEMAND_QUALITY):
     by_month = defaultdict(lambda: defaultdict(list))
     by_season = defaultdict(lambda: defaultdict(list))
     by_local_hour = defaultdict(lambda: defaultdict(list))
@@ -1557,7 +1673,11 @@ def _build_breakdowns(rows_by_auth, authorities, allowed_paired_instants=None):
     for code in authorities:
         for row in rows_by_auth[code]:
             if allowed_paired_instants is not None:
-                if not row["paired"] or row["interval_start_utc"] not in allowed_paired_instants:
+                if (
+                    not row["paired"]
+                    or not _row_matches_demand_quality(row, demand_quality)
+                    or row["interval_start_utc"] not in allowed_paired_instants
+                ):
                     continue
             by_month[row["utc_month"]][code].append(row)
             by_season[row["season"]][code].append(row)
@@ -1570,7 +1690,7 @@ def _build_breakdowns(rows_by_auth, authorities, allowed_paired_instants=None):
             if key not in grouped:
                 continue
             out[str(key)] = {
-                code: _summarize_row_group(grouped[key].get(code, []))
+                code: _summarize_row_group(grouped[key].get(code, []), demand_quality=demand_quality)
                 for code in authorities
             }
         return out
@@ -1587,6 +1707,10 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
     """Query persisted AnalysisHour rows with SQL filtering and exact available vs. common-hour separation."""
     _require(isinstance(runs_by_authority, dict) and runs_by_authority, "Supply verified AnalysisRun mapping.", "not_built")
     clean_filters = dict(filters) if filters is not None else validate_filter_params()[0]
+    demand_quality = clean_filters.get("demand_quality", DEFAULT_DEMAND_QUALITY)
+    if demand_quality not in DEMAND_QUALITY_MODES:
+        demand_quality = DEFAULT_DEMAND_QUALITY
+    clean_filters["demand_quality"] = demand_quality
     common_authorities = tuple(code for code in AUTHORITIES if code in runs_by_authority)
     _require(bool(common_authorities), "Supply at least one verified AnalysisRun.", "not_built")
     compared_authorities = (
@@ -1616,7 +1740,8 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
     for row in qs.values(
         "run_id", "authority_hour_id", "interval_start_utc", "utc_month", "local_date",
         "local_hour", "local_fold", "season", "actual_mw", "forecast_mw", "error_mw",
-        "absolute_error_mw", "paired", "temperature_numerator", "temperature_denominator",
+        "absolute_error_mw", "paired", "demand_anomaly_flagged", "demand_anomaly_reasons",
+        "temperature_numerator", "temperature_denominator",
         "weather_contributor_count", "weather_matched", "temp_regime",
     ).iterator(chunk_size=STUDY_BATCH_SIZE):
         code = run_id_to_auth[row["run_id"]]
@@ -1633,13 +1758,35 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
     available_by_authority = {}
     paired_sets = {}
     wm_sets = {}
+    anomalies_by_auth = {}
     for code in common_authorities:
-        summary = _summarize_row_group(rows_by_auth[code])
+        summary = _summarize_row_group(rows_by_auth[code], demand_quality=demand_quality)
+        flagged_rows = [r for r in rows_by_auth[code] if r["demand_anomaly_flagged"]]
+        flagged_paired_rows = [r for r in flagged_rows if r["paired"]]
+        stale_hrs = sum(1 for r in flagged_rows if "demand_stale_run" in r["demand_anomaly_reasons"])
+        outlier_hrs = sum(1 for r in flagged_rows if "demand_outlier" in r["demand_anomaly_reasons"])
+        anom_summary = {
+            "flagged_hours": len(flagged_rows),
+            "flagged_paired_hours": len(flagged_paired_rows),
+            "stale_run_hours": stale_hrs,
+            "outlier_hours": outlier_hrs,
+            "excluded_by_mode": len(flagged_paired_rows) if demand_quality == "clean" else 0,
+        }
+        anomalies_by_auth[code] = anom_summary
         summary["exclusion_reason_counts"] = dict(sorted(exclusion_counts_by_auth[code].items()))
         summary["reason_counts_are_non_additive"] = True
+        summary["demand_anomalies"] = anom_summary
         available_by_authority[code] = summary
-        paired_sets[code] = {r["interval_start_utc"] for r in rows_by_auth[code] if r["paired"]}
-        wm_sets[code] = {r["interval_start_utc"] for r in rows_by_auth[code] if r["weather_matched"]}
+        paired_sets[code] = {
+            r["interval_start_utc"]
+            for r in rows_by_auth[code]
+            if r["paired"] and _row_matches_demand_quality(r, demand_quality)
+        }
+        wm_sets[code] = {
+            r["interval_start_utc"]
+            for r in rows_by_auth[code]
+            if r["weather_matched"] and _row_matches_demand_quality(r, demand_quality)
+        }
 
     common_paired_instants = set.intersection(*(paired_sets[c] for c in common_authorities))
     common_wm_instants = set.intersection(*(wm_sets[c] for c in common_authorities))
@@ -1648,11 +1795,13 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
     for code in compared_authorities:
         common_p_rows = [
             r for r in rows_by_auth[code]
-            if r["paired"] and r["interval_start_utc"] in common_paired_instants
+            if r["paired"] and _row_matches_demand_quality(r, demand_quality)
+            and r["interval_start_utc"] in common_paired_instants
         ]
         common_w_rows = [
             r for r in rows_by_auth[code]
-            if r["weather_matched"] and r["interval_start_utc"] in common_wm_instants
+            if r["weather_matched"] and _row_matches_demand_quality(r, demand_quality)
+            and r["interval_start_utc"] in common_wm_instants
         ]
         avail = available_by_authority[code]
         common_by_authority[code] = {
@@ -1688,13 +1837,17 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
 
     use_common = clean_filters["sample_mode"] == "common"
     available_filtered = {code: available_by_authority[code] for code in compared_authorities}
-    breakdowns_available = _build_breakdowns(rows_by_auth, compared_authorities, allowed_paired_instants=None)
-    breakdowns_common = _build_breakdowns(rows_by_auth, compared_authorities, allowed_paired_instants=common_paired_instants)
+    breakdowns_available = _build_breakdowns(
+        rows_by_auth, compared_authorities, allowed_paired_instants=None, demand_quality=demand_quality,
+    )
+    breakdowns_common = _build_breakdowns(
+        rows_by_auth, compared_authorities, allowed_paired_instants=common_paired_instants, demand_quality=demand_quality,
+    )
 
     candidate_top = []
     for code in compared_authorities:
         for row in rows_by_auth[code]:
-            if not row["paired"]:
+            if not row["paired"] or not _row_matches_demand_quality(row, demand_quality):
                 continue
             if use_common and row["interval_start_utc"] not in common_paired_instants:
                 continue
@@ -1719,6 +1872,8 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
             "forecast_mw": r["forecast_mw"],
             "error_mw": r["error_mw"],
             "absolute_error_mw": r["absolute_error_mw"],
+            "demand_anomaly_flagged": bool(r["demand_anomaly_flagged"]),
+            "demand_anomaly_reasons": list(r["demand_anomaly_reasons"]),
             "temperature_numerator": r["temperature_numerator"],
             "temperature_denominator": r["temperature_denominator"],
             "weather_contributor_count": r["weather_contributor_count"],
@@ -1735,6 +1890,7 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
         gates_by_authority[code] = qg
         all_failed_gates.extend(qg["failed_gates"])
 
+    compared_anomalies = {code: anomalies_by_auth[code] for code in compared_authorities}
     return {
         "filters": clean_filters,
         "compared_authorities": list(compared_authorities),
@@ -1746,6 +1902,14 @@ def query_study_reliability(runs_by_authority, filters=None, *, top_errors_limit
         },
         "active_breakdowns": breakdowns_common if use_common else breakdowns_available,
         "top_errors": top_errors,
+        "demand_anomalies": {
+            "mode": demand_quality,
+            "total_flagged_hours": sum(v["flagged_hours"] for v in compared_anomalies.values()),
+            "total_flagged_paired_hours": sum(v["flagged_paired_hours"] for v in compared_anomalies.values()),
+            "total_stale_run_hours": sum(v["stale_run_hours"] for v in compared_anomalies.values()),
+            "total_outlier_hours": sum(v["outlier_hours"] for v in compared_anomalies.values()),
+            "by_authority": compared_anomalies,
+        },
         "quality_gates": {
             "by_authority": gates_by_authority,
             "failed_gates": all_failed_gates,
