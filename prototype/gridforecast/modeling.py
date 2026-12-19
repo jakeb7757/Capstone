@@ -16,6 +16,7 @@ from django.utils.timezone import is_naive
 
 from gridforecast.availability import (
     AvailabilityError,
+    CAUSAL_DEMAND_QUALITY_POLICY,
     CLOSER_LAG_EXTRA_FEATURES,
     CLOSER_LAG_FEATURE_NAMES,
     DEVELOPMENT_PARSERS,
@@ -30,6 +31,7 @@ from gridforecast.availability import (
     feature_vector_tuple,
     prepare_authority_availability_and_features,
 )
+from gridforecast.demand_quality import DEFAULT_MIN_STALE_RUN_HOURS
 from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START
 from gridforecast.ingestion.electricity import MWValueError, parse_whole_mw
 from gridforecast.ingestion.identity import configuration_identity
@@ -59,9 +61,9 @@ from gridforecast.models.revisions import _valid_evidence_snapshot
 from gridforecast.weather_proxies import STUDY_PROXY_SPECS
 
 
-STUDY_MODEL_ALGORITHM = "study-2025-six-comparator-v3"
-MODEL_CONFIG_SCHEMA = "gridforecast-study-modeling-config-v3"
-MODEL_RESULT_SCHEMA = "gridforecast-study-modeling-result-v3"
+STUDY_MODEL_ALGORITHM = "study-2025-six-comparator-v4"
+MODEL_CONFIG_SCHEMA = "gridforecast-study-modeling-config-v4"
+MODEL_RESULT_SCHEMA = "gridforecast-study-modeling-result-v4"
 STUDY_BATCH_SIZE = 5000
 ADR0009_CONDITIONAL_MONTHLY_THRESHOLD_PCT = 90
 EXPERIMENT_DISPLAY_LABEL = "Retrospective under availability assumptions"
@@ -94,7 +96,8 @@ MODELING_CAVEATS = (
     "Each authority fits StandardScaler and five parametric comparators once as of 2025-08-31T17:00:00Z with a 55-hour training embargo [2025-08-29T17:00Z, 2025-09-01T00:00Z): 17-feature OLS, 15-feature Ridge and HuberRegressor on raw demand (omitting annual_sin/annual_cos), and 18-feature QuantileRegressor (q=0.5) and HistGradientBoostingRegressor (loss='absolute_error') on residual weekly differences (Dt - D(t-168h)) using D(t-96h) and WeatherProxy(t-72h), with zero validation tuning or refitting.",
     "Published EIA-930 Demand Forecast (DF) is strictly excluded from regression predictors and shown separately on the 7-way intersection as a currently archived comparator with unverified issue times.",
     "FUEL_WNB is 100% structurally non-reporting across SWPP, MISO, and ERCO; wind generation share uses active FUEL_WND / positive aggregate NG without zero-filling.",
-    "Failed ADR-0009 monthly >=90% conditional regression sample gates (including ERCO December 2025) and any losses against the 168h seasonal-naive baseline are retained honestly without threshold waivers.",
+    "Failed ADR-0009 monthly >=90% conditional regression sample gates (including SWPP 2025-02..07/10/12 under causal demand filtering, MISO 2025-08, and ERCO 2025-12) and any losses against the 168h seasonal-naive baseline are retained honestly without threshold waivers.",
+    "Causal reported-demand anomaly filtering (ADR-0065) excludes >=6h stale runs truncated at origin_utc - 49h and values outside each authority's training-only frozen Tukey 3*IQR fence (plus D <= 0) from training and primary evaluation without look-ahead leakage; raw unfiltered-evaluation sensitivity is reported side by side.",
 )
 
 
@@ -180,6 +183,8 @@ def study_modeling_configuration(
         "result_schema": MODEL_RESULT_SCHEMA,
         "grid_delay_hours": GRID_DELAY_HOURS,
         "weather_delay_hours": WEATHER_DELAY_HOURS,
+        "demand_quality_policy": CAUSAL_DEMAND_QUALITY_POLICY,
+        "demand_stale_run_min_hours": DEFAULT_MIN_STALE_RUN_HOURS,
         "features": list(FEATURE_NAMES),
         "no_annual_features": list(NO_ANNUAL_FEATURE_NAMES),
         "closer_lag_features": list(CLOSER_LAG_FEATURE_NAMES),
@@ -884,7 +889,7 @@ def _partition_window_bounds(partition, start_utc, end_utc, validation_start, ho
 
 def _verify_stored_rows_hashes(run):
     """Recompute availability_checks_sha256 and predictions_sha256 from stored SQLite rows."""
-    ac_hasher = hashlib.sha256(b"gridforecast-modeling-availability-rows-v1\n")
+    ac_hasher = hashlib.sha256(b"gridforecast-modeling-availability-rows-v2\n")
     ac_rows = (
         AvailabilityCheck.objects.filter(run=run)
         .order_by("interval_start_utc")
@@ -892,18 +897,18 @@ def _verify_stored_rows_hashes(run):
             "authority_hour_id", "interval_start_utc", "partition", "local_date",
             "local_hour", "local_fold", "origin_utc", "structural_eligible",
             "target_demand_present", "baseline_eligible", "ols_feature_eligible",
-            "common_eligible", "rejection_reasons",
+            "demand_quality_eligible", "common_eligible", "rejection_reasons",
         )
         .iterator(chunk_size=STUDY_BATCH_SIZE)
     )
     ac_count = 0
     for (
-        hr_id, iv, part, ldate, lhour, lfold, origin, s_el, t_el, b_el, o_el, c_el, reasons,
+        hr_id, iv, part, ldate, lhour, lfold, origin, s_el, t_el, b_el, o_el, dq_el, c_el, reasons,
     ) in ac_rows:
         ac_count += 1
         _hash_canonical(ac_hasher, [
             hr_id, _iso_z(iv), part, ldate.isoformat(), lhour, lfold, _iso_z(origin),
-            s_el, t_el, b_el, o_el, c_el, reasons,
+            s_el, t_el, b_el, o_el, dq_el, c_el, reasons,
         ])
 
     pred_hasher = hashlib.sha256(b"gridforecast-modeling-prediction-rows-v1\n")
@@ -1010,6 +1015,11 @@ def _build_or_reuse_single_authority(
     from threadpoolctl import threadpool_limits
 
     fitted_models, preprocessing_json, coefficients_json = fit_authority_models(checks)
+    preprocessing_json = {
+        **preprocessing_json,
+        "demand_quality_policy": CAUSAL_DEMAND_QUALITY_POLICY,
+        "demand_quality_fence": prep["demand_quality_summary"]["train_tukey_fence"],
+    }
 
     # In-sample training fit diagnostics (not stored in out-of-sample Prediction table).
     train_eligible = [c for c in checks if c["partition"] == "train" and c["common_eligible"]]
@@ -1195,14 +1205,91 @@ def _build_or_reuse_single_authority(
             },
         }
 
+    # Unfiltered-evaluation sensitivity (Design C): score the same clean-trained models on all
+    # raw structural+feature-eligible evaluation rows (zero extra Prediction rows or refits).
+    unfiltered_sensitivity = {}
+    for part in ("validation", "holdout"):
+        raw_checks = [
+            c for c in checks
+            if c["partition"] == part
+            and c["structural_eligible"]
+            and c["target_demand_present"]
+            and c["baseline_eligible"]
+            and c["ols_feature_eligible"]
+        ]
+        clean_cnt = sum(1 for c in raw_checks if c["common_eligible"])
+        raw_pairs_by_comp = {
+            "seasonal_naive_168h": [
+                (c["target_demand_mw"], float(c["demand_lag_168h_mw"])) for c in raw_checks
+            ],
+        }
+        if raw_checks:
+            with threadpool_limits(limits=1):
+                for comp, (comp_scaler, comp_model, comp_features, target_mode) in fitted_models.items():
+                    x_raw = np.array(
+                        [feature_vector_tuple(c["feature_values"], comp_features) for c in raw_checks],
+                        dtype=np.float64,
+                    )
+                    preds_raw = comp_model.predict(comp_scaler.transform(x_raw))
+                    raw_pairs = []
+                    for c, val in zip(raw_checks, preds_raw):
+                        pred_f = (
+                            float(c["feature_values"]["demand_lag_168h_mw"]) + float(val)
+                            if target_mode == "delta_168h"
+                            else float(val)
+                        )
+                        _require(
+                            math.isfinite(pred_f),
+                            f"Non-finite raw-sensitivity {comp} prediction for {authority_code}.",
+                            "non_finite_prediction",
+                        )
+                        raw_pairs.append((c["target_demand_mw"], pred_f))
+                    raw_pairs_by_comp[comp] = raw_pairs
+        else:
+            for comp in PARAMETRIC_COMPARATORS:
+                raw_pairs_by_comp[comp] = []
+
+        hourly_raw = {
+            comp: summarize_hourly_predictions(raw_pairs_by_comp[comp])
+            for comp in MODEL_COMPARATORS
+        }
+        raw_naive_mae = hourly_raw["seasonal_naive_168h"]["mae_mw"]
+        raw_vs_naive = {}
+        for comp in PARAMETRIC_COMPARATORS:
+            c_mae = hourly_raw[comp]["mae_mw"]
+            if c_mae is not None and raw_naive_mae is not None:
+                beats = Decimal(c_mae) < Decimal(raw_naive_mae)
+                diff_str = _dec_str(float(Decimal(c_mae) - Decimal(raw_naive_mae)), places=6)
+            else:
+                beats = None
+                diff_str = None
+            raw_vs_naive[comp] = {
+                "beats_seasonal_naive_hourly_mae": beats,
+                "minus_naive_mae_mw": diff_str,
+            }
+        raw_avail_maes = [
+            (Decimal(hourly_raw[comp]["mae_mw"]), comp)
+            for comp in ("seasonal_naive_168h", *PARAMETRIC_COMPARATORS)
+            if hourly_raw[comp]["mae_mw"] is not None
+        ]
+        raw_best = min(raw_avail_maes, key=lambda pair: pair[0])[1] if raw_avail_maes else None
+        unfiltered_sensitivity[part] = {
+            "raw_count": len(raw_checks),
+            "clean_count": clean_cnt,
+            "excluded_demand_anomaly_count": len(raw_checks) - clean_cnt,
+            "hourly_raw_sample": hourly_raw,
+            "vs_seasonal_naive": raw_vs_naive,
+            "best_comparator": raw_best,
+        }
+
     # Compute deterministic row hashes before persistence.
-    ac_hasher = hashlib.sha256(b"gridforecast-modeling-availability-rows-v1\n")
+    ac_hasher = hashlib.sha256(b"gridforecast-modeling-availability-rows-v2\n")
     for c in checks:
         _hash_canonical(ac_hasher, [
             c["authority_hour_id"], _iso_z(c["interval_start_utc"]), c["partition"],
             c["local_date"].isoformat(), c["local_hour"], c["local_fold"], _iso_z(c["origin_utc"]),
             c["structural_eligible"], c["target_demand_present"], c["baseline_eligible"],
-            c["ols_feature_eligible"], c["common_eligible"], c["rejection_reasons"],
+            c["ols_feature_eligible"], c["demand_quality_eligible"], c["common_eligible"], c["rejection_reasons"],
         ])
 
     pred_hasher = hashlib.sha256(b"gridforecast-modeling-prediction-rows-v1\n")
@@ -1224,6 +1311,7 @@ def _build_or_reuse_single_authority(
         "availability_check_count": len(checks),
         "prediction_row_count": len(prediction_specs),
         "sample_loss_summary": prep["loss_summary"],
+        "demand_quality_summary": prep["demand_quality_summary"],
         "adr0009_conditional_monthly_gates": conditional_gates,
         "training_fit": {
             "fit_cutoff_utc": _iso_z(fit_cutoff_utc),
@@ -1233,6 +1321,7 @@ def _build_or_reuse_single_authority(
             },
         },
         "partitions": partition_summaries,
+        "unfiltered_eval_sensitivity": unfiltered_sensitivity,
         "caveats": list(MODELING_CAVEATS),
     }
     _, result_sha256 = configuration_identity(results_json)
@@ -1279,6 +1368,7 @@ def _build_or_reuse_single_authority(
                 target_demand_present=c["target_demand_present"],
                 baseline_eligible=c["baseline_eligible"],
                 ols_feature_eligible=c["ols_feature_eligible"],
+                demand_quality_eligible=c["demand_quality_eligible"],
                 common_eligible=c["common_eligible"],
                 rejection_reasons=c["rejection_reasons"],
                 constituent_summary=c["constituent_summary"],
@@ -1589,7 +1679,7 @@ def render_model_evaluation_markdown(runs_by_authority):
     lines = [
         "# GridForecast Phase 4 Model Evaluation Report",
         "",
-        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority models (`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo): 17-feature OLS, 15-feature Ridge & HuberRegressor on raw demand (`annual_sin`/`annual_cos` omitted), and 18-feature QuantileRegressor (`q=0.5`) & HistGradientBoostingRegressor (`loss='absolute_error'`) on weekly delta `Dt - D(t-168h)` using `D(t-96h)` and `WeatherProxy(t-72h)` vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058, 0060, 0061`).",
+        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority models (`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo) with causal reported-demand anomaly filtering (`<= origin_utc - 49h` stale runs + training-only frozen Tukey `3*IQR` fence): 17-feature OLS, 15-feature Ridge & HuberRegressor on raw demand (`annual_sin`/`annual_cos` omitted), and 18-feature QuantileRegressor (`q=0.5`) & HistGradientBoostingRegressor (`loss='absolute_error'`) on weekly delta `Dt - D(t-168h)` using `D(t-96h)` and `WeatherProxy(t-72h)` vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058, 0060, 0061, 0065`).",
         "",
         "## 1. Headline Holdout & Validation Comparison (Identical Common-Sample Rows)",
         "",
@@ -1682,8 +1772,8 @@ def render_model_evaluation_markdown(runs_by_authority):
         "",
         "## 4. Sample Eligibility & Exclusion Funnel (26,280 Expected 2025 Target Hours)",
         "",
-        "| Authority | Partition | Expected Hrs | Structural Eligible | Common Eligible | Excluded Hrs | Primary Exclusion Counts |",
-        "|---|---|---:|---:|---:|---:|---|",
+        "| Authority | Partition | Expected Hrs | Structural Eligible | Common Eligible | Demand-Anomaly Excl. | Total Excluded | Primary Exclusion Counts |",
+        "|---|---|---:|---:|---:|---:|---:|---|",
     ])
     for code in AUTHORITIES:
         run = runs_by_authority.get(code)
@@ -1693,10 +1783,43 @@ def render_model_evaluation_markdown(runs_by_authority):
         for part in ("train", "validation", "holdout"):
             row = loss[part]
             excl = row["expected"] - row["common_eligible"]
+            dq_excl = row.get("demand_quality_excluded", 0)
             reasons_txt = ", ".join(f"`{k}`={v}" for k, v in row["reasons"].items()) or "None"
             lines.append(
                 f"| `{code}` | `{part}` | {row['expected']:,} | {row['structural_eligible']:,} | "
-                f"{row['common_eligible']:,} | {excl:,} | {reasons_txt} |"
+                f"{row['common_eligible']:,} | {dq_excl:,} | {excl:,} | {reasons_txt} |"
+            )
+
+    lines.extend([
+        "",
+        "### Unfiltered-Evaluation Sensitivity (Clean Causal Eval vs. Raw Unfiltered Eval, ADR-0065)",
+        "",
+        "Same August 31 clean-trained models scored on clean causal rows vs. all raw structural/feature-eligible evaluation rows.",
+        "",
+        "| Authority | Partition | Clean n | Raw n | Anom Excl. | Clean Naive MAE | Raw Naive MAE | Clean Ridge MAE | Raw Ridge MAE | Clean Huber MAE | Raw Huber MAE | Clean Quantile ΔD | Raw Quantile ΔD | Clean HistGBR ΔD | Raw HistGBR ΔD | Clean Best | Raw Best |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
+    ])
+    for code in AUTHORITIES:
+        run = runs_by_authority.get(code)
+        if run is None:
+            continue
+        sens_map = run.results.get("unfiltered_eval_sensitivity", {})
+        for part in ("validation", "holdout"):
+            pdata = run.results["partitions"][part]
+            sdata = sens_map.get(part)
+            if not sdata:
+                continue
+            hc = pdata["hourly_common_sample"]
+            hr = sdata["hourly_raw_sample"]
+            lines.append(
+                f"| `{code}` | `{part}` | {sdata['clean_count']:,} | {sdata['raw_count']:,} | {sdata['excluded_demand_anomaly_count']:,} | "
+                f"{_fmt2(hc['seasonal_naive_168h']['mae_mw'])} | {_fmt2(hr['seasonal_naive_168h']['mae_mw'])} | "
+                f"{_fmt2(hc['ridge_lagged']['mae_mw'])} | {_fmt2(hr['ridge_lagged']['mae_mw'])} | "
+                f"{_fmt2(hc['huber_lagged']['mae_mw'])} | {_fmt2(hr['huber_lagged']['mae_mw'])} | "
+                f"{_fmt2(hc['quantile_delta_lagged']['mae_mw'])} | {_fmt2(hr['quantile_delta_lagged']['mae_mw'])} | "
+                f"{_fmt2(hc['hist_gbr_delta_lagged']['mae_mw'])} | {_fmt2(hr['hist_gbr_delta_lagged']['mae_mw'])} | "
+                f"{COMPARATOR_DISPLAY_NAMES.get(pdata.get('best_comparator'), '—')} | "
+                f"{COMPARATOR_DISPLAY_NAMES.get(sdata.get('best_comparator'), '—')} |"
             )
 
     lines.extend([

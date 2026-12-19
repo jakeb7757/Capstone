@@ -4,7 +4,7 @@
 {% block header_title %}
 <span class="brand-eyebrow">GridForecast · Phase 4</span>
 <h1>OLS, Ridge, Huber, Quantile &Delta;D &amp; HistGBR &Delta;D vs. 168h seasonal-naive</h1>
-<p class="scope">{{ experiment_label }} · Single Aug 31 fit · Closer 96h/72h lags · Zero DF predictors</p>
+<p class="scope">{{ experiment_label }} · Single Aug 31 fit · Closer 96h/72h lags · Causal demand-anomaly filtering (ADR-0065) · Zero DF predictors</p>
 {% endblock %}
 
 {% block nav_models_cls %}is-active{% endblock %}
@@ -41,7 +41,7 @@
     </summary>
     <div class="alert-strip-body">
       <h2 id="experiment-disclosure-heading">{{ experiment_label }}</h2>
-      <p>Every result below is a <strong>retrospective experiment under assumed reporting delays</strong> (48h grid interval end, 24h NOAA observation time, preceding-local-day noon origin). Five parametric models fit once on Jan–Aug train rows (17-feature OLS reference, 15-feature Ridge &amp; HuberRegressor on raw demand omitting <code>annual_sin</code>/<code>annual_cos</code>, and 18-feature QuantileRegressor <code>q=0.5</code> &amp; HistGradientBoostingRegressor <code>loss=absolute_error</code> on weekly residual &Delta;D<sub>t</sub> using <code>D(t-96h)</code> and <code>WeatherProxy(t-72h)</code>) are scored side by side against the elapsed-168h seasonal-naive baseline.</p>
+      <p>Every result below is a <strong>retrospective experiment under assumed reporting delays</strong> (48h grid interval end, 24h NOAA observation time, preceding-local-day noon origin) with <strong>causal reported-demand anomaly filtering</strong> (ADR-0065: contiguous &ge;6h stale runs truncated at <code>origin_utc - 49h</code> and training-only frozen Tukey 3&times;IQR / <code>D &le; 0</code> outliers excluded from training and primary evaluation). Five parametric models fit once on Jan–Aug train rows (17-feature OLS reference, 15-feature Ridge &amp; HuberRegressor on raw demand omitting <code>annual_sin</code>/<code>annual_cos</code>, and 18-feature QuantileRegressor <code>q=0.5</code> &amp; HistGradientBoostingRegressor <code>loss=absolute_error</code> on weekly residual &Delta;D<sub>t</sub> using <code>D(t-96h)</code> and <code>WeatherProxy(t-72h)</code>) are scored side by side against the elapsed-168h seasonal-naive baseline.</p>
       {% if failed_gates %}
       <p><strong>Failed ADR-0009 monthly conditional sample gates (&lt; 90%):</strong>
         {% for g in failed_gates %}{% if not forloop.first %}; {% endif %}<code>{{ g.authority }} {{ g.month }}</code> ({{ g.common_eligible }}/{{ g.expected }} = {{ g.coverage_percent }}%){% endfor %}.
@@ -223,6 +223,7 @@
             <th scope="col">Expected Hrs</th>
             <th scope="col">Structural Eligible</th>
             <th scope="col">Common Eligible</th>
+            <th scope="col">Demand-Anomaly Excl.</th>
             <th scope="col">Excluded</th>
             <th scope="col">Exclusion Reasons</th>
           </tr>
@@ -235,6 +236,7 @@
             <td>{{ row.expected }}</td>
             <td>{{ row.structural_eligible }}</td>
             <td>{{ row.common_eligible }}</td>
+            <td>{{ row.demand_anomaly_excluded }}</td>
             <td>{{ row.excluded }}</td>
             <td>
               {% if row.reasons %}
@@ -275,6 +277,61 @@
       </div>
     </details>
   </section>
+
+  {% if sensitivity_rows %}
+  <section aria-labelledby="sensitivity-heading">
+    <div class="section-head">
+      <h2 id="sensitivity-heading">Unfiltered-evaluation sensitivity (ADR-0065: Clean Causal vs. Raw Eval)</h2>
+      <p class="muted">Same clean-trained Aug 31 models scored on clean causal rows vs. all raw structural/feature-eligible evaluation rows (no refit).</p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Authority</th>
+            <th scope="col">Partition</th>
+            <th scope="col">Clean / Raw Hrs</th>
+            <th scope="col">Anom Excl.</th>
+            <th scope="col">Clean Naive</th>
+            <th scope="col">Raw Naive</th>
+            <th scope="col">Clean Ridge</th>
+            <th scope="col">Raw Ridge</th>
+            <th scope="col">Clean Huber</th>
+            <th scope="col">Raw Huber</th>
+            <th scope="col">Clean Quantile &Delta;D</th>
+            <th scope="col">Raw Quantile &Delta;D</th>
+            <th scope="col">Clean HistGBR &Delta;D</th>
+            <th scope="col">Raw HistGBR &Delta;D</th>
+            <th scope="col">Clean Best</th>
+            <th scope="col">Raw Best</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in sensitivity_rows %}
+          <tr>
+            <td><strong>{{ row.authority }}</strong></td>
+            <td>{{ row.partition }}</td>
+            <td>{{ row.clean_count }} / {{ row.raw_count }}</td>
+            <td>{{ row.excluded_anom }}</td>
+            <td>{{ row.clean_naive_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.raw_naive_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.clean_ridge_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.raw_ridge_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.clean_huber_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.raw_huber_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.clean_quantile_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.raw_quantile_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.clean_gbr_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.raw_gbr_mae|default_if_none:"Unavailable" }}</td>
+            <td>{{ row.clean_best }}</td>
+            <td>{{ row.raw_best }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
 
   <section aria-labelledby="coefficients-provenance-heading">
     <h2 id="coefficients-provenance-heading">Frozen August 31 model parameters, importances &amp; ModelRun provenance</h2>

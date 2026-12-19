@@ -186,6 +186,7 @@ class AvailabilityCheck(models.Model):
     target_demand_present = models.BooleanField()
     baseline_eligible = models.BooleanField()
     ols_feature_eligible = models.BooleanField()
+    demand_quality_eligible = models.BooleanField(default=True)
     common_eligible = models.BooleanField()
     rejection_reasons = models.JSONField(default=list, blank=True)
     constituent_summary = models.JSONField()
@@ -220,6 +221,7 @@ class AvailabilityCheck(models.Model):
                         target_demand_present=True,
                         baseline_eligible=True,
                         ols_feature_eligible=True,
+                        demand_quality_eligible=True,
                         latest_grid_available_at_utc__isnull=False,
                         latest_weather_observed_at_utc__isnull=False,
                         latest_weather_available_at_utc__isnull=False,
@@ -320,9 +322,10 @@ class AvailabilityCheck(models.Model):
             and self.target_demand_present
             and self.baseline_eligible
             and self.ols_feature_eligible
+            and self.demand_quality_eligible
         )
         if self.common_eligible != expected_common:
-            errors["common_eligible"] = "common_eligible must equal the conjunction of all four eligibility flags."
+            errors["common_eligible"] = "common_eligible must equal the conjunction of all five eligibility flags."
 
         if self.common_eligible:
             if self.rejection_reasons != []:
@@ -365,7 +368,7 @@ class AvailabilityCheck(models.Model):
                 "latest_weather_observed_at_utc", "latest_weather_available_at_utc",
                 "grid_delay_hours", "weather_delay_hours",
                 "structural_eligible", "target_demand_present",
-                "baseline_eligible", "ols_feature_eligible", "common_eligible",
+                "baseline_eligible", "ols_feature_eligible", "demand_quality_eligible", "common_eligible",
                 "rejection_reasons", "constituent_summary",
             ),
             errors,

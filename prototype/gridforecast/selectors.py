@@ -834,6 +834,7 @@ def study_models_page():
     runs_by_auth = {code: statuses[code][0] for code in AUTHORITIES}
     headline_rows = []
     seven_way_rows = []
+    sensitivity_rows = []
     funnel_rows = []
     failed_gates = []
     provenance_runs = []
@@ -875,6 +876,7 @@ def study_models_page():
             "gbr_min_leaf": models_coef["hist_gbr_delta_lagged"]["min_samples_leaf"],
         })
 
+        sens_map = res.get("unfiltered_eval_sensitivity", {})
         for part in ("validation", "holdout"):
             pdata = res["partitions"][part]
             hc = pdata["hourly_common_sample"]
@@ -886,6 +888,28 @@ def study_models_page():
             naive = hc["seasonal_naive_168h"]
             vs = pdata["vs_seasonal_naive"]
             best = pdata.get("best_comparator")
+            sdata = sens_map.get(part)
+            if sdata:
+                hr = sdata["hourly_raw_sample"]
+                sensitivity_rows.append({
+                    "authority": code,
+                    "partition": part.title(),
+                    "clean_count": sdata["clean_count"],
+                    "raw_count": sdata["raw_count"],
+                    "excluded_anom": sdata["excluded_demand_anomaly_count"],
+                    "clean_naive_mae": _fmt_decimal_str(naive["mae_mw"]),
+                    "raw_naive_mae": _fmt_decimal_str(hr["seasonal_naive_168h"]["mae_mw"]),
+                    "clean_ridge_mae": _fmt_decimal_str(ridge["mae_mw"]),
+                    "raw_ridge_mae": _fmt_decimal_str(hr["ridge_lagged"]["mae_mw"]),
+                    "clean_huber_mae": _fmt_decimal_str(huber["mae_mw"]),
+                    "raw_huber_mae": _fmt_decimal_str(hr["huber_lagged"]["mae_mw"]),
+                    "clean_quantile_mae": _fmt_decimal_str(quant["mae_mw"]),
+                    "raw_quantile_mae": _fmt_decimal_str(hr["quantile_delta_lagged"]["mae_mw"]),
+                    "clean_gbr_mae": _fmt_decimal_str(gbr["mae_mw"]),
+                    "raw_gbr_mae": _fmt_decimal_str(hr["hist_gbr_delta_lagged"]["mae_mw"]),
+                    "clean_best": modeling.COMPARATOR_DISPLAY_NAMES.get(best, "—"),
+                    "raw_best": modeling.COMPARATOR_DISPLAY_NAMES.get(sdata.get("best_comparator"), "—"),
+                })
             any_beats = any(
                 vs[comp]["beats_seasonal_naive_hourly_mae"] is True
                 for comp in modeling.PARAMETRIC_COMPARATORS
@@ -985,6 +1009,7 @@ def study_models_page():
                 "expected": row["expected"],
                 "structural_eligible": row["structural_eligible"],
                 "common_eligible": row["common_eligible"],
+                "demand_anomaly_excluded": row.get("demand_quality_excluded", 0),
                 "excluded": row["expected"] - row["common_eligible"],
                 "reasons": [
                     {"code": k, "count": v} for k, v in sorted(row["reasons"].items())
@@ -1066,6 +1091,7 @@ def study_models_page():
         "experiment_label": modeling.EXPERIMENT_DISPLAY_LABEL,
         "headline_rows": headline_rows,
         "seven_way_rows": seven_way_rows,
+        "sensitivity_rows": sensitivity_rows,
         "funnel_rows": funnel_rows,
         "monthly_gate_rows": monthly_gate_rows,
         "failed_gates": failed_gates,
