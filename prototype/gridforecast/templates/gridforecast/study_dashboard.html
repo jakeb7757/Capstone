@@ -116,6 +116,14 @@
             {% endfor %}
           </select>
         </div>
+        <div>
+          <label for="id_demand_quality">Demand quality</label>
+          <select id="id_demand_quality" name="demand_quality">
+            {% for val, label in filter_options.demand_qualities %}
+            <option value="{{ val }}"{% if form_values.demand_quality == val %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
         <div class="filter-actions">
           <button type="submit">Apply</button>
           <a class="btn btn-secondary" href="{% url 'reliability-results' %}">Reset</a>
@@ -128,14 +136,14 @@
   <details id="gates-caveats" class="alert-strip warning" aria-labelledby="gates-heading">
     <summary>
       <span class="strip-summary-main">
-        <span class="pill pill-warn">ADR-0009 Quality Gates</span>
-        <span><strong>{{ failed_gates|length }}</strong> surfaced failed gate(s) (ERCO Dec D/DF 93.55%, KMAF Oct 83.47%) &middot; <strong>{{ full_audit_failed_count }} failed gates</strong> in full audit &middot; Retrospective snapshot (unverified issue times)</span>
+        <span class="pill pill-warn">ADR-0009 Quality Gates &amp; ADR-0064 Demand Checks</span>
+        <span><strong>{{ failed_gates|length }}</strong> surfaced failed gate(s) (ERCO Dec D/DF 93.55%, KMAF Oct 83.47%) &middot; <strong>{{ full_audit_failed_count }} failed gates</strong> in full audit &middot; <strong>{{ demand_anomalies.total_flagged_hours }}</strong> flagged demand anomaly hrs ({{ demand_anomalies.total_stale_run_hours }} stale-run, {{ demand_anomalies.total_outlier_hours }} outlier) &middot; {{ demand_quality_label }}</span>
       </span>
       <span class="strip-toggle">gates &amp; caveats</span>
     </summary>
     <div class="alert-strip-body">
-      <h2 id="gates-heading">ADR-0009 failed quality gates &amp; analytical caveats</h2>
-      <p><strong>Full-study audit status:</strong> Reliability/weather runs surface <strong>{{ failed_gates|length }}</strong> failed gate(s) below for the compared authorities; across all six EIA families and 13 NOAA stations, the full ADR-0009 audit in <code>prototype/reports/ingestion_summary.md</code> records <strong>{{ full_audit_failed_count }} failed gates</strong> (<code>ERCO</code> Dec 2025 <code>D</code>/<code>DF</code> at 93.55%, <code>KMAF</code> Oct 2025 at 83.47%, <code>ERCO FUEL_UES</code> at 94.86%, and 12 bilateral interchange series). Failed data remains explicitly disclosed without interpolation or exclusion waivers.</p>
+      <h2 id="gates-heading">ADR-0009 failed quality gates &amp; ADR-0064 demand anomaly disclosures</h2>
+      <p><strong>Full-study audit status:</strong> Reliability/weather runs surface <strong>{{ failed_gates|length }}</strong> failed gate(s) below for the compared authorities; across all six EIA families and 13 NOAA stations, the full ADR-0009 audit in <code>prototype/reports/ingestion_summary.md</code> records <strong>{{ full_audit_failed_count }} failed gates</strong> (<code>ERCO</code> Dec 2025 <code>D</code>/<code>DF</code> at 93.55%, <code>KMAF</code> Oct 2025 at 83.47%, <code>ERCO FUEL_UES</code> at 94.86%, and 12 bilateral interchange series). Under ADR-0064, <strong>{{ demand_anomalies.total_flagged_hours }}</strong> reported-demand hours in the active slice are flagged (<code>{{ demand_anomalies.total_stale_run_hours }}</code> stale-run <code>&gt;=6h</code>, <code>{{ demand_anomalies.total_outlier_hours }}</code> Tukey/non-positive outlier) and excluded by default (<code>demand_quality=clean</code>) without altering raw source records.</p>
       <ul>
         {% for caveat in caveats %}
         <li>{{ caveat }}</li>
@@ -213,6 +221,7 @@
             {% endfor %}
           </div>
           <p class="sample-sub">Weather-matched: <strong>{{ card.available.weather_matched_hours }}</strong> hrs ({{ card.available.paired_hours_without_weather }} paired without weather).</p>
+          <p class="sample-sub">Demand anomalies: <strong>{{ card.available.demand_anomalies.flagged_hours }}</strong> flagged ({{ card.available.demand_anomalies.stale_run_hours }} stale-run, {{ card.available.demand_anomalies.outlier_hours }} outlier{% if card.available.demand_anomalies.excluded_by_mode %}; {{ card.available.demand_anomalies.excluded_by_mode }} excluded in clean mode{% endif %}).</p>
           {% if card.available.exclusion_reason_counts %}
           <details>
             <summary>Pair exclusion counts (non-additive)</summary>
@@ -439,8 +448,13 @@
   </section>
 
   <section id="top-errors" aria-labelledby="top-errors-heading">
-    <h2 id="top-errors-heading">Top 25 highest absolute-error hours ({{ sample_mode_label }})</h2>
-    <p class="muted">Select any hour trace link to inspect all D/DF candidate revisions, quality issues, SelectionDecisions, WeatherContributors, and original SourceRecords.</p>
+    <div class="section-head">
+      <div>
+        <h2 id="top-errors-heading">Top 25 highest absolute-error hours ({{ sample_mode_label }})</h2>
+        <p class="muted">Select any hour trace link to inspect all D/DF candidate revisions, quality issues, SelectionDecisions, WeatherContributors, and original SourceRecords.</p>
+      </div>
+      <span class="pill">{{ demand_quality_label }}</span>
+    </div>
     <div class="table-scroll">
       <table>
         <thead>
@@ -462,7 +476,7 @@
             <td><strong>{{ row.authority }}</strong></td>
             <td><code>{{ row.interval_start_utc }}</code></td>
             <td>{{ row.local_date }} {{ row.local_hour|stringformat:"02d" }}:00 (fold {{ row.local_fold }})</td>
-            <td>{{ row.actual_mw }}</td>
+            <td>{{ row.actual_mw }}{% if row.demand_anomaly_flagged %} {% for lbl in row.demand_anomaly_labels %}<span class="pill pill-warn">{{ lbl }}</span>{% endfor %}{% endif %}</td>
             <td>{{ row.forecast_mw }}</td>
             <td>{{ row.error_mw }}</td>
             <td><strong>{{ row.absolute_error_mw }}</strong></td>

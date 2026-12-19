@@ -40,7 +40,7 @@ def _metric(label, fraction, reason, units):
 
 
 ALLOWED_FILTER_KEYS = frozenset({
-    "authority", "month", "date_from", "date_to", "season", "local_hour", "temp_regime", "sample_mode",
+    "authority", "month", "date_from", "date_to", "season", "local_hour", "temp_regime", "sample_mode", "demand_quality",
 })
 ALLOWED_TRACE_LOOKUP_KEYS = frozenset({"authority", "utc_hour"})
 TRACE_UTC_RE = re.compile(r"\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):00:00Z\Z")
@@ -100,6 +100,16 @@ FILTER_OPTIONS = {
         ("available", "Per-authority available eligible hours"),
         ("common", "Cross-authority UTC common hours only"),
     ],
+    "demand_qualities": [
+        ("clean", "Clean demand (exclude stale runs & outliers)"),
+        ("all", "All demand (raw, include flagged anomalies)"),
+        ("flagged", "Flagged demand anomalies only"),
+    ],
+}
+DEMAND_QUALITY_LABELS = dict(FILTER_OPTIONS["demand_qualities"])
+DEMAND_ANOMALY_BADGE_LABELS = {
+    "demand_stale_run": "Stale run",
+    "demand_outlier": "Outlier",
 }
 
 
@@ -142,6 +152,7 @@ def validate_http_filter_params(raw_params=None):
         form_values["local_hour"] = "" if clean_filters["local_hour"] is None else str(clean_filters["local_hour"])
         form_values["temp_regime"] = clean_filters["temp_regime"]
         form_values["sample_mode"] = clean_filters["sample_mode"]
+        form_values["demand_quality"] = clean_filters["demand_quality"]
 
     return clean_filters, errors, form_values
 
@@ -233,6 +244,8 @@ def _chart_query_string(clean_filters):
         pairs.append(("local_hour", str(clean_filters["local_hour"])))
     if clean_filters["sample_mode"] != "available":
         pairs.append(("sample_mode", clean_filters["sample_mode"]))
+    if clean_filters["demand_quality"] != "clean":
+        pairs.append(("demand_quality", clean_filters["demand_quality"]))
     return urlencode(pairs)
 
 
@@ -282,6 +295,7 @@ def study_dashboard_page(raw_params=None):
                 "paired_metrics": _format_sample_metrics(avail["paired"]),
                 "weather_matched_metrics": _format_sample_metrics(avail["weather_matched"]),
                 "exclusion_reason_counts": sorted(avail["exclusion_reason_counts"].items()),
+                "demand_anomalies": avail["demand_anomalies"],
             },
             "common": {
                 "paired_hours": common["paired_hours"],
@@ -320,6 +334,9 @@ def study_dashboard_page(raw_params=None):
             "temperature_display": display_fraction(fraction),
             "temperature_exact": fraction,
             "temp_regime_label": TEMP_REGIME_LABELS.get(row["temp_regime"], row["temp_regime"]),
+            "demand_anomaly_labels": [
+                DEMAND_ANOMALY_BADGE_LABELS.get(r, r) for r in row.get("demand_anomaly_reasons", ())
+            ],
             "trace_url": reverse(
                 "hour-trace-detail",
                 kwargs={"authority": row["authority"], "utc_hour": row["interval_start_utc"]},
@@ -348,6 +365,10 @@ def study_dashboard_page(raw_params=None):
             if clean_filters["sample_mode"] == "common"
             else "Per-authority available hours"
         ),
+        "demand_quality_label": DEMAND_QUALITY_LABELS.get(
+            clean_filters["demand_quality"], clean_filters["demand_quality"],
+        ),
+        "demand_anomalies": payload["demand_anomalies"],
         "authority_cards": authority_cards,
         "common_hours": payload["common_hours"],
         "charts": charts,
@@ -731,6 +752,11 @@ def hour_trace_page(authority_code, utc_hour_str):
         "lookup": _trace_lookup_defaults(code, normalized_utc),
         "run": run,
         "hour": ah,
+        "demand_anomaly_flagged": ah.demand_anomaly_flagged,
+        "demand_anomaly_reasons": list(ah.demand_anomaly_reasons),
+        "demand_anomaly_labels": [
+            DEMAND_ANOMALY_BADGE_LABELS.get(r, r) for r in ah.demand_anomaly_reasons
+        ],
         "season_label": SEASON_LABELS.get(ah.season, ah.season),
         "temp_regime_label": TEMP_REGIME_LABELS.get(ah.temp_regime, ah.temp_regime),
         "temperature_display": display_fraction(temp_fraction),

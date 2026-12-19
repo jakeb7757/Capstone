@@ -297,7 +297,7 @@ class StudyDashboardAndTraceIntegrationTests(StudyDashboardFixtureMixin, Transac
                 "/charts/diurnal_profile.png",
                 "/charts/temp_regime.png",
                 "/trace/SWPP/",
-                "study-2025-paired-errors-v1",
+                "study-2025-paired-errors-v2",
                 "ADR-0009 Quality Gates",
                 'id="gates-caveats"',
                 'id="chart-lightbox"',
@@ -355,7 +355,7 @@ class StudyDashboardAndTraceIntegrationTests(StudyDashboardFixtureMixin, Transac
             verify_study_runs=False,
         )
         with _forbid_study_preparation(), self.patch_current_runs():
-            resp = self.client.get("/?authority=SWPP")
+            resp = self.client.get("/?authority=SWPP&demand_quality=all")
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "zero_actual_denominator")
         self.assertContains(resp, "Unavailable")
@@ -473,3 +473,34 @@ class StudyDashboardAndTraceIntegrationTests(StudyDashboardFixtureMixin, Transac
         self.assertContains(trace, "stale_run", status_code=503)
         self.assertEqual(blocker.writes, [])
         self.assertEqual(_table_snapshot(), before)
+
+    def test_demand_quality_filter_modes_validation_and_trace_badges(self):
+        # Inject a 6-hour stale run on SWPP (idx 10..15, D=1020, within normal 1000..1047 range) before building runs.
+        for idx in range(10, 16):
+            cand = self.demand_cands["SWPP"][idx]
+            DemandObservation.objects.filter(pk=cand.pk).update(value_mw=1020)
+            SourceRecord.objects.filter(pk=cand.source_record_id).update(raw_payload={"Demand (MW)": "1020"})
+        self.build_fixture()
+        stale_utc = self.instants[10].astimezone(UTC).isoformat().replace("+00:00", "Z")
+        clean_utc = self.instants[0].astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+        with _forbid_study_preparation(), self.patch_current_runs():
+            resp_clean = self.client.get("/")
+            resp_all = self.client.get("/?demand_quality=all")
+            resp_flagged = self.client.get("/?demand_quality=flagged")
+            resp_bad = self.client.get("/?demand_quality=invalid")
+            chart_all = self.client.get("/charts/monthly_error.png?demand_quality=all")
+            chart_bad = self.client.get("/charts/monthly_error.png?demand_quality=invalid")
+            trace_flagged = self.client.get(f"/trace/SWPP/{stale_utc}/")
+            trace_clean = self.client.get(f"/trace/SWPP/{clean_utc}/")
+
+        self.assertContains(resp_clean, "<strong>6</strong> flagged demand anomaly hrs (6 stale-run, 0 outlier)", status_code=200)
+        self.assertContains(resp_all, "All demand (raw, include flagged anomalies)", status_code=200)
+        self.assertContains(resp_flagged, "Flagged demand anomalies only", status_code=200)
+        self.assertContains(resp_flagged, "Stale run", status_code=200)
+        self.assertEqual(resp_bad.status_code, 400)
+        self.assertEqual(chart_all.status_code, 200)
+        self.assertEqual(chart_all["Content-Type"], "image/png")
+        self.assertEqual(chart_bad.status_code, 400)
+        self.assertContains(trace_flagged, "demand_stale_run", status_code=200)
+        self.assertContains(trace_clean, "Clean (no stale-run or outlier flag)", status_code=200)

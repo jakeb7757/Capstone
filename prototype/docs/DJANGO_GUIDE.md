@@ -20,11 +20,12 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | [config/wsgi.py](../config/wsgi.py), [config/asgi.py](../config/asgi.py) | Standard WSGI/ASGI application entry points. |
 | [gridforecast/apps.py](../gridforecast/apps.py) | Declares `GridforecastConfig` (`name = "gridforecast"`). |
 | [gridforecast/models/](../gridforecast/models/) | All `30` domain models, re-exported through [models/__init__.py](../gridforecast/models/__init__.py) for Django discovery. |
-| [gridforecast/migrations/](../gridforecast/migrations/) | Versioned schema migrations `0001_initial` through `0023_eia_api_source_value_fields`. |
+| [gridforecast/migrations/](../gridforecast/migrations/) | Versioned schema migrations `0001_initial` through `0024_analysis_hour_demand_quality_flags`. |
 | [gridforecast/ingestion/](../gridforecast/ingestion/) | Frozen package builders/verifiers, EIA CSV/workbook & NOAA PSV readers, opt-in EIA API v2 / NOAA HTTP fetch-to-cache and offline importers (`http_client.py`, `eia_api.py`, `noaa_http.py`), provenance identity hashing, whole-MW and tenths-Celsius parsers, and importers. |
 | [gridforecast/selection.py](../gridforecast/selection.py), [study_demand_selection.py](../gridforecast/study_demand_selection.py) | Explicit revision-selection ledger (`evidence_snapshot`, `record_decision`, `current_selection`) and streaming 5-state EIA study selection. |
 | [gridforecast/weather_selection.py](../gridforecast/weather_selection.py), [weather_proxies.py](../gridforecast/weather_proxies.py) | Weather QC diagnostics, station-hour selection ledger, streaming NOAA study selection, versioned proxy definitions, and exact rational Celsius proxy graphs. |
 | [gridforecast/quality.py](../gridforecast/quality.py) | Read-only ADR-0009 annual/monthly coverage gates, `>24h` contiguous gap inventory, `D - (NG - TI)` accounting residuals, partial fuel/bilateral sums, and backup-station sensitivity. |
+| [gridforecast/demand_quality.py](../gridforecast/demand_quality.py) | Pure deterministic post-selection reported-demand stale-run (`>=6h`) and exact `Fraction` Tukey `3*IQR` / `D<=0` outlier detector ([ADR-0064](decisions/pr-demand-quality-checks/0064-demand-stale-run-and-outlier-checks.md)). |
 | [gridforecast/study_reliability.py](../gridforecast/study_reliability.py) | Full-study `AnalysisRun` + `AnalysisHour` persistence, evidence validation helpers, watermarked fast verification, and available vs. UTC common-hour SQL filtering. |
 | [gridforecast/availability.py](../gridforecast/availability.py), [modeling.py](../gridforecast/modeling.py) | Phase 4 constituent-level 48h grid / 24h weather availability ledger (including closer `D(t-96h)` and `WeatherProxy(t-72h)` checks), preceding-local-day noon origins, `17`-feature (`OLS`), `15`-feature (`Ridge`, `HuberRegressor`, omitting `annual_sin`/`annual_cos`), and `18`-feature (`Quantile ΔD`, `HistGBR ΔD` predicting weekly residual `ΔD_t = D_t - D_{t-168}`) extraction, Aug 31 `17:00Z` single-fit comparators, 168h seasonal-naive baseline, peak metrics, and conditional monthly gates. |
 | [gridforecast/preparation.py](../gridforecast/preparation.py) | Phase 5 `review_demo` orchestration: 12-stage cold build, `<1s` warm fingerprint verification, `--prepare-new-run` recovery, and fail-closed invalid-state stops. |
@@ -32,7 +33,7 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only `@require_safe` views and selector functions enforcing strict `400`/`404`/`503` behavior. |
 | [gridforecast/templates/gridforecast/](../gridforecast/templates/gridforecast/) | Server-rendered HTML templates: `base_study.html`, `study_dashboard.html`, `hour_trace.html`, and `study_models.html`. |
 | [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom `BaseCommand` CLI wrappers delegating to service modules (`19` study commands + `4` opt-in API fetch/import commands). |
-| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`345` tests total across `25` modules). |
+| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`352` tests total across `26` modules). |
 | [reports/](../reports/), [data/](../data/) | Committed study reports (`ingestion_summary.md`, `model_evaluation.md`), frozen `eia-2025` / `noaa-2025` packages, and `review_approvals.json`. |
 
 Both `db.study.sqlite3` and `db.sqlite3` are generated locally and gitignored. Views and templates never import sources, approve observations, or fit models.
@@ -75,13 +76,13 @@ All observation keys use canonical UTC interval starts. SWPP and ERCO distinguis
 
 ### Migrations
 
-Migrations `0001_initial` through `0023_eia_api_source_value_fields` manage schema only and seed zero domain rows:
+Migrations `0001_initial` through `0024_analysis_hour_demand_quality_flags` manage schema only and seed zero domain rows:
 
 - `0001`–`0003`: Authority/hour spine, provenance, `D`/`DF` candidates, `QualityIssue`, `SelectionDecision`.
 - `0004`–`0007`: Weather stations/reports, `temperature_tenths_c`, weather review ledger, and proxy graph tables.
 - `0008`: Slice/study `AnalysisRun` table.
 - `0009`–`0017`: Aggregate generation, 16 fuel series, total/bilateral interchange, matching `SelectionDecision` pointers, and `0017_weather_proxy_erco_constraints` (4-primary ERCO proxy bounds).
-- `0018`–`0023`: Indexed `AnalysisHour` (`0018_analysis_hour`), Phase 4 `ModelRun`/`AvailabilityCheck`/`Prediction` (`0019_modeling`), Phase 5 `PreparationState` (`0020_preparation_state`), 4-comparator `Prediction.comparator` choices/constraint (`0021_modeling_ridge_huber_comparators`), 6-comparator residual/closer-lag choices/constraint (`0022_modeling_residual_and_closer_lag_comparators`), and `"value"` `source_value_field` choices/constraints for EIA API v2 (`0023_eia_api_source_value_fields`).
+- `0018`–`0024`: Indexed `AnalysisHour` (`0018_analysis_hour`), Phase 4 `ModelRun`/`AvailabilityCheck`/`Prediction` (`0019_modeling`), Phase 5 `PreparationState` (`0020_preparation_state`), 4-comparator `Prediction.comparator` choices/constraint (`0021_modeling_ridge_huber_comparators`), 6-comparator residual/closer-lag choices/constraint (`0022_modeling_residual_and_closer_lag_comparators`), `"value"` `source_value_field` choices/constraints for EIA API v2 (`0023_eia_api_source_value_fields`), and `AnalysisHour` demand-anomaly flags (`0024_analysis_hour_demand_quality_flags`).
 
 Use `makemigrations` after model edits, `sqlmigrate gridforecast <num>` to inspect DDL, `migrate --noinput` to apply, and `showmigrations gridforecast` to inspect state.
 
@@ -154,7 +155,7 @@ All views enforce `@require_safe` (`405` on non-GET/HEAD), never write to SQLite
 
 | Route | View & selector | Behavior & template |
 |---|---|---|
-| `/` (`reliability-results`) | `reliability_results()` → `study_dashboard_page(request.GET)` | Strictly validates GET filters (`authority`, `month`, `date_from`, `date_to`, `season`, `local_hour`, `temp_regime`, `sample_mode`), returning `400` on invalid/unknown/repeated params or `503` when unprepared; renders side-by-side Available vs. UTC Common Hour KPIs, breakdowns, top-25 errors, failed gates, and caveats in [study_dashboard.html](../gridforecast/templates/gridforecast/study_dashboard.html). |
+| `/` (`reliability-results`) | `reliability_results()` → `study_dashboard_page(request.GET)` | Strictly validates GET filters (`authority`, `month`, `date_from`, `date_to`, `season`, `local_hour`, `temp_regime`, `sample_mode`, `demand_quality`), returning `400` on invalid/unknown/repeated params or `503` when unprepared; renders side-by-side Available vs. UTC Common Hour KPIs, breakdowns, top-25 errors, failed gates, and caveats in [study_dashboard.html](../gridforecast/templates/gridforecast/study_dashboard.html). |
 | `/charts/<slug:chart_name>.png` (`reliability-chart`) | `reliability_chart()` → `study_chart_data()` → `render_reliability_chart()` ([charts.py](../gridforecast/charts.py)) | Renders thread-safe Matplotlib `FigureCanvasAgg` PNGs (`monthly_error`, `diurnal_profile`, `temp_regime`) using the same validated GET filters (`404` on unknown slug, `400` on invalid filters, `503` when unprepared). |
 | `/trace/`, `/trace/<authority>/<utc_hour>/` (`hour-trace-lookup`, `hour-trace-detail`) | `hour_trace_lookup()` / `hour_trace_detail()` → `hour_trace_lookup_page()` / `hour_trace_page()` | Loads one `AnalysisHour`, D/DF candidates, `SelectionDecision`s, `QualityIssue`s, all primary `StationHour` / `WeatherContributor` slots (including excluded stations), and source provenance into [hour_trace.html](../gridforecast/templates/gridforecast/hour_trace.html) (`400` on invalid syntax, `404` outside prepared windows). |
 | `/models/` (`study-models`) | `study_models()` → `study_models_page()` | Verifies `current_study_modeling_runs(verify_live_inputs=False)` (`503` if missing/stale) and renders OLS, Ridge, Huber, Quantile ΔD & HistGBR ΔD vs. 168h seasonal-naive MAE/WAPE, complete-local-day peak errors, conditional monthly gates, and **Retrospective under availability assumptions** banner in [study_models.html](../gridforecast/templates/gridforecast/study_models.html). |

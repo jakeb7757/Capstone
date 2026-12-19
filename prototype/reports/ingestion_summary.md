@@ -1,11 +1,12 @@
 # GridForecast Full-Study Ingestion & ADR-0009 Quality Summary
 
-- **Schema Version:** `gridforecast-study-quality-report-v1`
+- **Schema Version:** `gridforecast-study-quality-report-v2`
 - **Target Study Window:** `2025-01-01T00:00:00Z` to `2026-01-01T00:00:00Z` (`26,280` expected authority-hours = `8,760` x 3 authorities)
 - **Warm-Up Window (Separated):** `2024-12-01T00:00:00Z` to `2025-01-01T00:00:00Z` (`2,232` expected authority-hours = `744` x 3 authorities)
 - **Overall ADR-0009 Gate Status:** **FAILED (16 gate failure(s) disclosed)**
 - **Join Multiplicity Check:** Verified `zero_duplication_verified=True` (`26,280` target hours across 83 EIA series and 13 weather stations with zero row fan-out)
 - **Conditional Regression Sample Gate (>= 90% Monthly):** Explicitly **deferred to Phase 4 (PR #43 / PR #44)** where the 48h grid / 24h weather availability ledger and lagged predictors are materialized; raw paired `D+DF` and `D+DF+Weather` coverage are reported below.
+- **Reported-Demand Anomaly Diagnostics (ADR-0064):** Flagged **695** target hours (`18` contiguous stale runs `>=6h` totaling `694` hrs; `1` outlier hrs) without altering raw `SourceRecord` or `SelectionDecision` rows.
 
 ## 1. ADR-0009 Failed Gates Inventory
 
@@ -232,7 +233,59 @@ Backup stations remain strictly excluded from `WeatherProxyMembership` and `Auth
 | MISO | `KIND` (`USW00093819`) | 8,742/8,760 (99.79%) | 16 | 6 | 5 | 11 | 8,736 | -1.44 | 2.37 | 6.87 | 14.87 |
 | ERCO | `KAUS` (`USW00013904`) | 8,739/8,760 (99.76%) | 17 | 4 | 4 | 13 | 8,735 | 0.13 | 1.4 | 4.47 | 10.28 |
 
-## 10. Honest Limitations & Analytical Scope Caveats
+## 10. Reported-Demand Stale-Run & Outlier Diagnostics (ADR-0064, `stale-run-6h-tukey-3iqr-nonpositive-v1`)
+
+Post-selection diagnostics detect contiguous `>=6h` identical reported-demand (`D`) runs and exact Tukey extreme (`[Q1 - 3*IQR, Q3 + 3*IQR]`) or non-positive (`D <= 0`) outliers without mutating raw source or selection records.
+
+| Authority | Stale Runs (>=6h) | Stale Hours | Max Run (h) | Outliers | Total Flagged Hrs | Raw D Annual | Clean D Annual | Warm-Up Flagged |
+|---|---:|---:|---:|---:|---:|---|---|---:|
+| SWPP | 18 | 694 | 155 | 1 | 695 | 8,760/8,760 (100.00%) | 8,065/8,760 (92.07%) | 0 |
+| MISO | 0 | 0 | 0 | 0 | 0 | 8,737/8,760 (99.74%) | 8,737/8,760 (99.74%) | 0 |
+| ERCO | 0 | 0 | 0 | 0 | 0 | 8,712/8,760 (99.45%) | 8,712/8,760 (99.45%) | 0 |
+
+### Contiguous Repeated-Value Demand Runs (`>= 6` UTC Hours)
+
+| Authority | Start (UTC) | Last Hour (UTC) | End Exclusive (UTC) | Hours | Repeated D (MW) |
+|---|---|---|---|---:|---:|
+| SWPP | `2025-02-18T06:00:00Z` | `2025-02-19T05:00:00Z` | `2025-02-19T06:00:00Z` | 24 | 42,374 |
+| SWPP | `2025-02-19T19:00:00Z` | `2025-02-20T05:00:00Z` | `2025-02-20T06:00:00Z` | 11 | 44,644 |
+| SWPP | `2025-03-20T17:00:00Z` | `2025-03-21T04:00:00Z` | `2025-03-21T05:00:00Z` | 12 | 31,987 |
+| SWPP | `2025-03-21T09:00:00Z` | `2025-03-22T04:00:00Z` | `2025-03-22T05:00:00Z` | 20 | 28,770 |
+| SWPP | `2025-03-24T05:00:00Z` | `2025-03-25T04:00:00Z` | `2025-03-25T05:00:00Z` | 24 | 25,599 |
+| SWPP | `2025-04-10T19:00:00Z` | `2025-04-12T04:00:00Z` | `2025-04-12T05:00:00Z` | 34 | 31,029 |
+| SWPP | `2025-04-14T15:00:00Z` | `2025-04-16T04:00:00Z` | `2025-04-16T05:00:00Z` | 38 | 30,635 |
+| SWPP | `2025-05-19T16:00:00Z` | `2025-05-24T04:00:00Z` | `2025-05-24T05:00:00Z` | 109 | 33,813 |
+| SWPP | `2025-05-27T05:00:00Z` | `2025-05-28T04:00:00Z` | `2025-05-28T05:00:00Z` | 24 | 26,572 |
+| SWPP | `2025-06-16T14:00:00Z` | `2025-06-18T04:00:00Z` | `2025-06-18T05:00:00Z` | 39 | 33,630 |
+| SWPP | `2025-06-18T05:00:00Z` | `2025-06-19T04:00:00Z` | `2025-06-19T05:00:00Z` | 24 | 38,722 |
+| SWPP | `2025-07-10T18:00:00Z` | `2025-07-11T04:00:00Z` | `2025-07-11T05:00:00Z` | 11 | 47,720 |
+| SWPP | `2025-07-11T05:00:00Z` | `2025-07-12T04:00:00Z` | `2025-07-12T05:00:00Z` | 24 | 48,701 |
+| SWPP | `2025-07-14T14:00:00Z` | `2025-07-15T04:00:00Z` | `2025-07-15T05:00:00Z` | 15 | 36,885 |
+| SWPP | `2025-10-07T19:00:00Z` | `2025-10-11T04:00:00Z` | `2025-10-11T05:00:00Z` | 82 | 33,915 |
+| SWPP | `2025-10-12T05:00:00Z` | `2025-10-13T04:00:00Z` | `2025-10-13T05:00:00Z` | 24 | 33,915 |
+| SWPP | `2025-12-15T19:00:00Z` | `2025-12-22T05:00:00Z` | `2025-12-22T06:00:00Z` | 155 | 37,455 |
+| SWPP | `2025-12-22T06:00:00Z` | `2025-12-23T05:00:00Z` | `2025-12-23T06:00:00Z` | 24 | 30,854 |
+
+### Extreme Demand Outliers (`D <= 0` or Outside `[Q1 - 3*IQR, Q3 + 3*IQR]`)
+
+| Authority | UTC Hour | D (MW) | DF (MW) | NG (MW) | TI (MW) | D - (NG - TI) | Trigger | Tukey Fence [Lower, Upper] (MW) |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| SWPP | `2025-06-21T09:00:00Z` | 1,505 | 36,741 | 34,810 | 33,305 | 0 | `below_tukey_extreme_fence` | [8,927.00, 58,812.50] |
+
+### Monthly Clean-Demand Coverage (Months with Flagged Hours)
+
+| Authority | UTC Month | Raw D | Flagged Hrs (Stale / Outlier) | Clean D | Clean % | >=95% Reference |
+|---|---|---:|---|---:|---:|---|
+| SWPP | `2025-02` | 672/672 | 35 (35 / 0) | 637/672 | 94.79% | Below 95% |
+| SWPP | `2025-03` | 744/744 | 56 (56 / 0) | 688/744 | 92.47% | Below 95% |
+| SWPP | `2025-04` | 720/720 | 72 (72 / 0) | 648/720 | 90.00% | Below 95% |
+| SWPP | `2025-05` | 744/744 | 133 (133 / 0) | 611/744 | 82.12% | Below 95% |
+| SWPP | `2025-06` | 720/720 | 64 (63 / 1) | 656/720 | 91.11% | Below 95% |
+| SWPP | `2025-07` | 744/744 | 50 (50 / 0) | 694/744 | 93.28% | Below 95% |
+| SWPP | `2025-10` | 744/744 | 106 (106 / 0) | 638/744 | 85.75% | Below 95% |
+| SWPP | `2025-12` | 744/744 | 179 (179 / 0) | 565/744 | 75.94% | Below 95% |
+
+## 11. Honest Limitations & Analytical Scope Caveats
 
 1. **Failed gates remain failures:** Passing ingestion/selection checks does not waive ADR-0009 thresholds; `ERCO` December 2025 `D`/`DF` (`93.55%`), `ERCO` `FUEL_UES` (`94.86%`), `SWPP` bilateral interchange (`738h` December outage + `SIKE`), `MISO-SIKE` (`0.47%`), and `KMAF` October 2025 (`83.47%`) are explicitly retained and surfaced alongside downstream metrics.
 2. **Zero fabrication or interpolation:** Missing EIA values retain `QualityIssue(MISSING)` / `absent_source_hour`, insufficient-primary weather hours retain `NULL`, and partial component sums exclude unreported contributors without zero-fill.

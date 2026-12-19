@@ -58,7 +58,13 @@ def _filter_subtitle(filters):
         if filters.get("sample_mode") == "common"
         else "Available paired hours"
     )
-    parts = [mode_label]
+    dq = filters.get("demand_quality", "clean")
+    dq_label = {
+        "clean": "Clean demand (anomalies excluded)",
+        "all": "All demand (raw, anomalies included)",
+        "flagged": "Flagged demand anomalies only",
+    }.get(dq, dq)
+    parts = [mode_label, dq_label]
     parts.append("Authorities: All" if filters.get("authority", "all") == "all" else f"Authority: {filters['authority']}")
     if filters.get("month"):
         parts.append(f"Month: {filters['month']}")
