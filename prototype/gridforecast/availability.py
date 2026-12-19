@@ -12,6 +12,12 @@ from django.db.models import Count, Max
 from django.db.models.functions import Coalesce
 from django.utils.timezone import is_naive
 
+from gridforecast.demand_quality import (
+    DEFAULT_MIN_STALE_RUN_HOURS,
+    check_causal_demand_hour,
+    compute_tukey_fence,
+    detect_demand_anomalies,
+)
 from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START, WARMUP_START
 from gridforecast.ingestion.eia_study_demand import (
     DEVELOPMENT_PARSERS,
@@ -149,6 +155,7 @@ STUDY_MODELING_REQUIRED_PARSERS = (
     STUDY_NOAA_PARSER,
 )
 
+CAUSAL_DEMAND_QUALITY_POLICY = "causal-lag-and-target-clean-v1"
 QUERY_BATCH_SIZE = 5000
 
 
@@ -476,6 +483,9 @@ def evaluate_hour_availability(
     weather_lookup,
     grid_delay_hours=GRID_DELAY_HOURS,
     weather_delay_hours=WEATHER_DELAY_HOURS,
+    d_by_utc=None,
+    train_tukey_fence=None,
+    eval_target_anomalies=None,
 ):
     """Evaluate constituent availability, exclusions, and ADR-0004 features for one target hour."""
     utc_dt = _require_whole_utc_hour(interval_start_utc)
@@ -674,10 +684,79 @@ def evaluate_hour_availability(
         and d_lag_96_ok
         and weather_72_ok
     )
+
+    # 6. Causal demand-anomaly checks on lag constituents and target demand (ADR-0065).
+    d_map = d_by_utc
+    if d_map is None:
+        d_map = {
+            dt: entry["value_mw"]
+            for (prod, dt), entry in grid_lookup.items()
+            if prod == "D" and entry.get("eligible")
+        }
+    grid_cutoff = origin_utc - timedelta(hours=1 + grid_delay_hours)
+    train_label_cutoff = fit_cutoff_utc - timedelta(hours=1 + grid_delay_hours)
+
+    lag_168_anom = (
+        check_causal_demand_hour(
+            d_map, lag_168_dt, available_cutoff_utc=grid_cutoff, tukey_fence=train_tukey_fence,
+        )
+        if baseline_grid_ok else []
+    )
+    if lag_168_anom:
+        _add_reason(reasons, "causal_demand_lag_168h_anomaly")
+
+    lag_96_anom = (
+        check_causal_demand_hour(
+            d_map, lag_96_dt, available_cutoff_utc=grid_cutoff, tukey_fence=train_tukey_fence,
+        )
+        if d_lag_96_ok else []
+    )
+    if lag_96_anom:
+        _add_reason(reasons, "causal_demand_lag_96h_anomaly")
+
+    window_flagged_hours = 0
+    if demand_window_ok:
+        for lag_h in range(DEMAND_WINDOW_MAX_LAG_HOURS, DEMAND_LAG_HOURS - 1, -1):
+            w_dt = utc_dt - timedelta(hours=lag_h)
+            if check_causal_demand_hour(
+                d_map, w_dt, available_cutoff_utc=grid_cutoff, tukey_fence=train_tukey_fence,
+            ):
+                window_flagged_hours += 1
+        if window_flagged_hours > 0:
+            _add_reason(reasons, "causal_demand_window_anomaly")
+
+    target_anom = []
+    if target_demand_present:
+        if resolved_partition == "train":
+            target_anom = check_causal_demand_hour(
+                d_map, utc_dt, available_cutoff_utc=train_label_cutoff, tukey_fence=train_tukey_fence,
+            )
+            if target_anom:
+                _add_reason(reasons, "causal_target_demand_anomaly")
+        else:
+            if eval_target_anomalies is not None:
+                target_anom = list(eval_target_anomalies.get(utc_dt, ()))
+            else:
+                target_anom = check_causal_demand_hour(
+                    d_map, utc_dt, available_cutoff_utc=utc_dt, tukey_fence=train_tukey_fence,
+                )
+            if target_anom:
+                _add_reason(reasons, "target_demand_anomaly")
+
+    demand_lag_anomaly = bool(lag_168_anom or lag_96_anom or window_flagged_hours > 0)
+    demand_target_anomaly = bool(target_anom)
+    demand_quality_eligible = not (demand_lag_anomaly or demand_target_anomaly)
+
     common_eligible = bool(
-        structural_eligible and target_demand_present and baseline_eligible and ols_feature_eligible
+        structural_eligible
+        and target_demand_present
+        and baseline_eligible
+        and ols_feature_eligible
+        and demand_quality_eligible
     )
 
+    # Materialize feature_values whenever ols_feature_eligible is True so modeling.py can
+    # compute read-only raw-eval sensitivity without refitting.
     feature_values = None
     if ols_feature_eligible:
         feature_values = build_feature_row(
@@ -702,6 +781,13 @@ def evaluate_hour_availability(
         "weather_contributors": weather_contributors_summary,
         "weather_lag_72h_contributor_count": len(weather_lag_72h_contributors_summary),
         "weather_lag_72h_contributors": weather_lag_72h_contributors_summary,
+        "demand_quality": {
+            "eligible": demand_quality_eligible,
+            "lag_168h_reasons": lag_168_anom,
+            "lag_96h_reasons": lag_96_anom,
+            "window_flagged_hours": window_flagged_hours,
+            "target_reasons": target_anom,
+        },
         "failed_constituents": failed_constituents,
     }
 
@@ -722,6 +808,9 @@ def evaluate_hour_availability(
         "target_demand_present": target_demand_present,
         "baseline_eligible": baseline_eligible,
         "ols_feature_eligible": ols_feature_eligible,
+        "demand_quality_eligible": demand_quality_eligible,
+        "demand_lag_anomaly": demand_lag_anomaly,
+        "demand_target_anomaly": demand_target_anomaly,
         "common_eligible": common_eligible,
         "rejection_reasons": reasons,
         "constituent_summary": constituent_summary,
@@ -1187,12 +1276,41 @@ def prepare_authority_availability_and_features(
             }
             _hash_canonical(grid_hasher, [product, _iso_z(utc_dt), dec_id, chosen_id, value_mw])
 
-    # 4. Evaluate every target hour in [start_utc, end_utc).
+    # 4. Compute training-only frozen Tukey fence & target-window anomaly map, then evaluate target hours.
+    d_by_utc = {
+        dt: entry["value_mw"]
+        for (prod, dt), entry in grid_lookup.items()
+        if prod == "D" and entry["eligible"]
+    }
+    train_fence_end_inclusive = min(
+        fit_cutoff_utc - timedelta(hours=1 + GRID_DELAY_HOURS),
+        validation_start - timedelta(hours=1),
+    )
+    train_d_vals = [
+        val for dt, val in sorted(d_by_utc.items())
+        if start_utc <= dt <= train_fence_end_inclusive
+    ]
+    train_tukey_fence = compute_tukey_fence(train_d_vals) if len(train_d_vals) >= 24 else None
+    eval_target_anomalies = detect_demand_anomalies([
+        (utc_dt, d_by_utc.get(utc_dt))
+        for _, utc_dt in hours
+        if start_utc <= utc_dt < end_utc
+    ])["reasons_by_hour"]
+
     checks = []
     loss_summary = {
         "total_target_hours": 0,
         "by_partition": {
-            part: {"expected": 0, "structural_eligible": 0, "baseline_eligible": 0, "common_eligible": 0, "reasons": Counter()}
+            part: {
+                "expected": 0,
+                "structural_eligible": 0,
+                "baseline_eligible": 0,
+                "common_eligible": 0,
+                "demand_quality_excluded": 0,
+                "lag_anomaly_excluded": 0,
+                "target_anomaly_excluded": 0,
+                "reasons": Counter(),
+            }
             for part in ("train", "validation", "holdout")
         },
         "rejection_reasons": Counter(),
@@ -1209,6 +1327,9 @@ def prepare_authority_availability_and_features(
             holdout_start=holdout_start,
             grid_lookup=grid_lookup,
             weather_lookup=weather_lookup,
+            d_by_utc=d_by_utc,
+            train_tukey_fence=train_tukey_fence,
+            eval_target_anomalies=eval_target_anomalies,
         )
         evaluated["authority_hour_id"] = hr_id
         checks.append(evaluated)
@@ -1222,6 +1343,18 @@ def prepare_authority_availability_and_features(
             part_bucket["baseline_eligible"] += 1
         if evaluated["common_eligible"]:
             part_bucket["common_eligible"] += 1
+        elif (
+            evaluated["structural_eligible"]
+            and evaluated["target_demand_present"]
+            and evaluated["baseline_eligible"]
+            and evaluated["ols_feature_eligible"]
+            and not evaluated["demand_quality_eligible"]
+        ):
+            part_bucket["demand_quality_excluded"] += 1
+            if evaluated["demand_lag_anomaly"]:
+                part_bucket["lag_anomaly_excluded"] += 1
+            if evaluated["demand_target_anomaly"]:
+                part_bucket["target_anomaly_excluded"] += 1
         for reason in evaluated["rejection_reasons"]:
             part_bucket["reasons"][reason] += 1
             loss_summary["rejection_reasons"][reason] += 1
@@ -1230,6 +1363,25 @@ def prepare_authority_availability_and_features(
     loss_summary["rejection_reasons"] = dict(sorted(loss_summary["rejection_reasons"].items()))
     for part_bucket in loss_summary["by_partition"].values():
         part_bucket["reasons"] = dict(sorted(part_bucket["reasons"].items()))
+
+    demand_quality_summary = {
+        "policy": CAUSAL_DEMAND_QUALITY_POLICY,
+        "min_stale_run_hours": DEFAULT_MIN_STALE_RUN_HOURS,
+        "train_fence_window": {
+            "start_utc": _iso_z(start_utc),
+            "end_inclusive_utc": _iso_z(train_fence_end_inclusive),
+        },
+        "train_fence_observation_count": len(train_d_vals),
+        "train_tukey_fence": train_tukey_fence,
+        "by_partition": {
+            part: {
+                "demand_quality_excluded": loss_summary["by_partition"][part]["demand_quality_excluded"],
+                "lag_anomaly_excluded": loss_summary["by_partition"][part]["lag_anomaly_excluded"],
+                "target_anomaly_excluded": loss_summary["by_partition"][part]["target_anomaly_excluded"],
+            }
+            for part in ("train", "validation", "holdout")
+        },
+    }
 
     station_pks = list(
         WeatherProxyMembership.objects.filter(definition_id=weather_run.definition_id).values_list("station_id", flat=True)
@@ -1266,4 +1418,5 @@ def prepare_authority_availability_and_features(
         "live_watermarks": live_watermarks,
         "checks": checks,
         "loss_summary": loss_summary,
+        "demand_quality_summary": demand_quality_summary,
     }

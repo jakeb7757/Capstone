@@ -158,6 +158,20 @@ class PureAvailabilityAndFeatureTests(SimpleTestCase):
         self.assertFalse(late72_res["ols_feature_eligible"])
         self.assertIn("weather_constituent_after_origin", late72_res["rejection_reasons"])
 
+    def test_causal_demand_anomaly_checks_preserve_features(self):
+        target = datetime(2025, 7, 10, 12, tzinfo=UTC)
+        grid, weather = self._complete_grid_and_weather_lookups(target)
+        lag_96 = target - timedelta(hours=96)
+        for offset in range(6):
+            grid[("D", lag_96 - timedelta(hours=offset))] = {"eligible": True, "value_mw": 31200, "reason": ""}
+
+        res = av.evaluate_hour_availability(target, self.swpp, grid_lookup=grid, weather_lookup=weather)
+        self.assertTrue(res["ols_feature_eligible"])
+        self.assertFalse(res["demand_quality_eligible"])
+        self.assertFalse(res["common_eligible"])
+        self.assertIsNotNone(res["feature_values"])
+        self.assertIn("causal_demand_lag_96h_anomaly", res["rejection_reasons"])
+
     def test_nonpositive_ng_rejected_while_negative_ti_allowed(self):
         target = datetime(2025, 7, 10, 12, tzinfo=UTC)
         for bad_ng in (0, -50):
@@ -746,6 +760,7 @@ class ModelingSchemaAndDatabaseAvailabilityTests(TestCase):
                 target_demand_present=item["target_demand_present"],
                 baseline_eligible=item["baseline_eligible"],
                 ols_feature_eligible=item["ols_feature_eligible"],
+                demand_quality_eligible=item["demand_quality_eligible"],
                 common_eligible=item["common_eligible"],
                 rejection_reasons=item["rejection_reasons"],
                 constituent_summary=item["constituent_summary"],
@@ -775,3 +790,30 @@ class ModelingSchemaAndDatabaseAvailabilityTests(TestCase):
                 verify_study_runs=False,
             )
         self.assertEqual(err.exception.code, "development_database")
+
+    def test_demand_quality_eligible_model_validation(self):
+        run = self._make_model_run()
+        bad_ac = AvailabilityCheck(
+            run=run,
+            authority_hour=self.hours[0],
+            interval_start_utc=self.hours[0].interval_start_utc,
+            partition="train",
+            local_date=date(2025, 1, 1),
+            local_hour=0,
+            local_fold=0,
+            origin_utc=av.prediction_origin_utc(self.hours[0].interval_start_utc, self.swpp),
+            target_label_available_at_utc=self.hours[0].interval_start_utc + timedelta(hours=49),
+            latest_grid_available_at_utc=self.hours[0].interval_start_utc,
+            latest_weather_observed_at_utc=self.hours[0].interval_start_utc,
+            latest_weather_available_at_utc=self.hours[0].interval_start_utc + timedelta(hours=24),
+            structural_eligible=True,
+            target_demand_present=True,
+            baseline_eligible=True,
+            ols_feature_eligible=True,
+            demand_quality_eligible=False,
+            common_eligible=True,
+            rejection_reasons=[],
+            constituent_summary={},
+        )
+        with self.assertRaises(ValidationError):
+            bad_ac.full_clean()

@@ -9,6 +9,8 @@ from gridforecast.demand_quality import (
     DEFAULT_MIN_STALE_RUN_HOURS,
     DEMAND_ANOMALY_REASONS,
     DEMAND_QUALITY_POLICY,
+    check_causal_demand_hour,
+    compute_tukey_fence,
     detect_demand_anomalies,
     exact_linear_quartile,
 )
@@ -105,3 +107,28 @@ class DemandQualityDetectorTests(SimpleTestCase):
     def test_duplicate_timestamps_raise_value_error(self):
         with self.assertRaises(ValueError):
             detect_demand_anomalies([(self.base, 30000), (self.base, 30000)])
+
+    def test_compute_tukey_fence_and_causal_truncation(self):
+        self.assertIsNone(compute_tukey_fence([100, 200, 300]))
+        self.assertIsNone(compute_tukey_fence([100, 100, 100, 100]))
+        fence = compute_tukey_fence([100, 200, 300, 400])
+        self.assertIsNotNone(fence)
+
+        # 6-hour identical run from t+0h..t+5h:
+        # At cutoff t+4h (only 5 hours visible), t+0h is NOT flagged; at cutoff t+5h (6 hours visible), it IS flagged.
+        d_by_utc = {self.base + timedelta(hours=i): 30000 for i in range(6)}
+        d_by_utc[self.base + timedelta(hours=6)] = 0
+        self.assertEqual(
+            check_causal_demand_hour(d_by_utc, self.base, available_cutoff_utc=self.base + timedelta(hours=4)),
+            [],
+        )
+        self.assertEqual(
+            check_causal_demand_hour(d_by_utc, self.base, available_cutoff_utc=self.base + timedelta(hours=5)),
+            ["demand_stale_run"],
+        )
+        self.assertEqual(
+            check_causal_demand_hour(
+                d_by_utc, self.base + timedelta(hours=6), available_cutoff_utc=self.base + timedelta(hours=5),
+            ),
+            ["demand_outlier"],
+        )

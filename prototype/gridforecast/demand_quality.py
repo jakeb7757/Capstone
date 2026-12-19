@@ -35,6 +35,78 @@ def exact_linear_quartile(sorted_values: Sequence[int], q: Fraction) -> Fraction
     return Fraction(sorted_values[low]) * (1 - frac) + Fraction(sorted_values[low + 1]) * frac
 
 
+def compute_tukey_fence(
+    values: Sequence[int],
+    *,
+    tukey_multiplier: int = TUKEY_EXTREME_MULTIPLIER,
+) -> dict[str, dict[str, int]] | None:
+    """Compute exact Fraction Tukey extreme fence [Q1 - k*IQR, Q3 + k*IQR], or None if <4 / IQR==0."""
+    if tukey_multiplier <= 0:
+        raise ValueError("tukey_multiplier must be positive.")
+    sorted_vals = sorted(int(v) for v in values)
+    if len(sorted_vals) < 4:
+        return None
+    q1 = exact_linear_quartile(sorted_vals, Fraction(1, 4))
+    q3 = exact_linear_quartile(sorted_vals, Fraction(3, 4))
+    iqr = q3 - q1
+    if iqr <= 0:
+        return None
+    lower_fence = q1 - tukey_multiplier * iqr
+    upper_fence = q3 + tukey_multiplier * iqr
+    return {
+        "q1_mw": _fraction_dict(q1),
+        "q3_mw": _fraction_dict(q3),
+        "iqr_mw": _fraction_dict(iqr),
+        "lower_mw": _fraction_dict(lower_fence),
+        "upper_mw": _fraction_dict(upper_fence),
+    }
+
+
+def check_causal_demand_hour(
+    d_by_utc: dict[datetime, int],
+    target_utc: datetime,
+    *,
+    available_cutoff_utc: datetime,
+    tukey_fence: dict[str, dict[str, int]] | None = None,
+    min_stale_run_hours: int = DEFAULT_MIN_STALE_RUN_HOURS,
+) -> list[str]:
+    """Check one demand hour causally using only timestamps <= available_cutoff_utc (ADR-0065)."""
+    if min_stale_run_hours < 2:
+        raise ValueError("min_stale_run_hours must be at least 2.")
+    target_dt = target_utc.astimezone(UTC)
+    cutoff_dt = available_cutoff_utc.astimezone(UTC)
+    val = d_by_utc.get(target_dt)
+    if val is None:
+        return []
+    int_val = int(val)
+    reasons: set[str] = set()
+
+    if int_val <= 0:
+        reasons.add("demand_outlier")
+    elif tukey_fence is not None:
+        lower = Fraction(tukey_fence["lower_mw"]["numerator"], tukey_fence["lower_mw"]["denominator"])
+        upper = Fraction(tukey_fence["upper_mw"]["numerator"], tukey_fence["upper_mw"]["denominator"])
+        if Fraction(int_val) < lower or Fraction(int_val) > upper:
+            reasons.add("demand_outlier")
+
+    if target_dt <= cutoff_dt:
+        one_hour = timedelta(hours=1)
+        left = 0
+        cur = target_dt - one_hour
+        while d_by_utc.get(cur) == int_val:
+            left += 1
+            cur -= one_hour
+        right = 0
+        cur = target_dt + one_hour
+        while cur <= cutoff_dt and d_by_utc.get(cur) == int_val:
+            right += 1
+            cur += one_hour
+        if 1 + left + right >= min_stale_run_hours:
+            reasons.add("demand_stale_run")
+
+    return sorted(reasons)
+
+
 def detect_demand_anomalies(
     hourly_values: Sequence[tuple[datetime, int | None]],
     *,
@@ -92,23 +164,15 @@ def detect_demand_anomalies(
         i = j
 
     non_null_vals = sorted(int(val) for _, val in ordered if val is not None)
-    tukey_fence: dict[str, dict[str, int]] | None = None
-    lower_fence: Fraction | None = None
-    upper_fence: Fraction | None = None
-    if len(non_null_vals) >= 4:
-        q1 = exact_linear_quartile(non_null_vals, Fraction(1, 4))
-        q3 = exact_linear_quartile(non_null_vals, Fraction(3, 4))
-        iqr = q3 - q1
-        if iqr > 0:
-            lower_fence = q1 - tukey_multiplier * iqr
-            upper_fence = q3 + tukey_multiplier * iqr
-            tukey_fence = {
-                "q1_mw": _fraction_dict(q1),
-                "q3_mw": _fraction_dict(q3),
-                "iqr_mw": _fraction_dict(iqr),
-                "lower_mw": _fraction_dict(lower_fence),
-                "upper_mw": _fraction_dict(upper_fence),
-            }
+    tukey_fence = compute_tukey_fence(non_null_vals, tukey_multiplier=tukey_multiplier)
+    lower_fence = (
+        Fraction(tukey_fence["lower_mw"]["numerator"], tukey_fence["lower_mw"]["denominator"])
+        if tukey_fence is not None else None
+    )
+    upper_fence = (
+        Fraction(tukey_fence["upper_mw"]["numerator"], tukey_fence["upper_mw"]["denominator"])
+        if tukey_fence is not None else None
+    )
 
     outliers: list[dict] = []
     for utc_hr, val in ordered:

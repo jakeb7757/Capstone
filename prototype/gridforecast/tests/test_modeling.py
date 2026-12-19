@@ -723,3 +723,33 @@ class StudyModelingLifecycleAndViewTests(StudyModelingFixtureMixin, TransactionT
         resp = self.client.get(reverse("reliability-results"))
         self.assertEqual(resp.status_code, 503)  # unbuilt dashboard, still renders header nav
         self.assertContains(resp, reverse("study-models"), status_code=503)
+
+    @override_settings(GRIDFORECAST_DASHBOARD_MODE="study")
+    def test_causal_demand_anomaly_exclusions_and_unfiltered_sensitivity_on_models(self):
+        # Inject a 6-hour stale run in SWPP validation (2025-09-01T10Z..15Z, D=31200)
+        # so eval targets and subsequent lags are flagged, while raw_count > clean_count.
+        stale_start = datetime(2025, 9, 1, 10, tzinfo=UTC)
+        stale_instants = {stale_start + timedelta(hours=i) for i in range(6)}
+        swpp_d_series = self.series["SWPP", "D"]
+        for cand in DemandObservation.objects.filter(
+            series=swpp_d_series, authority_hour__interval_start_utc__in=stale_instants,
+        ):
+            cand.value_mw = 31200
+            cand.save(update_fields=["value_mw"])
+            SourceRecord.objects.filter(pk=cand.source_record_id).update(raw_payload={"Demand (MW)": "31200"})
+
+        self._build_fixture()
+        swpp_run = ModelRun.objects.get(authority=self.authorities["SWPP"])
+        self.assertEqual(swpp_run.algorithm_version, md.STUDY_MODEL_ALGORITHM)
+        sens_val = swpp_run.results["unfiltered_eval_sensitivity"]["validation"]
+        self.assertGreater(sens_val["raw_count"], sens_val["clean_count"])
+        self.assertEqual(sens_val["excluded_demand_anomaly_count"], sens_val["raw_count"] - sens_val["clean_count"])
+        self.assertGreater(swpp_run.results["demand_quality_summary"]["by_partition"]["validation"]["demand_quality_excluded"], 0)
+
+        with patch("gridforecast.selectors.modeling.current_study_modeling_runs", return_value={
+            code: (ModelRun.objects.get(authority=self.authorities[code]), "verified")
+            for code in AUTHORITIES
+        }):
+            resp = self.client.get(reverse("study-models"))
+        self.assertContains(resp, "Unfiltered-evaluation sensitivity (ADR-0065", status_code=200)
+        self.assertContains(resp, "Demand-Anomaly Excl.", status_code=200)
