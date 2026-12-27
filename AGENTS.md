@@ -60,7 +60,6 @@ Keep `PR_PLAN.md` concise and current. Record detailed implementation activity, 
 
 ### Planning and Execution
 
-- **Plan before editing.** For tasks affecting more than two files, propose the files, expected behavior, tests, risks, and significant alternatives. Obtain developer approval before making changes.
 - Break work into small, testable tasks with clearly defined acceptance criteria.
 - Prefer implementing an already approved design over proposing new architecture.
 - Do not build unrelated features or refactor working code without authorization.
@@ -71,13 +70,12 @@ Keep `PR_PLAN.md` concise and current. Record detailed implementation activity, 
 ### Git and Pull Requests
 
 - Never work or commit directly on `main`.
+- Always perform a `git pull` on main before creating a new branch
 - Use feature branches for prototype phases or appropriately scoped tasks.
 - Create small, atomic commits containing one logical change.
 - Commit only after relevant checks and tests pass.
 - Use imperative commit subjects, preferably no longer than 50 characters.
-- Do not push without explicit developer authorization.
-- Keep pull requests in Draft status until the developer approves moving them forward.
-- Never merge a PR, mark it ready, or approve changes on the developer's behalf.
+- Pull Requests are the decision boundary for the developer, when your work is complete you create a PR for the developer's approval.
 
 ### Pull Request Granularity
 
@@ -89,19 +87,6 @@ Keep `PR_PLAN.md` concise and current. Record detailed implementation activity, 
 - Do not combine unrelated changes or create excessively large PRs merely to reduce PR count.
 - Continue following the required feature-branch, staged-diff review, explicit authorization, Draft PR, and developer-controlled squash-merge workflow.
 - When an approved task contains several implementation steps, continue working on the same feature branch until its acceptance criteria are satisfied, unless a new substantive decision or unresolved blocker requires developer review.
-
-Before committing:
-
-1. Show `git status`.
-2. Show the relevant `git diff`.
-3. Report tests actually executed and their results.
-4. Identify the files intended for the commit.
-5. Allow the developer to inspect `git diff --staged`.
-6. Commit only after the required authorization.
-
-Prefer `git add -p` or explicitly named files instead of indiscriminate staging.
-
-After committing, report the commit hash and summarize the changes.
 
 ### Prohibited Actions
 
