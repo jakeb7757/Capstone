@@ -2629,3 +2629,49 @@ OK" after the coached assertion changes. Inspection confirms the actual six-toke
   - `DJANGO_SECRET_KEY=test-secret prototype/.venv/bin/python prototype/manage.py review_demo --verify-only`: exited `0` in `716 ms` (`mode="warm"`, `reused=true`, `verified=true`, bit-identical `prototype/db.study.sqlite3` `1,403,441,152` bytes, `SHA-256: ec4c4dbc8b4f070f9b1646b60b5928b8966c5db147733eac65aa67d13fe50d50`).
   - Live Django `Client(HTTP_HOST='127.0.0.1')` check under `config.study_settings`: `/` returned HTTP `200`; `/models/` returned HTTP `200` with `study-2025-six-comparator-v4`, `Demand-Anomaly Excl.`, and `Unfiltered-evaluation sensitivity`.
 - **Status / Next Action:** All changes remain **unstaged and uncommitted** on `feat/phase4-causal-demand-quality` for developer diff inspection and commit/PR authorization.
+
+## 2026-12-27 - Draft Proposed ADR-0066 for API downstream pipeline (feat/api-downstream-pipeline)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Neon, planning mode; Gemini Helium, execution mode).
+- **Task requested:** `"Go ahead and implement #1"` (wiring ADR-0063 API-ingested EIA/NOAA data into the downstream selection, weather-proxy, reliability, Phase 4 modeling, and Django viewing pipeline).
+- **Work performed:**
+  - Conducted a read-only audit of `prototype/gridforecast/ingestion/{eia_api,noaa_http}.py`, `study_demand_selection.py`, `weather_selection.py`, `weather_proxies.py`, `study_reliability.py`, `availability.py`, `modeling.py`, `quality.py`, `selectors.py`, `views.py`, `preparation.py`, `models/{analysis,modeling,weather_proxies,weather_review,revisions,preparation}.py`, `config/{settings,study_settings}.py`, and `management/commands/{analyze_study_reliability,run_study_modeling}.py`.
+  - Confirmed **zero schema migrations** are required (all 30 existing models already support arbitrary UTC windows, custom `WeatherProxyDefinition.version`, and custom `ModelRun` split bounds) while identifying five service/configuration gaps locking the downstream pipeline to frozen 2025 packages.
+  - Created branch `feat/api-downstream-pipeline` from `main` (`e03f315`).
+  - Drafted Proposed [ADR-0066](prototype/docs/decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md) (`Status: Proposed`) covering `config/api_settings.py` (`db.api.sqlite3`), two-step `review_api_selection` / `apply_api_selection` (`api_selection.py`), window-parameterized `build_api_weather_proxies`, optional `proxy_version_prefix`/`required_parsers` and dynamic filter bounds in `study_reliability.py`/`availability.py`/`modeling.py`/`selectors.py`, offline `run_api_pipeline`, concrete file scope, verification strategy, and three open review decisions.
+  - Appended this contemporaneous entry to `AI_LOG.md`.
+- **Files created or modified:** `prototype/docs/decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md` (`Status: Proposed`) and `AI_LOG.md`. (Pre-existing unstaged local edit in `AGENTS.md` was left untouched.)
+- **Verification performed:** Verified branch creation (`feat/api-downstream-pipeline`), `git status --short`, whitespace checks (`git diff --check -- AI_LOG.md` and `0066-api-downstream-pipeline.md`), and relative Markdown link resolution on disk.
+- **Boundaries & next step:** Per `AGENTS.md` §3, no application code, migrations, `prototype/docs/decisions/README.md` index updates, tests, SQLite database edits, staging, commits, or pushes were performed. Proposed `ADR-0066` and its three open decisions await developer review and explicit approval before implementation begins.
+
+## 2026-12-27 - Implement and verify ADR-0066 API downstream pipeline (feat/api-downstream-pipeline)
+
+- **Tool & Model:** Antigravity agentic coding assistant (Gemini 4 Neon, planning mode; Gemini Helium, execution mode).
+- **Task requested:** Developer approved **ADR-0066** (`"ADR approved"`) on branch `feat/api-downstream-pipeline`.
+- **Governing ADRs:** Approved [ADR-0066](prototype/docs/decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md) (+ ADRs `0004`, `0006`–`0011`, `0014`, `0017`, `0021`, `0024`, `0035`, `0036`, `0055`–`0059`, `0061`, `0063`–`0065`).
+- **Environment setup:** Created `prototype/.venv` with `/opt/homebrew/bin/python3.12` (`Python 3.12.16`) and installed all pinned packages from `prototype/requirements.txt`.
+- **Files created or modified:**
+  - Updated `prototype/docs/decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md` (`Status: Approved`, recorded approval date) and indexed in `prototype/docs/decisions/README.md`.
+  - Created `prototype/config/api_settings.py` (`db.api.sqlite3`, `GRIDFORECAST_WINDOW_MODE = "dynamic"`); added `GRIDFORECAST_WINDOW_MODE = "study_2025"` in `prototype/config/settings.py` and `prototype/config/study_settings.py`.
+  - Created `prototype/gridforecast/api_selection.py` (two-step SHA-256 manifest review/apply for API EIA 5-state classification and ADR-0008 NOAA QC/ranking, fail-closed blockers, `PreparationState`/development DB rejection, atomic writes, exact replay idempotency).
+  - Modified `prototype/gridforecast/weather_proxies.py` (`API_PROXY_VERSION_PREFIX`, `proxy_version_for_authority()`, `_prepare_api_authorities()`, `build_api_weather_proxies()` resolving HOMR artifacts from `noaa-ghcnh-http-v1` `ImportRun.configuration`).
+  - Modified `prototype/gridforecast/study_reliability.py`, `prototype/gridforecast/availability.py`, and `prototype/gridforecast/modeling.py` (optional `proxy_version_prefix` / `required_parsers` when `enforce_full_year=False`, dynamic filter bounds in `validate_filter_params()`, dynamic `render_model_evaluation_markdown()` headers; frozen 2025 defaults unchanged).
+  - Modified `prototype/gridforecast/selectors.py`, `prototype/gridforecast/templates/gridforecast/study_dashboard.html`, and `prototype/gridforecast/templates/gridforecast/study_models.html` (`GRIDFORECAST_WINDOW_MODE = "dynamic"` run discovery, dynamic month/date filter allow-lists, and window-accurate UI labels).
+  - Created `prototype/gridforecast/management/commands/{review_api_selection,apply_api_selection,build_api_weather_proxies,run_api_pipeline}.py`; extended `analyze_study_reliability.py` and `run_study_modeling.py` with `--api-mode` and explicit UTC window/split flags (keeping zero-flag defaults identical to frozen 2025).
+  - Created offline automated test modules `prototype/gridforecast/tests/{test_api_selection,test_api_proxies,test_api_pipeline,test_api_dashboard}.py` (`12` new tests using synthetic offline bundles, zero network calls).
+  - Updated `prototype/README.md`, `prototype/docs/DJANGO_GUIDE.md`, and `AI_LOG.md`.
+- **Verification executed (all after final code edit):**
+  - `DJANGO_SECRET_KEY=test-secret prototype/.venv/bin/python prototype/manage.py check`: `System check identified no issues (0 silenced).`
+  - `DJANGO_SECRET_KEY=test-secret prototype/.venv/bin/python prototype/manage.py check --settings=config.study_settings`: `System check identified no issues (0 silenced).`
+  - `DJANGO_SECRET_KEY=test-secret prototype/.venv/bin/python prototype/manage.py check --settings=config.api_settings`: `System check identified no issues (0 silenced).`
+  - `DJANGO_SECRET_KEY=test-secret prototype/.venv/bin/python prototype/manage.py makemigrations --check --dry-run`: `No changes detected` (zero schema migrations; `0025` remains latest).
+  - `DJANGO_SECRET_KEY=test-secret MPLCONFIGDIR=/tmp/gf-mpl prototype/.venv/bin/python prototype/manage.py test gridforecast.tests.test_study_reliability gridforecast.tests.test_modeling --verbosity 1`: `21` tests in `14.521s`, `OK`.
+  - `DJANGO_SECRET_KEY=test-secret MPLCONFIGDIR=/tmp/gf-mpl prototype/.venv/bin/python prototype/manage.py test gridforecast.tests --verbosity 1`: **`368` tests in `60.058s`, `OK`** (`356` existing + `12` new ADR-0066 tests).
+- **Iterative test fixes made during implementation:**
+  - Switched `test_api_proxies.py`, `test_api_pipeline.py`, and `test_api_dashboard.py` from `TestCase` to `TransactionTestCase` because proxy/reliability/modeling services enforce `not connection.in_atomic_block`.
+  - Passed `--warmup-start-utc` on the first `--skip-modeling` call in `test_multi_year_2025_to_2026_split_pipeline` so the review manifest covered the `191h` modeling warm-up window (confirming `build_api_weather_proxies` fails closed with `missing_review` otherwise).
+  - Kept `kwargs = {}` in `analyze_study_reliability.py` and `run_study_modeling.py` when `not api_mode` so existing mock call signatures in `test_study_reliability.py` remain unaffected.
+- **Unperformed / outstanding:**
+  - `prototype/db.study.sqlite3` is not present in this local clone, so `review_demo --verify-only` was not run against a prepared 2025 database.
+  - Live `fetch_eia_api` / `fetch_noaa_ghcnh` 2026 network retrieval was not executed (requires developer-supplied `EIA_API_KEY` and explicit live fetch).
+  - Aligned `AGENTS.md` line 78 & line 88 so the Pull Request decision-boundary workflow is unambiguous across sections (removing stale pre-commit staged-diff/Draft-PR wording); committing atomically, pushing `feat/api-downstream-pipeline`, and opening a Pull Request for developer review and merge.

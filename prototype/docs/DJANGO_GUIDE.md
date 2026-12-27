@@ -15,14 +15,14 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | Location | What to look for |
 |---|---|
 | [manage.py](../manage.py) | CLI entry point; `default_settings_module()` defaults `review_demo` to `config.study_settings` when no `--settings` flag is given and leaves all other commands on `config.settings`. |
-| [config/settings.py](../config/settings.py), [study_settings.py](../config/study_settings.py) | Installed apps, SQLite path (`db.sqlite3` vs. `db.study.sqlite3`), `GRIDFORECAST_DASHBOARD_MODE = "study"`, middleware, and template settings. |
+| [config/settings.py](../config/settings.py), [study_settings.py](../config/study_settings.py), [api_settings.py](../config/api_settings.py) | Installed apps, SQLite path (`db.sqlite3`, `db.study.sqlite3`, or `db.api.sqlite3`), `GRIDFORECAST_DASHBOARD_MODE = "study"`, `GRIDFORECAST_WINDOW_MODE` (`"study_2025"` vs. `"dynamic"`), middleware, and template settings. |
 | [config/urls.py](../config/urls.py) | Maps `/` (`reliability-results`), `/charts/<slug:chart_name>.png` (`reliability-chart`), `/trace/` (`hour-trace-lookup`), `/trace/<str:authority>/<str:utc_hour>/` (`hour-trace-detail`), and `/models/` (`study-models`). |
 | [config/wsgi.py](../config/wsgi.py), [config/asgi.py](../config/asgi.py) | Standard WSGI/ASGI application entry points. |
 | [gridforecast/apps.py](../gridforecast/apps.py) | Declares `GridforecastConfig` (`name = "gridforecast"`). |
 | [gridforecast/models/](../gridforecast/models/) | All `30` domain models, re-exported through [models/__init__.py](../gridforecast/models/__init__.py) for Django discovery. |
 | [gridforecast/migrations/](../gridforecast/migrations/) | Versioned schema migrations `0001_initial` through `0025_availability_check_demand_quality`. |
 | [gridforecast/ingestion/](../gridforecast/ingestion/) | Frozen package builders/verifiers, EIA CSV/workbook & NOAA PSV readers, opt-in EIA API v2 / NOAA HTTP fetch-to-cache and offline importers (`http_client.py`, `eia_api.py`, `noaa_http.py`), provenance identity hashing, whole-MW and tenths-Celsius parsers, and importers. |
-| [gridforecast/selection.py](../gridforecast/selection.py), [study_demand_selection.py](../gridforecast/study_demand_selection.py) | Explicit revision-selection ledger (`evidence_snapshot`, `record_decision`, `current_selection`) and streaming 5-state EIA study selection. |
+| [gridforecast/selection.py](../gridforecast/selection.py), [study_demand_selection.py](../gridforecast/study_demand_selection.py), [api_selection.py](../gridforecast/api_selection.py) | Explicit revision-selection ledger (`evidence_snapshot`, `record_decision`, `current_selection`), streaming 5-state EIA study selection, and two-step SHA-256 manifest review/apply for API-ingested windows ([ADR-0066](decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md)). |
 | [gridforecast/weather_selection.py](../gridforecast/weather_selection.py), [weather_proxies.py](../gridforecast/weather_proxies.py) | Weather QC diagnostics, station-hour selection ledger, streaming NOAA study selection, versioned proxy definitions, and exact rational Celsius proxy graphs. |
 | [gridforecast/quality.py](../gridforecast/quality.py) | Read-only ADR-0009 annual/monthly coverage gates, `>24h` contiguous gap inventory, `D - (NG - TI)` accounting residuals, partial fuel/bilateral sums, and backup-station sensitivity. |
 | [gridforecast/demand_quality.py](../gridforecast/demand_quality.py) | Pure deterministic reported-demand stale-run (`>=6h`) and exact `Fraction` Tukey `3*IQR` (`compute_tukey_fence()`) / `D<=0` outlier detector plus causal `check_causal_demand_hour()` ([ADR-0064](decisions/pr-demand-quality-checks/0064-demand-stale-run-and-outlier-checks.md), [ADR-0065](decisions/pr-phase4-causal-demand-quality/0065-phase4-causal-demand-anomaly-filtering.md)). |
@@ -32,8 +32,8 @@ Paths below are relative to `prototype/`. The `config` package holds project-wid
 | [gridforecast/charts.py](../gridforecast/charts.py) | Server-rendered Matplotlib `Agg` PNG chart builders (`monthly_error`, `diurnal_profile`, `temp_regime`) with zero client-side JS libraries. |
 | [gridforecast/selectors.py](../gridforecast/selectors.py), [views.py](../gridforecast/views.py) | Read-only `@require_safe` views and selector functions enforcing strict `400`/`404`/`503` behavior. |
 | [gridforecast/templates/gridforecast/](../gridforecast/templates/gridforecast/) | Server-rendered HTML templates: `base_study.html`, `study_dashboard.html`, `hour_trace.html`, and `study_models.html`. |
-| [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom `BaseCommand` CLI wrappers delegating to service modules (`19` study commands + `4` opt-in API fetch/import commands). |
-| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, and `review_demo` tests (`356` tests total across `26` modules). |
+| [gridforecast/management/commands/](../gridforecast/management/commands/) | Custom `BaseCommand` CLI wrappers delegating to service modules (`19` study commands + `8` opt-in API fetch/import/downstream commands). |
+| [gridforecast/tests/](../gridforecast/tests/) | Automated unit, integration, HTTP, API-pipeline, and `review_demo` tests (`368` tests total across `30` modules). |
 | [reports/](../reports/), [data/](../data/) | Committed study reports (`ingestion_summary.md`, `model_evaluation.md`), frozen `eia-2025` / `noaa-2025` packages, and `review_approvals.json`. |
 
 Both `db.study.sqlite3` and `db.sqlite3` are generated locally and gitignored. Views and templates never import sources, approve observations, or fit models.
@@ -130,6 +130,7 @@ Each `Command(BaseCommand)` in `gridforecast/management/commands/` parses argume
 | `run_study_modeling` | `build_study_modeling()`, `current_study_modeling_runs()`, `render_model_evaluation_markdown()` ([modeling.py](../gridforecast/modeling.py)) persists/verifies Phase 4 runs and writes [reports/model_evaluation.md](../reports/model_evaluation.md). |
 | `fetch_eia_api`, `import_eia_api` | Opt-in EIA API v2 fetch-to-cache (`EIA_API_KEY`) and deterministic offline non-selecting import ([eia_api.py](../gridforecast/ingestion/eia_api.py)). |
 | `fetch_noaa_ghcnh`, `import_noaa_api` | Opt-in NOAA NCEI GHCNh/HOMR HTTPS fetch-to-cache and deterministic offline non-selecting import ([noaa_http.py](../gridforecast/ingestion/noaa_http.py)). |
+| `review_api_selection`, `apply_api_selection`, `build_api_weather_proxies`, `run_api_pipeline` | Two-step API selection manifest review/apply ([api_selection.py](../gridforecast/api_selection.py)), window-parameterized API weather proxies ([weather_proxies.py](../gridforecast/weather_proxies.py)), and offline end-to-end API pipeline orchestrator ([ADR-0066](decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md)); `analyze_study_reliability` and `run_study_modeling` accept `--api-mode` for arbitrary UTC windows/splits. |
 
 ### Ingestion, provenance, and idempotent replay
 
