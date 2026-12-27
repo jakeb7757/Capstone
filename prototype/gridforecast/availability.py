@@ -52,7 +52,7 @@ from gridforecast.models import (
 from gridforecast.models.analysis import classify_hour_calendar
 from gridforecast.models.modeling import GRID_DELAY_HOURS, WEATHER_DELAY_HOURS
 from gridforecast.models.revisions import _valid_evidence_snapshot
-from gridforecast.weather_proxies import STUDY_PROXY_SPECS
+from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_version_for_authority
 
 
 TRAIN_START = TARGET_START
@@ -153,6 +153,11 @@ STUDY_MODELING_REQUIRED_PARSERS = (
     FUEL_IMPORT.parser_name,
     TOTAL_INTERCHANGE_IMPORT.parser_name,
     STUDY_NOAA_PARSER,
+)
+API_MODELING_REQUIRED_PARSERS = (
+    "eia930-api-v2-region",
+    "eia930-api-v2-fuel",
+    "noaa-ghcnh-http-v1",
 )
 
 CAUSAL_DEMAND_QUALITY_POLICY = "causal-lag-and-target-clean-v1"
@@ -820,15 +825,16 @@ def evaluate_hour_availability(
     }
 
 
-def _verify_study_database(*, verify_study_runs):
+def _verify_study_database(*, verify_study_runs, required_parsers=STUDY_MODELING_REQUIRED_PARSERS):
     _require(
         not ImportRun.objects.filter(parser_name__in=DEVELOPMENT_PARSERS).exists(),
         "Development slice ImportRuns detected; Phase 4 study modeling requires full-study inputs.",
         "development_database",
     )
     if verify_study_runs:
+        parsers = tuple(required_parsers)
         non_succeeded = list(
-            ImportRun.objects.filter(parser_name__in=STUDY_MODELING_REQUIRED_PARSERS)
+            ImportRun.objects.filter(parser_name__in=parsers)
             .exclude(status=ImportRun.Status.SUCCEEDED)
             .values_list("parser_name", "status")
         )
@@ -838,7 +844,7 @@ def _verify_study_database(*, verify_study_runs):
             if non_succeeded else "",
             "incomplete_or_failed_import",
         )
-        for parser in STUDY_MODELING_REQUIRED_PARSERS:
+        for parser in parsers:
             _require(
                 ImportRun.objects.filter(parser_name=parser, status=ImportRun.Status.SUCCEEDED).exists(),
                 f"Missing succeeded ImportRun for required study parser {parser!r}.",
@@ -863,13 +869,16 @@ def _load_authority_and_modeling_series(authority_code):
     return authority, series
 
 
-def _load_weather_proxy_run(authority, window_start_utc, window_end_utc, *, enforce_full_year):
+def _load_weather_proxy_run(
+    authority, window_start_utc, window_end_utc, *, enforce_full_year, proxy_version_prefix=None,
+):
     spec = STUDY_PROXY_SPECS[authority.code]
-    defn_qs = WeatherProxyDefinition.objects.filter(authority=authority, version=spec["version"])
+    version = proxy_version_for_authority(authority.code, version_prefix=proxy_version_prefix)
+    defn_qs = WeatherProxyDefinition.objects.filter(authority=authority, version=version)
     if enforce_full_year:
         defn_qs = defn_qs.filter(start_utc=WARMUP_START, end_utc=TARGET_END)
     else:
-        defn_qs = defn_qs.filter(start_utc__lte=window_start_utc, end_utc__gte=window_end_utc)
+        defn_qs = defn_qs.filter(start_utc__lte=window_start_utc, end_utc__gte=window_end_utc).order_by("-pk")
     definition = defn_qs.first()
     _require(definition is not None, f"Missing WeatherProxyDefinition for {authority.code}.", "weather_not_built")
     definition.full_clean()
@@ -987,9 +996,14 @@ def prepare_authority_availability_and_features(
     holdout_start=HOLDOUT_START,
     enforce_full_year=True,
     verify_study_runs=True,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     """Verify live study inputs, build constituent availability ledger, and extract ADR-0004 features."""
-    _verify_study_database(verify_study_runs=verify_study_runs)
+    _verify_study_database(
+        verify_study_runs=verify_study_runs,
+        required_parsers=STUDY_MODELING_REQUIRED_PARSERS if required_parsers is None else required_parsers,
+    )
     start_utc = _require_whole_utc_hour(target_start, "target_start")
     end_utc = _require_whole_utc_hour(target_end, "target_end")
     _require(start_utc < end_utc, "target_start must precede target_end.", "invalid_window")
@@ -1003,7 +1017,11 @@ def prepare_authority_availability_and_features(
     spine_start_utc = start_utc - timedelta(hours=DEMAND_WINDOW_MAX_LAG_HOURS)
     authority, series = _load_authority_and_modeling_series(authority_code)
     weather_run, _ = _load_weather_proxy_run(
-        authority, spine_start_utc, end_utc, enforce_full_year=enforce_full_year,
+        authority,
+        spine_start_utc,
+        end_utc,
+        enforce_full_year=enforce_full_year,
+        proxy_version_prefix=proxy_version_prefix,
     )
     hours, hour_by_id, _ = _load_hour_spine(authority, spine_start_utc, end_utc)
 

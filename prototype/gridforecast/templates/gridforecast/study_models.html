@@ -4,7 +4,7 @@
 {% block header_title %}
 <span class="brand-eyebrow">GridForecast · Phase 4</span>
 <h1>OLS, Ridge, Huber, Quantile &Delta;D &amp; HistGBR &Delta;D vs. 168h seasonal-naive</h1>
-<p class="scope">{{ experiment_label }} · Single Aug 31 fit · Closer 96h/72h lags · Causal demand-anomaly filtering (ADR-0065) · Zero DF predictors</p>
+<p class="scope">{{ experiment_label }} · {{ models_subtitle|default:"Single Aug 31 fit · Closer 96h/72h lags · Causal demand-anomaly filtering (ADR-0065) · Zero DF predictors" }}</p>
 {% endblock %}
 
 {% block nav_models_cls %}is-active{% endblock %}
@@ -256,9 +256,9 @@
           <thead>
             <tr>
               <th scope="col">Month</th>
-              <th scope="col">SWPP</th>
-              <th scope="col">MISO</th>
-              <th scope="col">ERCO</th>
+              {% for code in active_authorities %}
+              <th scope="col">{{ code }}</th>
+              {% endfor %}
             </tr>
           </thead>
           <tbody>
@@ -334,7 +334,7 @@
   {% endif %}
 
   <section aria-labelledby="coefficients-provenance-heading">
-    <h2 id="coefficients-provenance-heading">Frozen August 31 model parameters, importances &amp; ModelRun provenance</h2>
+    <h2 id="coefficients-provenance-heading">{{ params_heading|default:"Frozen August 31 model parameters, importances & ModelRun provenance" }}</h2>
     <details>
       <summary>Original-unit OLS (17f), Ridge (15f), Huber (15f), and Quantile &Delta;D (18f implied raw-Dt) coefficients</summary>
       <div class="table-scroll" style="margin-top: .6rem;">
@@ -342,18 +342,12 @@
           <thead>
             <tr>
               <th scope="col">Feature</th>
-              <th scope="col">SWPP OLS</th>
-              <th scope="col">SWPP Ridge</th>
-              <th scope="col">SWPP Huber</th>
-              <th scope="col">SWPP Quantile</th>
-              <th scope="col">MISO OLS</th>
-              <th scope="col">MISO Ridge</th>
-              <th scope="col">MISO Huber</th>
-              <th scope="col">MISO Quantile</th>
-              <th scope="col">ERCO OLS</th>
-              <th scope="col">ERCO Ridge</th>
-              <th scope="col">ERCO Huber</th>
-              <th scope="col">ERCO Quantile</th>
+              {% for code in active_authorities %}
+              <th scope="col">{{ code }} OLS</th>
+              <th scope="col">{{ code }} Ridge</th>
+              <th scope="col">{{ code }} Huber</th>
+              <th scope="col">{{ code }} Quantile</th>
+              {% endfor %}
             </tr>
           </thead>
           <tbody>
@@ -375,12 +369,10 @@
           <thead>
             <tr>
               <th scope="col">Feature</th>
-              <th scope="col">SWPP Mean (MW)</th>
-              <th scope="col">SWPP Std (MW)</th>
-              <th scope="col">MISO Mean (MW)</th>
-              <th scope="col">MISO Std (MW)</th>
-              <th scope="col">ERCO Mean (MW)</th>
-              <th scope="col">ERCO Std (MW)</th>
+              {% for code in active_authorities %}
+              <th scope="col">{{ code }} Mean (MW)</th>
+              <th scope="col">{{ code }} Std (MW)</th>
+              {% endfor %}
             </tr>
           </thead>
           <tbody>

@@ -1,25 +1,27 @@
 """Read prepared study reliability and modeling results for Django (ADRs 0057, 0058, 0060, 0061, 0062)."""
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 import json
 import re
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
 
 from gridforecast import modeling, study_reliability
 from gridforecast.availability import CLOSER_LAG_FEATURE_NAMES, FEATURE_NAMES
 from gridforecast.charts import ALLOWED_CHARTS
-from gridforecast.ingestion.eia_study import AUTHORITIES
+from gridforecast.ingestion.eia_study import AUTHORITIES, TARGET_END, TARGET_START
 from gridforecast.models import (
-    AnalysisHour, DemandObservation, PublishedForecastObservation, QualityIssue,
+    AnalysisHour, AnalysisRun, DemandObservation, ModelRun, PublishedForecastObservation, QualityIssue,
     SelectionDecision, SeriesDefinition, SourceArtifact, SourceRecord, SourceRetrieval,
     StationHour, WeatherContributor, WeatherProxyMembership,
 )
 from gridforecast.models.analysis import ANALYSIS_SEASONS, TEMP_REGIMES
+from gridforecast.weather_proxies import API_PROXY_VERSION_PREFIX
 
 
 def display_fraction(value):
@@ -113,7 +115,215 @@ DEMAND_ANOMALY_BADGE_LABELS = {
 }
 
 
-def validate_http_filter_params(raw_params=None):
+def _window_mode():
+    return getattr(settings, "GRIDFORECAST_WINDOW_MODE", "study_2025")
+
+
+def _months_in_window(start_utc, end_utc):
+    start_dt = start_utc.astimezone(UTC)
+    last_dt = (end_utc.astimezone(UTC) - timedelta(seconds=1))
+    months = []
+    year, month = start_dt.year, start_dt.month
+    while (year, month) <= (last_dt.year, last_dt.month):
+        months.append(f"{year:04d}-{month:02d}")
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+    return tuple(months)
+
+
+def _window_year_label(start_utc, end_utc):
+    start_yr = start_utc.astimezone(UTC).year
+    end_yr = (end_utc.astimezone(UTC) - timedelta(seconds=1)).year
+    return str(start_yr) if start_yr == end_yr else f"{start_yr}–{end_yr}"
+
+
+def _build_filter_options(authorities=AUTHORITIES, months=study_reliability.VALID_MONTHS, *, year_label="2025"):
+    auth_tuple = tuple(authorities)
+    all_label = f"All authorities ({', '.join(auth_tuple)})"
+    month_label = f"All {year_label} months"
+    return {
+        "authorities": [("all", all_label)] + [(code, AUTHORITY_LABELS[code]) for code in auth_tuple],
+        "months": [("", month_label)] + [(m, m) for m in months],
+        "seasons": [("", "All seasons")] + [(s, SEASON_LABELS[s]) for s in ANALYSIS_SEASONS],
+        "local_hours": [("", "All local hours (00–23)")] + [(str(h), f"{h:02d}:00") for h in range(24)],
+        "temp_regimes": [("", "All observed proxy regimes")] + [
+            (r, TEMP_REGIME_LABELS[r]) for r in TEMP_REGIMES
+        ],
+        "sample_modes": [
+            ("available", "Per-authority available eligible hours"),
+            ("common", "Cross-authority UTC common hours only"),
+        ],
+        "demand_qualities": [
+            ("clean", "Clean demand (exclude stale runs & outliers)"),
+            ("all", "All demand (raw, include flagged anomalies)"),
+            ("flagged", "Flagged demand anomalies only"),
+        ],
+    }
+
+
+def _resolve_active_reliability_runs(authorities=AUTHORITIES):
+    requested = (authorities,) if isinstance(authorities, str) and authorities != "all" else tuple(
+        AUTHORITIES if authorities == "all" else authorities
+    )
+    if _window_mode() != "dynamic":
+        statuses = study_reliability.current_study_reliability_runs(
+            authorities=requested if len(requested) > 1 else requested[0],
+            verify_live_inputs=False,
+        )
+        meta = {
+            "mode": "study_2025",
+            "authorities": AUTHORITIES if len(requested) > 1 else requested,
+            "months": study_reliability.VALID_MONTHS,
+            "date_min": study_reliability.STUDY_DATE_MIN,
+            "date_max": study_reliability.STUDY_DATE_MAX,
+            "start_utc": TARGET_START,
+            "end_utc": TARGET_END,
+            "year_label": "2025",
+            "eyebrow": "GridForecast · 2025",
+            "scope_subtitle": "SWPP · MISO · ERCO (26,280 expected authority-hours)",
+            "season_filter_label": "Season (2025)",
+            "season_heading_label": "By meteorological season (2025)",
+            "full_audit_failed_count": 16,
+            "filter_options": FILTER_OPTIONS,
+        }
+        return statuses, meta
+
+    qs = AnalysisRun.objects.filter(algorithm_version=study_reliability.STUDY_ALGORITHM).select_related(
+        "authority", "weather_proxy_run__definition",
+    )
+    if len(requested) == 1:
+        qs = qs.filter(authority__code=requested[0])
+    latest = qs.order_by("-created_at", "-pk").first()
+    if latest is None:
+        return {code: (None, "not_built") for code in requested}, None
+
+    start_utc = latest.start_utc.astimezone(UTC)
+    end_utc = latest.end_utc.astimezone(UTC)
+    enforce_full = bool(latest.configuration.get("enforce_full_year", False))
+    proxy_ver = latest.weather_proxy_run.definition.version
+    prefix = API_PROXY_VERSION_PREFIX if proxy_ver.startswith(f"{API_PROXY_VERSION_PREFIX}-") else None
+
+    if len(requested) == 1:
+        window_auths = requested
+    else:
+        window_auths = tuple(
+            code for code in AUTHORITIES
+            if AnalysisRun.objects.filter(
+                authority__code=code,
+                start_utc=start_utc,
+                end_utc=end_utc,
+                algorithm_version=study_reliability.STUDY_ALGORITHM,
+            ).exists()
+        )
+    statuses = study_reliability.current_study_reliability_runs(
+        authorities=window_auths if len(window_auths) > 1 else window_auths[0],
+        target_start=start_utc,
+        target_end=end_utc,
+        enforce_full_year=enforce_full,
+        verify_study_runs=False,
+        proxy_version_prefix=prefix,
+        verify_live_inputs=False,
+    )
+    months = _months_in_window(start_utc, end_utc)
+    year_label = _window_year_label(start_utc, end_utc)
+    expected_total = int((end_utc - start_utc).total_seconds() // 3600) * len(window_auths)
+    meta = {
+        "mode": "dynamic",
+        "authorities": window_auths,
+        "months": months,
+        "date_min": start_utc.date(),
+        "date_max": (end_utc - timedelta(seconds=1)).date(),
+        "start_utc": start_utc,
+        "end_utc": end_utc,
+        "year_label": year_label,
+        "eyebrow": f"GridForecast · {year_label} (API window)",
+        "scope_subtitle": (
+            f"{' · '.join(window_auths)} "
+            f"({expected_total:,} expected authority-hours, "
+            f"{start_utc.date().isoformat()} to {(end_utc - timedelta(seconds=1)).date().isoformat()})"
+        ),
+        "season_filter_label": f"Season ({year_label})",
+        "season_heading_label": f"By meteorological season ({year_label})",
+        "full_audit_failed_count": None,
+        "filter_options": _build_filter_options(window_auths, months, year_label=year_label),
+    }
+    return statuses, meta
+
+
+def _resolve_active_modeling_runs():
+    if _window_mode() != "dynamic":
+        return modeling.current_study_modeling_runs(verify_live_inputs=False), {
+            "mode": "study_2025",
+            "authorities": AUTHORITIES,
+            "subtitle": "Single Aug 31 fit · Closer 96h/72h lags · Causal demand-anomaly filtering (ADR-0065) · Zero DF predictors",
+            "params_heading": "Frozen August 31 model parameters, importances & ModelRun provenance",
+        }
+
+    latest = (
+        ModelRun.objects.filter(algorithm_version=modeling.STUDY_MODEL_ALGORITHM)
+        .select_related("authority", "weather_proxy_run__definition")
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    if latest is None:
+        return {code: (None, "not_built") for code in AUTHORITIES}, None
+
+    start_utc = latest.start_utc.astimezone(UTC)
+    end_utc = latest.end_utc.astimezone(UTC)
+    fit_cutoff_utc = latest.fit_cutoff_utc.astimezone(UTC)
+    scope = latest.configuration.get("scope", {})
+    validation_start = datetime.fromisoformat(scope["validation_start_utc"]).astimezone(UTC)
+    holdout_start = datetime.fromisoformat(scope["holdout_start_utc"]).astimezone(UTC)
+    enforce_full = bool(latest.configuration.get("enforce_full_year", False))
+    proxy_ver = latest.weather_proxy_run.definition.version
+    prefix = API_PROXY_VERSION_PREFIX if proxy_ver.startswith(f"{API_PROXY_VERSION_PREFIX}-") else None
+
+    window_auths = tuple(
+        code for code in AUTHORITIES
+        if ModelRun.objects.filter(
+            authority__code=code,
+            start_utc=start_utc,
+            end_utc=end_utc,
+            fit_cutoff_utc=fit_cutoff_utc,
+            algorithm_version=modeling.STUDY_MODEL_ALGORITHM,
+        ).exists()
+    )
+    statuses = modeling.current_study_modeling_runs(
+        authorities=window_auths,
+        target_start=start_utc,
+        target_end=end_utc,
+        fit_cutoff_utc=fit_cutoff_utc,
+        validation_start=validation_start,
+        holdout_start=holdout_start,
+        enforce_full_year=enforce_full,
+        verify_live_inputs=False,
+        verify_study_runs=False,
+        proxy_version_prefix=prefix,
+    )
+    cutoff_iso = fit_cutoff_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return statuses, {
+        "mode": "dynamic",
+        "authorities": window_auths,
+        "subtitle": (
+            f"Single fit at {cutoff_iso} · Window {start_utc.date().isoformat()} to "
+            f"{(end_utc - timedelta(seconds=1)).date().isoformat()} · Closer 96h/72h lags · "
+            "Causal demand-anomaly filtering (ADR-0065) · Zero DF predictors"
+        ),
+        "params_heading": f"Frozen {cutoff_iso} model parameters, importances & ModelRun provenance",
+    }
+
+
+def validate_http_filter_params(
+    raw_params=None,
+    *,
+    allowed_months=None,
+    date_min=study_reliability.STUDY_DATE_MIN,
+    date_max=study_reliability.STUDY_DATE_MAX,
+    allowed_authorities=AUTHORITIES,
+):
     """Validate GET query keys and allow-listed filter values with zero silent coercion."""
     params = raw_params if raw_params is not None else {}
     errors = {}
@@ -139,7 +349,13 @@ def validate_http_filter_params(raw_params=None):
         form_values[key] = text
         single_values[key] = text
 
-    clean_filters, value_errors = study_reliability.validate_filter_params(single_values)
+    clean_filters, value_errors = study_reliability.validate_filter_params(
+        single_values,
+        allowed_months=allowed_months,
+        date_min=date_min,
+        date_max=date_max,
+        allowed_authorities=allowed_authorities,
+    )
     for key, msg in value_errors.items():
         errors.setdefault(key, msg)
 
@@ -250,29 +466,72 @@ def _chart_query_string(clean_filters):
 
 
 def study_dashboard_page(raw_params=None):
-    """Return read-only context for the 2025 three-authority reliability dashboard."""
-    clean_filters, errors, form_values = validate_http_filter_params(raw_params)
-    if errors:
-        return {
-            "status": 400,
-            "available": True,
-            "valid_filters": False,
-            "filters": clean_filters,
-            "form_values": form_values,
-            "filter_errors": errors,
-            "filter_error_list": list(errors.items()),
-            "filter_options": FILTER_OPTIONS,
-            "caveats": list(study_reliability.STUDY_CAVEATS),
-        }
+    """Return read-only context for the three-authority reliability dashboard (2025 or dynamic API window)."""
+    if _window_mode() == "dynamic":
+        with transaction.atomic():
+            statuses, window_meta = _resolve_active_reliability_runs()
+            if window_meta is None or any(statuses[code][0] is None for code in window_meta["authorities"]):
+                return {"status": 503, **_study_unavailable(statuses)}
+            clean_filters, errors, form_values = validate_http_filter_params(
+                raw_params,
+                allowed_months=window_meta["months"],
+                date_min=window_meta["date_min"],
+                date_max=window_meta["date_max"],
+                allowed_authorities=window_meta["authorities"],
+            )
+            if errors:
+                return {
+                    "status": 400,
+                    "available": True,
+                    "valid_filters": False,
+                    "filters": clean_filters,
+                    "form_values": form_values,
+                    "filter_errors": errors,
+                    "filter_error_list": list(errors.items()),
+                    "filter_options": window_meta["filter_options"],
+                    "window_eyebrow": window_meta["eyebrow"],
+                    "scope_subtitle": window_meta["scope_subtitle"],
+                    "date_min_iso": window_meta["date_min"].isoformat(),
+                    "date_max_iso": window_meta["date_max"].isoformat(),
+                    "season_filter_label": window_meta["season_filter_label"],
+                    "season_heading_label": window_meta["season_heading_label"],
+                    "caveats": list(study_reliability.STUDY_CAVEATS),
+                }
+            active_auths = window_meta["authorities"]
+            runs_by_authority = {code: statuses[code][0] for code in active_auths}
+            payload = study_reliability.query_study_reliability(
+                runs_by_authority, filters=clean_filters, top_errors_limit=25,
+            )
+    else:
+        clean_filters, errors, form_values = validate_http_filter_params(raw_params)
+        if errors:
+            return {
+                "status": 400,
+                "available": True,
+                "valid_filters": False,
+                "filters": clean_filters,
+                "form_values": form_values,
+                "filter_errors": errors,
+                "filter_error_list": list(errors.items()),
+                "filter_options": FILTER_OPTIONS,
+                "window_eyebrow": "GridForecast · 2025",
+                "scope_subtitle": "SWPP · MISO · ERCO (26,280 expected authority-hours)",
+                "date_min_iso": "2025-01-01",
+                "date_max_iso": "2025-12-31",
+                "season_filter_label": "Season (2025)",
+                "season_heading_label": "By meteorological season (2025)",
+                "caveats": list(study_reliability.STUDY_CAVEATS),
+            }
 
-    with transaction.atomic():
-        statuses = study_reliability.current_study_reliability_runs(verify_live_inputs=False)
-        if any(statuses[code][0] is None for code in AUTHORITIES):
-            return {"status": 503, **_study_unavailable(statuses)}
-        runs_by_authority = {code: statuses[code][0] for code in AUTHORITIES}
-        payload = study_reliability.query_study_reliability(
-            runs_by_authority, filters=clean_filters, top_errors_limit=25,
-        )
+        with transaction.atomic():
+            statuses, window_meta = _resolve_active_reliability_runs()
+            if any(statuses[code][0] is None for code in AUTHORITIES):
+                return {"status": 503, **_study_unavailable(statuses)}
+            active_auths = AUTHORITIES
+            runs_by_authority = {code: statuses[code][0] for code in active_auths}
+            payload = study_reliability.query_study_reliability(
+                runs_by_authority, filters=clean_filters, top_errors_limit=25,
+            )
 
     compared = payload["compared_authorities"]
     authority_cards = []
@@ -358,7 +617,13 @@ def study_dashboard_page(raw_params=None):
         "form_values": form_values,
         "filter_errors": {},
         "filter_error_list": [],
-        "filter_options": FILTER_OPTIONS,
+        "filter_options": window_meta["filter_options"],
+        "window_eyebrow": window_meta["eyebrow"],
+        "scope_subtitle": window_meta["scope_subtitle"],
+        "date_min_iso": window_meta["date_min"].isoformat(),
+        "date_max_iso": window_meta["date_max"].isoformat(),
+        "season_filter_label": window_meta["season_filter_label"],
+        "season_heading_label": window_meta["season_heading_label"],
         "compared_authorities": compared,
         "sample_mode_label": (
             "Cross-authority UTC common hours"
@@ -376,7 +641,7 @@ def study_dashboard_page(raw_params=None):
         "top_errors": top_errors,
         "failed_gates": failed_gates,
         "all_gates_passed": payload["quality_gates"]["all_gates_passed"],
-        "full_audit_failed_count": 16,
+        "full_audit_failed_count": window_meta["full_audit_failed_count"],
         "caveats": payload["caveats"],
         "runs": runs,
     }
@@ -386,6 +651,28 @@ def study_chart_data(chart_name, raw_params=None):
     """Validate chart slug and filters, then query verified study breakdown payload."""
     if chart_name not in ALLOWED_CHARTS:
         return {"status": 404, "message": f"Unknown reliability chart: {chart_name}"}
+
+    if _window_mode() == "dynamic":
+        with transaction.atomic():
+            statuses, window_meta = _resolve_active_reliability_runs()
+            if window_meta is None or any(statuses[code][0] is None for code in window_meta["authorities"]):
+                unavail = _study_unavailable(statuses)
+                return {"status": 503, "message": f"{unavail['message']} ({unavail['reason']})"}
+            clean_filters, errors, _ = validate_http_filter_params(
+                raw_params,
+                allowed_months=window_meta["months"],
+                date_min=window_meta["date_min"],
+                date_max=window_meta["date_max"],
+                allowed_authorities=window_meta["authorities"],
+            )
+            if errors:
+                error_text = "; ".join(f"{k}: {v}" for k, v in errors.items())
+                return {"status": 400, "message": f"Invalid chart filter parameters ({error_text})."}
+            runs_by_authority = {code: statuses[code][0] for code in window_meta["authorities"]}
+            payload = study_reliability.query_study_reliability(
+                runs_by_authority, filters=clean_filters, top_errors_limit=0,
+            )
+        return {"status": 200, "payload": payload}
 
     clean_filters, errors, _ = validate_http_filter_params(raw_params)
     if errors:
@@ -467,8 +754,9 @@ def hour_trace_lookup_page(raw_params=None):
 
     if not raw_authority and not raw_utc_hour:
         with transaction.atomic():
-            statuses = study_reliability.current_study_reliability_runs(verify_live_inputs=False)
-            if any(statuses[code][0] is None for code in AUTHORITIES):
+            statuses, window_meta = _resolve_active_reliability_runs()
+            auths = window_meta["authorities"] if window_meta is not None else AUTHORITIES
+            if window_meta is None or any(statuses[code][0] is None for code in auths):
                 unavail = _study_unavailable(statuses)
                 return {
                     "status": 503,
@@ -476,7 +764,7 @@ def hour_trace_lookup_page(raw_params=None):
                     "mode": "unavailable",
                     "lookup": _trace_lookup_defaults(),
                 }
-            runs = {code: statuses[code][0] for code in AUTHORITIES}
+            runs = {code: statuses[code][0] for code in auths}
             sample = study_reliability.query_study_reliability(runs, top_errors_limit=5)
         examples = [
             {
@@ -536,9 +824,7 @@ def hour_trace_page(authority_code, utc_hour_str):
         }
 
     with transaction.atomic():
-        statuses = study_reliability.current_study_reliability_runs(
-            authorities=code, verify_live_inputs=False,
-        )
+        statuses, _ = _resolve_active_reliability_runs(authorities=code)
         run, reason = statuses[code]
         if run is None:
             unavail = _study_unavailable(statuses)
@@ -827,11 +1113,12 @@ def _study_models_unavailable(statuses):
 @transaction.atomic
 def study_models_page():
     """Read-only selector for persisted Phase 4 six-comparator evaluation (/models/)."""
-    statuses = modeling.current_study_modeling_runs(verify_live_inputs=False)
-    if any(run is None for run, _ in statuses.values()):
+    statuses, window_meta = _resolve_active_modeling_runs()
+    active_auths = window_meta["authorities"] if window_meta is not None else AUTHORITIES
+    if window_meta is None or any(statuses[code][0] is None for code in active_auths):
         return _study_models_unavailable(statuses)
 
-    runs_by_auth = {code: statuses[code][0] for code in AUTHORITIES}
+    runs_by_auth = {code: statuses[code][0] for code in active_auths}
     headline_rows = []
     seven_way_rows = []
     sensitivity_rows = []
@@ -839,7 +1126,7 @@ def study_models_page():
     failed_gates = []
     provenance_runs = []
 
-    for code in AUTHORITIES:
+    for code in active_auths:
         run = runs_by_auth[code]
         res = run.results
         models_coef = run.coefficients["models"]
@@ -1029,14 +1316,14 @@ def study_models_page():
 
     months_order = [
         m["month"]
-        for m in runs_by_auth[AUTHORITIES[0]].results["adr0009_conditional_monthly_gates"]["months"]
+        for m in runs_by_auth[active_auths[0]].results["adr0009_conditional_monthly_gates"]["months"]
     ]
     by_auth_month = {
         code: {
             m["month"]: m
             for m in runs_by_auth[code].results["adr0009_conditional_monthly_gates"]["months"]
         }
-        for code in AUTHORITIES
+        for code in active_auths
     }
     monthly_gate_rows = []
     for mkey in months_order:
@@ -1050,7 +1337,7 @@ def study_models_page():
                     "coverage_percent": _fmt_decimal_str(by_auth_month[code][mkey]["coverage_percent"]),
                     "passed": by_auth_month[code][mkey]["passed"],
                 }
-                for code in AUTHORITIES
+                for code in active_auths
             ],
         })
 
@@ -1059,7 +1346,7 @@ def study_models_page():
             "name": "(Intercept)",
             "values": [
                 runs_by_auth[c].coefficients["models"][comp]["original_unit_intercept"]
-                for c in AUTHORITIES
+                for c in active_auths
                 for comp in modeling.LINEAR_PARAMETER_COMPARATORS
             ],
         }
@@ -1071,7 +1358,7 @@ def study_models_page():
                 runs_by_auth[c].coefficients["models"][comp]["original_unit_coefficients"].get(
                     feat, "— (omitted)"
                 )
-                for c in AUTHORITIES
+                for c in active_auths
                 for comp in modeling.LINEAR_PARAMETER_COMPARATORS
             ],
         })
@@ -1079,7 +1366,7 @@ def study_models_page():
     gbr_importance_rows = []
     for feat in CLOSER_LAG_FEATURE_NAMES:
         vals = []
-        for code in AUTHORITIES:
+        for code in active_auths:
             gbr_meta = runs_by_auth[code].coefficients["models"]["hist_gbr_delta_lagged"]
             vals.append(_fmt_decimal_str(gbr_meta["permutation_importance_mean_mae_mw"].get(feat)))
             vals.append(_fmt_decimal_str(gbr_meta["permutation_importance_std_mae_mw"].get(feat)))
@@ -1089,6 +1376,9 @@ def study_models_page():
         "status": 200,
         "available": True,
         "experiment_label": modeling.EXPERIMENT_DISPLAY_LABEL,
+        "models_subtitle": window_meta["subtitle"],
+        "params_heading": window_meta["params_heading"],
+        "active_authorities": list(active_auths),
         "headline_rows": headline_rows,
         "seven_way_rows": seven_way_rows,
         "sensitivity_rows": sensitivity_rows,
