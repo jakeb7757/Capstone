@@ -41,7 +41,7 @@ from gridforecast.models.analysis import (
 from gridforecast.models.provenance import sha256_validator
 from gridforecast.models.revisions import _valid_evidence_snapshot
 from gridforecast.models.weather_review import valid_weather_evidence
-from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_value
+from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_value, proxy_version_for_authority
 
 
 STUDY_ALGORITHM = "study-2025-paired-errors-v2"
@@ -56,6 +56,7 @@ SAMPLE_MODES = ("available", "common")
 DEMAND_QUALITY_MODES = ("clean", "all", "flagged")
 DEFAULT_DEMAND_QUALITY = "clean"
 STUDY_REQUIRED_PARSERS = (STUDY_DEMAND_PARSER, STUDY_NOAA_PARSER)
+API_RELIABILITY_REQUIRED_PARSERS = ("eia930-api-v2-region", "noaa-ghcnh-http-v1")
 STUDY_PRODUCTS = (
     ("D", SeriesDefinition.Family.DEMAND, DemandObservation, "demand_candidate_id"),
     ("DF", SeriesDefinition.Family.PUBLISHED_FORECAST, PublishedForecastObservation, "forecast_candidate_id"),
@@ -78,6 +79,7 @@ STUDY_CAVEATS = (
 )
 SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 MONTH_RE = re.compile(r"\A2025-(0[1-9]|1[0-2])\Z")
+ANY_MONTH_RE = re.compile(r"\A\d{4}-(0[1-9]|1[0-2])\Z")
 DATE_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 LOCAL_HOUR_RE = re.compile(r"\A[0-9]{1,2}\Z")
 
@@ -255,15 +257,16 @@ def study_analysis_configuration(
     }
 
 
-def _verify_study_database(*, verify_study_runs):
+def _verify_study_database(*, verify_study_runs, required_parsers=STUDY_REQUIRED_PARSERS):
     _require(
         not ImportRun.objects.filter(parser_name__in=DEVELOPMENT_PARSERS).exists(),
         "Development slice ImportRuns detected; run full-study reliability against config.study_settings.",
         "development_database",
     )
     if verify_study_runs:
+        parsers = tuple(required_parsers)
         non_succeeded = list(
-            ImportRun.objects.filter(parser_name__in=STUDY_REQUIRED_PARSERS)
+            ImportRun.objects.filter(parser_name__in=parsers)
             .exclude(status=ImportRun.Status.SUCCEEDED)
             .values_list("parser_name", "status")
         )
@@ -272,7 +275,7 @@ def _verify_study_database(*, verify_study_runs):
             f"All required study ImportRuns must have status='succeeded'; found {non_succeeded[0]}." if non_succeeded else "",
             "incomplete_or_failed_import",
         )
-        for parser in STUDY_REQUIRED_PARSERS:
+        for parser in parsers:
             _require(
                 ImportRun.objects.filter(parser_name=parser, status=ImportRun.Status.SUCCEEDED).exists(),
                 f"Missing succeeded ImportRun for required study parser {parser!r}.",
@@ -324,13 +327,16 @@ def _load_target_spine(authority, start_utc, end_utc):
     return hours, hour_by_id
 
 
-def _load_weather_proxy_definition_and_run(authority, start_utc, end_utc, *, enforce_full_year):
+def _load_weather_proxy_definition_and_run(
+    authority, start_utc, end_utc, *, enforce_full_year, proxy_version_prefix=None,
+):
     spec = STUDY_PROXY_SPECS[authority.code]
-    defn_qs = WeatherProxyDefinition.objects.filter(authority=authority, version=spec["version"])
+    version = proxy_version_for_authority(authority.code, version_prefix=proxy_version_prefix)
+    defn_qs = WeatherProxyDefinition.objects.filter(authority=authority, version=version)
     if enforce_full_year:
         defn_qs = defn_qs.filter(start_utc=WARMUP_START, end_utc=TARGET_END)
     else:
-        defn_qs = defn_qs.filter(start_utc__lte=start_utc, end_utc__gte=end_utc)
+        defn_qs = defn_qs.filter(start_utc__lte=start_utc, end_utc__gte=end_utc).order_by("-pk")
     definition = defn_qs.first()
     _require(definition is not None, f"Missing WeatherProxyDefinition for {authority.code}.", "weather_not_built")
     definition.full_clean()
@@ -418,12 +424,28 @@ def _provenance_summary(import_ids):
     return imports_list, statuses
 
 
-def _gather_study_authority_inputs(authority_code, start_utc, end_utc, *, enforce_full_year, verify_study_runs):
-    _verify_study_database(verify_study_runs=verify_study_runs)
+def _gather_study_authority_inputs(
+    authority_code,
+    start_utc,
+    end_utc,
+    *,
+    enforce_full_year,
+    verify_study_runs,
+    proxy_version_prefix=None,
+    required_parsers=None,
+):
+    _verify_study_database(
+        verify_study_runs=verify_study_runs,
+        required_parsers=STUDY_REQUIRED_PARSERS if required_parsers is None else required_parsers,
+    )
     authority, series = _load_authority_and_series(authority_code)
     hours, hour_by_id = _load_target_spine(authority, start_utc, end_utc)
     _, weather_run, weather_spec = _load_weather_proxy_definition_and_run(
-        authority, start_utc, end_utc, enforce_full_year=enforce_full_year,
+        authority,
+        start_utc,
+        end_utc,
+        enforce_full_year=enforce_full_year,
+        proxy_version_prefix=proxy_version_prefix,
     )
     primary_stations = _primary_station_map(authority_code, weather_spec)
     station_pks = [st.pk for _, _, st in primary_stations]
@@ -1291,6 +1313,8 @@ def build_study_reliability(
     target_end=TARGET_END,
     enforce_full_year=True,
     verify_study_runs=True,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     """Prepare or reuse persisted full-study reliability runs across selected authorities."""
     _require(not connection.in_atomic_block, "Run study reliability preparation outside an enclosing transaction.", "outer_transaction")
@@ -1304,7 +1328,13 @@ def build_study_reliability(
             initial_checks = {}
             for code in target_authorities:
                 prepared = _gather_study_authority_inputs(
-                    code, start_utc, end_utc, enforce_full_year=enforce_full_year, verify_study_runs=verify_study_runs,
+                    code,
+                    start_utc,
+                    end_utc,
+                    enforce_full_year=enforce_full_year,
+                    verify_study_runs=verify_study_runs,
+                    proxy_version_prefix=proxy_version_prefix,
+                    required_parsers=required_parsers,
                 )
                 authority = prepared["authority"]
                 config = prepared["configuration"]
@@ -1362,7 +1392,11 @@ def build_study_reliability(
                 after_wm = _compute_live_watermarks(series, station_pks, start_utc, end_utc)
                 _require(after_wm == prev_wm, "Study electricity or weather review evidence changed during build.", "changed_during_build")
                 _, after_weather = _load_weather_proxy_definition_and_run(
-                    runs_by_authority[code].authority, start_utc, end_utc, enforce_full_year=enforce_full_year,
+                    runs_by_authority[code].authority,
+                    start_utc,
+                    end_utc,
+                    enforce_full_year=enforce_full_year,
+                    proxy_version_prefix=proxy_version_prefix,
                 )[:2]
                 _require(after_weather.pk == prev_weather_id, "WeatherProxyRun changed during build.", "changed_during_build")
 
@@ -1379,7 +1413,7 @@ def build_study_reliability(
         raise AnalysisError("corrupt_run", str(error)) from error
 
 
-def _fast_verify_authority_run(code, start_utc, end_utc, *, enforce_full_year):
+def _fast_verify_authority_run(code, start_utc, end_utc, *, enforce_full_year, proxy_version_prefix=None):
     authority, series = _load_authority_and_series(code)
     config = study_analysis_configuration(
         code, target_start=start_utc, target_end=end_utc, enforce_full_year=enforce_full_year,
@@ -1408,7 +1442,11 @@ def _fast_verify_authority_run(code, start_utc, end_utc, *, enforce_full_year):
     # Verify latest WeatherProxyRun matches the run's weather_proxy_run_id and input identity.
     try:
         _, latest_weather, spec = _load_weather_proxy_definition_and_run(
-            authority, start_utc, end_utc, enforce_full_year=enforce_full_year,
+            authority,
+            start_utc,
+            end_utc,
+            enforce_full_year=enforce_full_year,
+            proxy_version_prefix=proxy_version_prefix,
         )
     except AnalysisError as error:
         return None, error.code
@@ -1500,12 +1538,17 @@ def current_study_reliability_runs(
     enforce_full_year=True,
     verify_study_runs=True,
     verify_live_inputs=False,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     """Return {authority_code: (AnalysisRun | None, status_code)} with zero DB writes."""
     target_authorities = _resolve_authorities(authorities)
     start_utc, end_utc = _check_target_window(target_start, target_end, enforce_full_year=enforce_full_year)
     try:
-        _verify_study_database(verify_study_runs=verify_study_runs)
+        _verify_study_database(
+            verify_study_runs=verify_study_runs,
+            required_parsers=STUDY_REQUIRED_PARSERS if required_parsers is None else required_parsers,
+        )
     except AnalysisError as error:
         return {code: (None, error.code) for code in target_authorities}
 
@@ -1514,10 +1557,22 @@ def current_study_reliability_runs(
         try:
             with transaction.atomic():
                 if not verify_live_inputs:
-                    statuses[code] = _fast_verify_authority_run(code, start_utc, end_utc, enforce_full_year=enforce_full_year)
+                    statuses[code] = _fast_verify_authority_run(
+                        code,
+                        start_utc,
+                        end_utc,
+                        enforce_full_year=enforce_full_year,
+                        proxy_version_prefix=proxy_version_prefix,
+                    )
                     continue
                 prepared = _gather_study_authority_inputs(
-                    code, start_utc, end_utc, enforce_full_year=enforce_full_year, verify_study_runs=verify_study_runs,
+                    code,
+                    start_utc,
+                    end_utc,
+                    enforce_full_year=enforce_full_year,
+                    verify_study_runs=verify_study_runs,
+                    proxy_version_prefix=proxy_version_prefix,
+                    required_parsers=required_parsers,
                 )
                 run = _matching_study_run(prepared["authority"], prepared["configuration"], prepared["input_evidence"])
                 if run is None:
@@ -1538,10 +1593,19 @@ def current_study_reliability_runs(
     return statuses
 
 
-def validate_filter_params(raw_params=None):
+def validate_filter_params(
+    raw_params=None,
+    *,
+    allowed_months=None,
+    date_min=STUDY_DATE_MIN,
+    date_max=STUDY_DATE_MAX,
+    allowed_authorities=AUTHORITIES,
+):
     """Strictly validate analyst filter query inputs against allow-lists (no silent coercion)."""
     params = raw_params or {}
     errors = {}
+    is_default_2025 = allowed_months is None and date_min == STUDY_DATE_MIN and date_max == STUDY_DATE_MAX
+    auth_allow = tuple(allowed_authorities)
 
     def clean_str(key):
         val = params.get(key, "")
@@ -1550,16 +1614,31 @@ def validate_filter_params(raw_params=None):
     raw_authority = clean_str("authority")
     if raw_authority in ("", "all"):
         authority = "all"
-    elif raw_authority in AUTHORITIES:
+    elif raw_authority in auth_allow:
         authority = raw_authority
     else:
         authority = "all"
-        errors["authority"] = "Choose All authorities, SWPP, MISO, or ERCO."
+        if auth_allow == AUTHORITIES:
+            errors["authority"] = "Choose All authorities, SWPP, MISO, or ERCO."
+        else:
+            errors["authority"] = f"Choose All authorities or one of: {', '.join(auth_allow)}."
 
     month = clean_str("month")
-    if month and not MONTH_RE.fullmatch(month):
-        errors["month"] = "Use a 2025 month formatted as YYYY-MM (2025-01 through 2025-12)."
-        month = ""
+    if month:
+        if is_default_2025:
+            if not MONTH_RE.fullmatch(month):
+                errors["month"] = "Use a 2025 month formatted as YYYY-MM (2025-01 through 2025-12)."
+                month = ""
+        else:
+            valid_month_set = set(allowed_months) if allowed_months is not None else None
+            if not ANY_MONTH_RE.fullmatch(month) or (valid_month_set is not None and month not in valid_month_set):
+                bounds = (
+                    f"{allowed_months[0]} through {allowed_months[-1]}"
+                    if allowed_months
+                    else "active window months"
+                )
+                errors["month"] = f"Use a month formatted as YYYY-MM within {bounds}."
+                month = ""
 
     date_from = clean_str("date_from")
     parsed_from = None
@@ -1572,8 +1651,11 @@ def validate_filter_params(raw_params=None):
             except ValueError:
                 errors["date_from"] = "Invalid calendar start date."
             else:
-                if not STUDY_DATE_MIN <= parsed_from <= STUDY_DATE_MAX:
-                    errors["date_from"] = "Start date must fall within 2025-01-01 through 2025-12-31."
+                if not date_min <= parsed_from <= date_max:
+                    if is_default_2025:
+                        errors["date_from"] = "Start date must fall within 2025-01-01 through 2025-12-31."
+                    else:
+                        errors["date_from"] = f"Start date must fall within {date_min.isoformat()} through {date_max.isoformat()}."
                     parsed_from = None
 
     date_to = clean_str("date_to")
@@ -1587,8 +1669,11 @@ def validate_filter_params(raw_params=None):
             except ValueError:
                 errors["date_to"] = "Invalid calendar end date."
             else:
-                if not STUDY_DATE_MIN <= parsed_to <= STUDY_DATE_MAX:
-                    errors["date_to"] = "End date must fall within 2025-01-01 through 2025-12-31."
+                if not date_min <= parsed_to <= date_max:
+                    if is_default_2025:
+                        errors["date_to"] = "End date must fall within 2025-01-01 through 2025-12-31."
+                    else:
+                        errors["date_to"] = f"End date must fall within {date_min.isoformat()} through {date_max.isoformat()}."
                     parsed_to = None
 
     if parsed_from is not None and parsed_to is not None and parsed_from > parsed_to:

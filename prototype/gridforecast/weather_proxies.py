@@ -25,6 +25,7 @@ from gridforecast.models.provenance import sha256_validator
 
 
 STUDY_ALGORITHM = "reviewed-equal-primary-mean-v1"
+API_PROXY_VERSION_PREFIX = "api-window"
 STUDY_BATCH_SIZE = 5000
 STUDY_PROXY_AUTHORITIES = ("SWPP", "MISO", "ERCO")
 STUDY_PROXY_SPECS = {
@@ -107,6 +108,13 @@ def _matching_run(definition, inputs):
     for retained in WeatherProxyRun.objects.filter(definition=definition):
         retained.full_clean()  # A corrupted digest is not a new-run opportunity.
     return WeatherProxyRun.objects.filter(definition=definition, input_sha256=configuration_identity(inputs)[1]).first()
+
+
+def proxy_version_for_authority(authority_code, *, version_prefix=None):
+    """Return the version identifier for frozen 2025 or window-parameterized API weather proxies."""
+    if version_prefix is None:
+        return STUDY_PROXY_SPECS[authority_code]["version"]
+    return f"{version_prefix}-{authority_code.lower()}-primary-weather-v1"
 
 
 def _resolve_study_authorities(authorities):
@@ -507,7 +515,7 @@ def _study_projection(prepared):
     raw_reports = sum(report["by_station"][icao]["selected"] for icao in spec["primaries"])
     summary = {
         "authority": prepared["authority_code"],
-        "version": spec["version"],
+        "version": prepared["configuration"]["version"],
         "primary_count": prim_n,
         "minimum_stations": min_n,
         "backup_station_excluded": spec["backup"],
@@ -785,3 +793,330 @@ def current_study_weather_proxy_runs(
         return {auth_code: (None, error.code) for auth_code in target_authorities}
     except (ValidationError, ValueError):
         return {auth_code: (None, "invalid_derived_evidence") for auth_code in target_authorities}
+
+
+def _prepare_api_authorities(target_authorities, start_dt, end_dt):
+    from gridforecast import api_selection
+
+    api_selection._reject_incompatible_database()
+    station_by_icao = {st.icao: st for st in noaa_study.STATIONS_13}
+    primary_stations = tuple(
+        station_by_icao[icao] for auth in target_authorities for icao in STUDY_PROXY_SPECS[auth]["primaries"]
+    )
+    try:
+        report, slots, meta = api_selection.evaluate_api_weather(
+            start_dt,
+            end_dt,
+            target_authorities,
+            stations=primary_stations,
+            include_slot_evidence=True,
+            retain_reviewed_evidence=False,
+        )
+    except api_selection.APISelectionError as error:
+        raise WeatherProxyError("source_evidence_unverifiable", str(error)) from error
+    _require(
+        report["counts"]["blocked"] == 0,
+        "blocked_evidence",
+        "API weather evidence has conflicts, unsuccessful imports, or incomplete data.",
+    )
+
+    expected_hours = meta["expected_hours"]
+    expected_hour_set = {hr.astimezone(UTC) for hr in expected_hours}
+    homr_by_icao = meta["homr_by_icao"]
+    primary_pks = [meta["stations"][st.ghcnh_id].pk for st in primary_stations]
+
+    decision_counts = Counter()
+    latest_decisions = {}
+    decision_rows = (
+        WeatherSelectionDecision.objects.filter(
+            station_id__in=primary_pks,
+            interval_start_utc__gte=start_dt,
+            interval_start_utc__lt=end_dt,
+        )
+        .order_by("station_id", "interval_start_utc", "sequence")
+        .values_list(
+            "id", "station_id", "interval_start_utc", "sequence", "outcome", "candidate_id",
+            "reviewed_evidence", "evidence_sha256", "review_report_sha256", "reviewer", "reason", "decided_at",
+        )
+    )
+    for row in decision_rows.iterator(chunk_size=STUDY_BATCH_SIZE):
+        pk, st_id, iv, seq, outcome, cand_id, rev_ev, ev_sha, rpt_sha, reviewer, reason, decided_at = row
+        key = (st_id, iv.astimezone(UTC))
+        decision_counts[key] += 1
+        latest_decisions[key] = {
+            "id": pk,
+            "station_id": st_id,
+            "interval_start_utc": key[1],
+            "sequence": seq,
+            "outcome": outcome,
+            "candidate_id": cand_id,
+            "reviewed_evidence": rev_ev,
+            "evidence_sha256": ev_sha,
+            "review_report_sha256": rpt_sha,
+            "reviewer": reviewer,
+            "reason": reason,
+            "decided_at": decided_at,
+        }
+
+    prepared_by_authority = {}
+    for auth_code in target_authorities:
+        spec = STUDY_PROXY_SPECS[auth_code]
+        version = proxy_version_for_authority(auth_code, version_prefix=API_PROXY_VERSION_PREFIX)
+        try:
+            authority = Authority.objects.get(code=auth_code)
+            authority.full_clean()
+        except (Authority.DoesNotExist, ValidationError) as error:
+            raise WeatherProxyError("incomplete_spine", f"Missing or invalid Authority row for {auth_code}.") from error
+
+        hour_rows = list(
+            AuthorityHour.objects.filter(
+                authority=authority, interval_start_utc__gte=start_dt, interval_start_utc__lt=end_dt,
+            )
+            .order_by("interval_start_utc")
+            .values_list("id", "interval_start_utc")
+        )
+        hours_by_utc = {iv.astimezone(UTC): pk for pk, iv in hour_rows}
+        _require(
+            set(hours_by_utc) == expected_hour_set and len(hours_by_utc) == len(expected_hours),
+            "incomplete_spine",
+            f"Require existing complete {len(expected_hours)}-hour {auth_code} spine; no hours are synthesized.",
+        )
+
+        auth_slots = []
+        station_streams = {}
+        auth_evidence_hasher = hashlib.sha256(b"gridforecast-api-authority-weather-proxy-slots-v1\n")
+        review._study_canonical_update(auth_evidence_hasher, {
+            "authority": auth_code,
+            "version": version,
+            "primaries": list(spec["primaries"]),
+            "backup": spec["backup"],
+            "primary_count": spec["primary_count"],
+            "minimum_stations": spec["minimum_stations"],
+            "window": [start_dt.isoformat(), end_dt.isoformat()],
+        })
+
+        for ordinal, icao in enumerate(spec["primaries"], 1):
+            st_spec = station_by_icao[icao]
+            st_pk = meta["stations"][st_spec.ghcnh_id].pk
+            stream = hashlib.sha256(b"gridforecast-api-station-review-stream-v1\n")
+            total_events = 0
+            selected_hours = 0
+            excluded_hours = 0
+            for instant in expected_hours:
+                utc_hr = instant.astimezone(UTC)
+                key = (st_pk, utc_hr)
+                slot = slots[key]
+                decision = latest_decisions.get(key)
+                _require(
+                    decision is not None,
+                    "missing_review",
+                    f"Every expected {auth_code} station hour requires explicit review ({icao} {slot['instant_iso']}).",
+                )
+                _require(
+                    decision["outcome"] in ("selected", "excluded"),
+                    "unresolved_review",
+                    f"Unresolved weather review cannot supply a proxy ({icao} {slot['instant_iso']}).",
+                )
+                try:
+                    rev_sha = configuration_identity(decision["reviewed_evidence"])[1]
+                except (ValueError, TypeError):
+                    rev_sha = None
+                _require(
+                    decision["evidence_sha256"] == slot["evidence_sha256"] and rev_sha == slot["evidence_sha256"],
+                    "stale_review",
+                    f"Weather evidence changed after review ({icao} {slot['instant_iso']}).",
+                )
+                _require(
+                    decision["outcome"] == slot["proposed_outcome"]
+                    and decision["candidate_id"] == slot["proposed_candidate_id"],
+                    "invalid_review",
+                    f"Review outcome or candidate disagrees with approved QC/ranking ({icao} {slot['instant_iso']}).",
+                )
+                _require(
+                    decision["sequence"] > 0
+                    and isinstance(decision["reviewer"], str) and bool(decision["reviewer"].strip())
+                    and len(decision["reviewer"]) <= 120
+                    and isinstance(decision["reason"], str) and bool(decision["reason"].strip())
+                    and decision["decided_at"] is not None and not is_naive(decision["decided_at"]),
+                    "invalid_review",
+                    "Invalid weather review metadata.",
+                )
+                if decision["review_report_sha256"]:
+                    sha256_validator(decision["review_report_sha256"])
+
+                reasons = []
+                if decision["outcome"] == "excluded":
+                    c_meta = slot["candidates_meta"]
+                    reasons = (
+                        ["no_reports"] if not c_meta else
+                        ["no_quality_eligible_reports"] + sorted({r for c in c_meta for r in c["reasons"]})
+                    )
+                    excluded_hours += 1
+                else:
+                    selected_hours += 1
+
+                dec_count = decision_counts[key]
+                total_events += dec_count
+                cand_locator = next(
+                    (c["locator"] for c in slot["candidates_meta"] if c["id"] == decision["candidate_id"]),
+                    None,
+                )
+                review._study_canonical_update(
+                    stream,
+                    [
+                        slot["instant_iso"], dec_count, decision["id"], decision["sequence"],
+                        decision["outcome"], decision["candidate_id"], decision["evidence_sha256"],
+                        decision["review_report_sha256"], decision["reviewer"], decision["reason"],
+                        decision["decided_at"].astimezone(UTC).isoformat(),
+                    ],
+                )
+                review._study_canonical_update(
+                    auth_evidence_hasher,
+                    [icao, slot["instant_iso"], slot["disposition"], cand_locator, slot["evidence_sha256"]],
+                )
+                auth_slots.append({
+                    "station_id": st_pk,
+                    "icao": icao,
+                    "authority_hour_id": hours_by_utc[utc_hr],
+                    "utc_hr": utc_hr,
+                    "instant_iso": slot["instant_iso"],
+                    "period": "target",
+                    "review_decision_id": decision["id"],
+                    "candidate_id": decision["candidate_id"],
+                    "outcome": decision["outcome"],
+                    "exclusion_reasons": reasons,
+                    "temperature_tenths_c": slot["temperature_tenths_c"],
+                })
+
+            station_streams[icao] = {
+                "icao": icao,
+                "ghcnh_id": st_spec.ghcnh_id,
+                "ordinal": ordinal,
+                "decision_slots": len(expected_hours),
+                "total_decision_events": total_events,
+                "selected_hours": selected_hours,
+                "excluded_hours": excluded_hours,
+                "station_decision_stream_sha256": stream.hexdigest(),
+            }
+
+        memberships = []
+        for ordinal, icao in enumerate(spec["primaries"], 1):
+            st_spec = station_by_icao[icao]
+            h_entry = homr_by_icao[icao]
+            memberships.append({
+                "icao": icao,
+                "ghcnh_id": st_spec.ghcnh_id,
+                "ordinal": ordinal,
+                "fixed_weight_units": 1,
+                "mapping_evidence": {
+                    "icao": icao,
+                    "ghcnh_id": st_spec.ghcnh_id,
+                    "ncdc_station_id": h_entry["ncdc_station_id"],
+                    "role": st_spec.role,
+                    "original": h_entry["original"],
+                    "stored": h_entry["stored"],
+                    "source": "noaa-ghcnh-http-v1",
+                },
+            })
+
+        scope = {
+            "authorities": [auth_code],
+            "authority": auth_code,
+            "start_utc": review._instant(start_dt),
+            "end_exclusive_utc": review._instant(end_dt),
+        }
+        config = {
+            "schema_version": "gridforecast-weather-proxy-definition-v1",
+            "version": version,
+            "scope": scope,
+            "primary_count": spec["primary_count"],
+            "minimum_stations": spec["minimum_stations"],
+            "backup_station_excluded": spec["backup"],
+            "memberships": memberships,
+            "source_contracts": STUDY_CONTRACTS,
+            "quality_ranking_version": review.POLICY,
+            "review_schema": review.EVIDENCE_SCHEMA,
+            "algorithm_version": STUDY_ALGORITHM,
+        }
+        prepared_by_authority[auth_code] = {
+            "authority_id": authority.pk,
+            "authority_code": auth_code,
+            "spec": {**spec, "version": version},
+            "warmup_start": start_dt,
+            "target_start": start_dt,
+            "target_end": end_dt,
+            "expected_hours": expected_hours,
+            "hours_by_utc": hours_by_utc,
+            "slots": auth_slots,
+            "configuration": config,
+            "manifest_sha256": report["evidence_sha256"],
+            "authority_weather_evidence_sha256": auth_evidence_hasher.hexdigest(),
+            "station_streams": station_streams,
+            "source_report": report,
+        }
+    return prepared_by_authority
+
+
+def build_api_weather_proxies(*, start_utc, end_utc, authorities=STUDY_PROXY_AUTHORITIES):
+    """Build or verify exact reuse of window-parameterized weather proxies from reviewed API NOAA data."""
+    from gridforecast import api_selection
+
+    _require(not connection.in_atomic_block, "outer_transaction",
+             "Run API weather proxy preparation outside an enclosing transaction.")
+    start_dt, end_dt = api_selection.parse_window_bounds(start_utc, end_utc)
+    if isinstance(authorities, str) and authorities != "all":
+        authorities = tuple(part.strip() for part in authorities.split(",") if part.strip())
+    target_authorities = _resolve_study_authorities(authorities)
+    try:
+        with transaction.atomic():
+            prepared_map = _prepare_api_authorities(target_authorities, start_dt, end_dt)
+            outputs = {}
+            built = {}
+            for auth_code in target_authorities:
+                prepared = prepared_map[auth_code]
+                definition, members = _study_definition(prepared, create=True)
+                inputs = _study_inputs(prepared, definition, members)
+                results, summary = _study_projection(prepared)
+                run = _matching_run(definition, inputs)
+                reused = run is not None
+                if not reused:
+                    run = _save(WeatherProxyRun(
+                        definition=definition,
+                        input_evidence=inputs,
+                        input_sha256=configuration_identity(inputs)[1],
+                        algorithm_version=STUDY_ALGORITHM,
+                        created_at=timezone.now(),
+                        summary=summary,
+                    ))
+                    _write_study_graph(run, prepared, results)
+                _verify_study_graph(run, prepared, inputs, results, summary)
+                built[auth_code] = (inputs, prepared["configuration"])
+                outputs[auth_code] = {
+                    "run_id": run.pk,
+                    "definition_id": definition.pk,
+                    "version": definition.version,
+                    "input_sha256": run.input_sha256,
+                    "reused": reused,
+                    "summary": summary,
+                }
+            final_map = _prepare_api_authorities(target_authorities, start_dt, end_dt)
+            for auth_code in target_authorities:
+                final_prep = final_map[auth_code]
+                final_def, final_members = _study_definition(final_prep, create=False)
+                prev_inputs, prev_cfg = built[auth_code]
+                _require(
+                    _same(final_prep["configuration"], prev_cfg)
+                    and _same(_study_inputs(final_prep, final_def, final_members), prev_inputs),
+                    "changed_during_build",
+                    "API weather source or review evidence changed during derivation; transaction rolled back.",
+                )
+        return {
+            "window": {"start_utc": review._instant(start_dt), "end_utc": review._instant(end_dt)},
+            "authorities": list(target_authorities),
+            "reused": all(item["reused"] for item in outputs.values()),
+            "runs": outputs,
+        }
+    except (ValidationError, ValueError) as error:
+        if isinstance(error, WeatherProxyError):
+            raise
+        raise WeatherProxyError("invalid_derived_evidence", str(error)) from error

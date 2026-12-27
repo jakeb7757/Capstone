@@ -75,7 +75,7 @@ Keep `PR_PLAN.md` concise and current. Record detailed implementation activity, 
 - Create small, atomic commits containing one logical change.
 - Commit only after relevant checks and tests pass.
 - Use imperative commit subjects, preferably no longer than 50 characters.
-- Pull Requests are the decision boundary for the developer, when your work is complete you create a PR for the developer's approval.
+- Pull Requests are the decision boundary for the developer: once work and verification on a feature branch are complete, commit atomically, push the branch, and create a PR for the developer's approval (never merge or approve it).
 
 ### Pull Request Granularity
 
@@ -85,7 +85,7 @@ Keep `PR_PLAN.md` concise and current. Record detailed implementation activity, 
 - Do not create separate PRs solely for tests, documentation updates, AI-log maintenance, or routine integration changes associated with the same capability.
 - Prefer completing and verifying a meaningful vertical slice before preparing its PR.
 - Do not combine unrelated changes or create excessively large PRs merely to reduce PR count.
-- Continue following the required feature-branch, staged-diff review, explicit authorization, Draft PR, and developer-controlled squash-merge workflow.
+- Continue following the required feature-branch, secret-checked atomic commit, Pull Request review boundary, and developer-controlled merge workflow.
 - When an approved task contains several implementation steps, continue working on the same feature branch until its acceptance criteria are satisfied, unless a new substantive decision or unresolved blocker requires developer review.
 
 ### Prohibited Actions

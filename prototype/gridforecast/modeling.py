@@ -58,7 +58,7 @@ from gridforecast.models.modeling import (
     WEATHER_DELAY_HOURS,
 )
 from gridforecast.models.revisions import _valid_evidence_snapshot
-from gridforecast.weather_proxies import STUDY_PROXY_SPECS
+from gridforecast.weather_proxies import STUDY_PROXY_SPECS, proxy_version_for_authority
 
 
 STUDY_MODEL_ALGORITHM = "study-2025-six-comparator-v4"
@@ -941,6 +941,8 @@ def _build_or_reuse_single_authority(
     holdout_start,
     enforce_full_year,
     verify_study_runs,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     try:
         prep = prepare_authority_availability_and_features(
@@ -952,6 +954,8 @@ def _build_or_reuse_single_authority(
             holdout_start=holdout_start,
             enforce_full_year=enforce_full_year,
             verify_study_runs=verify_study_runs,
+            proxy_version_prefix=proxy_version_prefix,
+            required_parsers=required_parsers,
         )
     except AvailabilityError as error:
         raise ModelingError(error.code, str(error)) from error
@@ -1434,6 +1438,8 @@ def build_study_modeling(
     holdout_start=HOLDOUT_START,
     enforce_full_year=True,
     verify_study_runs=True,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     """Build or verify exact reuse of Phase 4 modeling runs across selected authorities."""
     _require(
@@ -1453,6 +1459,8 @@ def build_study_modeling(
             holdout_start=holdout_start,
             enforce_full_year=enforce_full_year,
             verify_study_runs=verify_study_runs,
+            proxy_version_prefix=proxy_version_prefix,
+            required_parsers=required_parsers,
         )
     return {
         "algorithm_version": STUDY_MODEL_ALGORITHM,
@@ -1506,14 +1514,17 @@ def _verify_single_authority_current(
     enforce_full_year,
     verify_live_inputs,
     verify_study_runs,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     if ImportRun.objects.filter(parser_name__in=DEVELOPMENT_PARSERS).exists():
         return None, "development_database"
     if verify_study_runs:
-        for parser in STUDY_MODELING_REQUIRED_PARSERS:
+        parsers = tuple(STUDY_MODELING_REQUIRED_PARSERS if required_parsers is None else required_parsers)
+        for parser in parsers:
             if not ImportRun.objects.filter(parser_name=parser, status=ImportRun.Status.SUCCEEDED).exists():
                 return None, "missing_study_import"
-        if ImportRun.objects.filter(parser_name__in=STUDY_MODELING_REQUIRED_PARSERS).exclude(
+        if ImportRun.objects.filter(parser_name__in=parsers).exclude(
             status=ImportRun.Status.SUCCEEDED
         ).exists():
             return None, "incomplete_or_failed_import"
@@ -1549,12 +1560,15 @@ def _verify_single_authority_current(
         return None, "corrupt_run"
 
     # Verify latest WeatherProxyRun identity matches the stored ModelRun.
-    spec = STUDY_PROXY_SPECS[authority_code]
-    latest_weather = (
-        WeatherProxyRun.objects.filter(definition__authority=authority, definition__version=spec["version"])
-        .order_by("-created_at", "-pk")
-        .first()
-    )
+    version = proxy_version_for_authority(authority_code, version_prefix=proxy_version_prefix)
+    weather_qs = WeatherProxyRun.objects.filter(definition__authority=authority, definition__version=version)
+    if not enforce_full_year:
+        spine_start_check = target_start - timedelta(hours=191)
+        weather_qs = weather_qs.filter(
+            definition__start_utc__lte=spine_start_check,
+            definition__end_utc__gte=target_end,
+        )
+    latest_weather = weather_qs.order_by("-created_at", "-pk").first()
     if latest_weather is None or latest_weather.pk != run.weather_proxy_run_id:
         return None, "stale_run"
 
@@ -1569,6 +1583,8 @@ def _verify_single_authority_current(
                 holdout_start=holdout_start,
                 enforce_full_year=enforce_full_year,
                 verify_study_runs=verify_study_runs,
+                proxy_version_prefix=proxy_version_prefix,
+                required_parsers=required_parsers,
             )
             df_by_utc, df_sha256, df_watermarks = _load_archived_df_for_comparison(authority, target_start, target_end)
         except (AvailabilityError, ModelingError) as error:
@@ -1637,6 +1653,8 @@ def current_study_modeling_runs(
     enforce_full_year=True,
     verify_live_inputs=False,
     verify_study_runs=True,
+    proxy_version_prefix=None,
+    required_parsers=None,
 ):
     """Return {authority_code: (ModelRun_or_None, status_reason)} with zero DB writes."""
     selected = _resolve_authorities(authorities)
@@ -1651,6 +1669,8 @@ def current_study_modeling_runs(
             enforce_full_year=enforce_full_year,
             verify_live_inputs=verify_live_inputs,
             verify_study_runs=verify_study_runs,
+            proxy_version_prefix=proxy_version_prefix,
+            required_parsers=required_parsers,
         )
         for code in selected
     }
@@ -1675,11 +1695,40 @@ LINEAR_PARAMETER_COMPARATORS = (*LINEAR_RAW_COMPARATORS, "quantile_delta_lagged"
 
 
 def render_model_evaluation_markdown(runs_by_authority):
-    """Render deterministic prototype/reports/model_evaluation.md from verified ModelRuns."""
+    """Render deterministic model evaluation Markdown from verified ModelRuns."""
+    present_authorities = [code for code in AUTHORITIES if runs_by_authority.get(code) is not None]
+    _require(bool(present_authorities), "Cannot render model evaluation Markdown without at least one ModelRun.", "not_built")
+    sample_run = runs_by_authority[present_authorities[0]]
+    is_frozen_2025 = (
+        len(present_authorities) == len(AUTHORITIES)
+        and sample_run.start_utc == TARGET_START
+        and sample_run.end_utc == TARGET_END
+        and sample_run.fit_cutoff_utc == FIT_CUTOFF_UTC
+        and sample_run.configuration.get("enforce_full_year", True) is True
+    )
+    if is_frozen_2025:
+        cutoff_label = "`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo"
+        funnel_heading = "## 4. Sample Eligibility & Exclusion Funnel (26,280 Expected 2025 Target Hours)"
+        sensitivity_subtitle = "Same August 31 clean-trained models scored on clean causal rows vs. all raw structural/feature-eligible evaluation rows."
+        params_heading = "## 6. Frozen August 31 Model Parameters, Importances & Provenance"
+    else:
+        val_start_iso = sample_run.configuration["scope"]["validation_start_utc"]
+        val_start_dt = datetime.fromisoformat(val_start_iso)
+        embargo_hrs = int((val_start_dt - (sample_run.fit_cutoff_utc - timedelta(hours=GRID_DELAY_HOURS))).total_seconds() // 3600)
+        cutoff_iso = _iso_z(sample_run.fit_cutoff_utc)
+        cutoff_label = f"`{cutoff_iso}` cutoff, `{embargo_hrs}`-hour training embargo"
+        total_expected = sum(
+            runs_by_authority[code].results["availability_check_count"] for code in present_authorities
+        )
+        window_str = f"`{_iso_z(sample_run.start_utc)}` to `{_iso_z(sample_run.end_utc)}`"
+        funnel_heading = f"## 4. Sample Eligibility & Exclusion Funnel ({total_expected:,} Expected Target Hours, {window_str})"
+        sensitivity_subtitle = f"Same `{cutoff_iso}` clean-trained models scored on clean causal rows vs. all raw structural/feature-eligible evaluation rows."
+        params_heading = f"## 6. Frozen `{cutoff_iso}` Model Parameters, Importances & Provenance"
+
     lines = [
         "# GridForecast Phase 4 Model Evaluation Report",
         "",
-        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority models (`2025-08-31T17:00:00Z` cutoff, `55`-hour training embargo) with causal reported-demand anomaly filtering (`<= origin_utc - 49h` stale runs + training-only frozen Tukey `3*IQR` fence): 17-feature OLS, 15-feature Ridge & HuberRegressor on raw demand (`annual_sin`/`annual_cos` omitted), and 18-feature QuantileRegressor (`q=0.5`) & HistGradientBoostingRegressor (`loss='absolute_error'`) on weekly delta `Dt - D(t-168h)` using `D(t-96h)` and `WeatherProxy(t-72h)` vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058, 0060, 0061, 0065`).",
+        f"> **{EXPERIMENT_DISPLAY_LABEL}** — Single-fit per-authority models ({cutoff_label}) with causal reported-demand anomaly filtering (`<= origin_utc - 49h` stale runs + training-only frozen Tukey `3*IQR` fence): 17-feature OLS, 15-feature Ridge & HuberRegressor on raw demand (`annual_sin`/`annual_cos` omitted), and 18-feature QuantileRegressor (`q=0.5`) & HistGradientBoostingRegressor (`loss='absolute_error'`) on weekly delta `Dt - D(t-168h)` using `D(t-96h)` and `WeatherProxy(t-72h)` vs. elapsed-168h seasonal-naive baseline (`ADRs 0004, 0009, 0010, 0011, 0019, 0058, 0060, 0061, 0065`).",
         "",
         "## 1. Headline Holdout & Validation Comparison (Identical Common-Sample Rows)",
         "",
@@ -1770,7 +1819,7 @@ def render_model_evaluation_markdown(runs_by_authority):
 
     lines.extend([
         "",
-        "## 4. Sample Eligibility & Exclusion Funnel (26,280 Expected 2025 Target Hours)",
+        funnel_heading,
         "",
         "| Authority | Partition | Expected Hrs | Structural Eligible | Common Eligible | Demand-Anomaly Excl. | Total Excluded | Primary Exclusion Counts |",
         "|---|---|---:|---:|---:|---:|---:|---|",
@@ -1794,7 +1843,7 @@ def render_model_evaluation_markdown(runs_by_authority):
         "",
         "### Unfiltered-Evaluation Sensitivity (Clean Causal Eval vs. Raw Unfiltered Eval, ADR-0065)",
         "",
-        "Same August 31 clean-trained models scored on clean causal rows vs. all raw structural/feature-eligible evaluation rows.",
+        sensitivity_subtitle,
         "",
         "| Authority | Partition | Clean n | Raw n | Anom Excl. | Clean Naive MAE | Raw Naive MAE | Clean Ridge MAE | Raw Ridge MAE | Clean Huber MAE | Raw Huber MAE | Clean Quantile ΔD | Raw Quantile ΔD | Clean HistGBR ΔD | Raw HistGBR ΔD | Clean Best | Raw Best |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
@@ -1829,7 +1878,7 @@ def render_model_evaluation_markdown(runs_by_authority):
         "| Month | SWPP Eligible / Exp | SWPP Status | MISO Eligible / Exp | MISO Status | ERCO Eligible / Exp | ERCO Status |",
         "|---|---|---|---|---|---|---|",
     ])
-    months = [m["month"] for m in runs_by_authority[AUTHORITIES[0]].results["adr0009_conditional_monthly_gates"]["months"]]
+    months = [m["month"] for m in sample_run.results["adr0009_conditional_monthly_gates"]["months"]]
     by_auth_month = {
         code: {m["month"]: m for m in runs_by_authority[code].results["adr0009_conditional_monthly_gates"]["months"]}
         for code in AUTHORITIES if code in runs_by_authority
@@ -1847,7 +1896,7 @@ def render_model_evaluation_markdown(runs_by_authority):
 
     lines.extend([
         "",
-        "## 6. Frozen August 31 Model Parameters, Importances & Provenance",
+        params_heading,
         "",
         "| Authority | Ridge Alpha (CV) | Huber Scale (sigma) | Quantile Alpha (CV) | HistGBR Trees | HistGBR Min Leaf |",
         "|---|---:|---:|---:|---:|---:|",

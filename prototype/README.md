@@ -135,14 +135,16 @@ From `prototype/`, after creating `.venv` and setting `DJANGO_SECRET_KEY` (use `
 .\.venv\Scripts\python.exe manage.py test gridforecast.tests
 ```
 
-The full automated suite (`356` tests verified on Linux `Python 3.14.10` in `165.128s` under [ADR-0065](docs/decisions/pr-phase4-causal-demand-quality/0065-phase4-causal-demand-anomaly-filtering.md)) runs against an isolated test database and does not modify `db.sqlite3` or `db.study.sqlite3`.
+The full automated suite (`368` tests verified on macOS `Python 3.12.16` in `60.058s` under [ADR-0066](docs/decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md), up from `356` under [ADR-0065](docs/decisions/pr-phase4-causal-demand-quality/0065-phase4-causal-demand-anomaly-filtering.md)) runs against an isolated test database and does not modify `db.sqlite3`, `db.study.sqlite3`, or `db.api.sqlite3`.
 
-### Opt-In API Data Ingestion (ADR-0063)
+### Opt-In API Data Ingestion & Downstream Pipeline (ADR-0063, ADR-0066)
 
-`review_demo` and the graded 2025 study remain strictly offline and unchanged. For selective UTC windows or post-2025 retrieval into a separate SQLite database, use the two-stage CLI commands under [ADR-0063](docs/decisions/pr-api-data-ingest/0063-api-data-ingestion.md):
+`review_demo` and the graded 2025 study remain strictly offline and unchanged. For selective UTC windows or post-2025/multi-year retrieval into a separate SQLite database (`config.api_settings` → `db.api.sqlite3` with `GRIDFORECAST_WINDOW_MODE = "dynamic"`), use the offline-verified workflow under [ADR-0063](docs/decisions/pr-api-data-ingest/0063-api-data-ingestion.md) and [ADR-0066](docs/decisions/pr-api-downstream-pipeline/0066-api-downstream-pipeline.md):
 
 1. **Fetch to gitignored `data/api_cache/`:** `manage.py fetch_eia_api --start-utc YYYY-MM-DDTHH:00:00Z --end-utc YYYY-MM-DDTHH:00:00Z` (requires `EIA_API_KEY` in the shell environment) and `manage.py fetch_noaa_ghcnh --start-utc ... --end-utc ...`.
-2. **Offline verify & non-selecting import:** `manage.py import_eia_api --bundle-dir PATH` and `manage.py import_noaa_api --bundle-dir PATH` (both reject `PreparationState`-tracked `db.study.sqlite3` databases and create `0` selection decisions).
+2. **Offline verify & non-selecting import:** `manage.py import_eia_api --settings=config.api_settings --bundle-dir PATH` and `manage.py import_noaa_api --settings=config.api_settings --bundle-dir PATH` (both reject `PreparationState`-tracked `db.study.sqlite3` databases and create `0` selection decisions).
+3. **Explicit two-step selection review & apply:** `manage.py review_api_selection --settings=config.api_settings --start-utc ... --end-utc ... --output review.json` writes a SHA-256 manifest, then `manage.py apply_api_selection --settings=config.api_settings --apply-approval review.json --reviewer <NAME> --reason <REASON>` re-verifies live evidence and applies `SelectionDecision` / `WeatherSelectionDecision` rows atomically.
+4. **Proxies, reliability, modeling & serving:** `manage.py build_api_weather_proxies --settings=config.api_settings --start-utc ... --end-utc ...`, `manage.py analyze_study_reliability --settings=config.api_settings --api-mode --start-utc ... --end-utc ...`, `manage.py run_study_modeling --settings=config.api_settings --api-mode --start-utc ... --end-utc ... --fit-cutoff-utc ... --validation-start-utc ... --holdout-start-utc ...`, and `manage.py runserver --settings=config.api_settings 127.0.0.1:8000` (or orchestrate steps 2–4 with `manage.py run_api_pipeline --settings=config.api_settings`, which stops before selection apply until `--apply-approval` is supplied).
 
 ## Analytical Findings & Honest Limitations
 
@@ -157,7 +159,7 @@ The full automated suite (`356` tests verified on Linux `Python 3.14.10` in `165
 |---|---|
 | [docs/DJANGO_GUIDE.md](docs/DJANGO_GUIDE.md) | Code-grounded walkthrough of models, commands, selectors, views, and common edits |
 | [docs/PHASE0_DESIGN.md](docs/PHASE0_DESIGN.md) | Approved architecture, data-integrity rules, and evaluation design |
-| [docs/decisions/README.md](docs/decisions/README.md) | Index of Architecture Decision Records (ADRs `0001`–`0065`) |
+| [docs/decisions/README.md](docs/decisions/README.md) | Index of Architecture Decision Records (ADRs `0001`–`0066`) |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Phase roadmap and acceptance criteria |
 | [docs/PR_PLAN.md](docs/PR_PLAN.md) | Consolidated PR sequence, measured benchmarks, and schedule |
 | [reports/ingestion_summary.md](reports/ingestion_summary.md) | Full-study ADR-0009 quality gates, gaps, and balance residuals |

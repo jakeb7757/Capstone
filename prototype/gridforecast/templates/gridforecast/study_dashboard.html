@@ -1,10 +1,10 @@
 {% extends "gridforecast/base_study.html" %}
-{% block title %}GridForecast | 2025 Three-Authority Forecast Reliability{% endblock %}
+{% block title %}GridForecast | {{ window_eyebrow|default:"2025" }} Three-Authority Forecast Reliability{% endblock %}
 
 {% block header_title %}
-<span class="brand-eyebrow">GridForecast · 2025</span>
+<span class="brand-eyebrow">{{ window_eyebrow|default:"GridForecast · 2025" }}</span>
 <h1>Electricity forecast reliability</h1>
-<p class="scope">SWPP · MISO · ERCO (26,280 expected authority-hours)</p>
+<p class="scope">{{ scope_subtitle|default:"SWPP · MISO · ERCO (26,280 expected authority-hours)" }}</p>
 {% endblock %}
 
 {% block nav_dashboard_cls %}is-active{% endblock %}
@@ -78,14 +78,14 @@
         </div>
         <div>
           <label for="id_date_from">UTC date from</label>
-          <input id="id_date_from" name="date_from" type="date" min="2025-01-01" max="2025-12-31" value="{{ form_values.date_from }}">
+          <input id="id_date_from" name="date_from" type="date" min="{{ date_min_iso|default:'2025-01-01' }}" max="{{ date_max_iso|default:'2025-12-31' }}" value="{{ form_values.date_from }}">
         </div>
         <div>
           <label for="id_date_to">UTC date to</label>
-          <input id="id_date_to" name="date_to" type="date" min="2025-01-01" max="2025-12-31" value="{{ form_values.date_to }}">
+          <input id="id_date_to" name="date_to" type="date" min="{{ date_min_iso|default:'2025-01-01' }}" max="{{ date_max_iso|default:'2025-12-31' }}" value="{{ form_values.date_to }}">
         </div>
         <div>
-          <label for="id_season">Season (2025)</label>
+          <label for="id_season">{{ season_filter_label|default:"Season (2025)" }}</label>
           <select id="id_season" name="season">
             {% for val, label in filter_options.seasons %}
             <option value="{{ val }}"{% if form_values.season == val %} selected{% endif %}>{{ label }}</option>
@@ -137,13 +137,13 @@
     <summary>
       <span class="strip-summary-main">
         <span class="pill pill-warn">ADR-0009 Quality Gates &amp; ADR-0064 Demand Checks</span>
-        <span><strong>{{ failed_gates|length }}</strong> surfaced failed gate(s) (ERCO Dec D/DF 93.55%, KMAF Oct 83.47%) &middot; <strong>{{ full_audit_failed_count }} failed gates</strong> in full audit &middot; <strong>{{ demand_anomalies.total_flagged_hours }}</strong> flagged demand anomaly hrs ({{ demand_anomalies.total_stale_run_hours }} stale-run, {{ demand_anomalies.total_outlier_hours }} outlier) &middot; {{ demand_quality_label }}</span>
+        <span><strong>{{ failed_gates|length }}</strong> surfaced failed gate(s){% if full_audit_failed_count != None %} (ERCO Dec D/DF 93.55%, KMAF Oct 83.47%) &middot; <strong>{{ full_audit_failed_count }} failed gates</strong> in full audit{% endif %} &middot; <strong>{{ demand_anomalies.total_flagged_hours }}</strong> flagged demand anomaly hrs ({{ demand_anomalies.total_stale_run_hours }} stale-run, {{ demand_anomalies.total_outlier_hours }} outlier) &middot; {{ demand_quality_label }}</span>
       </span>
       <span class="strip-toggle">gates &amp; caveats</span>
     </summary>
     <div class="alert-strip-body">
       <h2 id="gates-heading">ADR-0009 failed quality gates &amp; ADR-0064 demand anomaly disclosures</h2>
-      <p><strong>Full-study audit status:</strong> Reliability/weather runs surface <strong>{{ failed_gates|length }}</strong> failed gate(s) below for the compared authorities; across all six EIA families and 13 NOAA stations, the full ADR-0009 audit in <code>prototype/reports/ingestion_summary.md</code> records <strong>{{ full_audit_failed_count }} failed gates</strong> (<code>ERCO</code> Dec 2025 <code>D</code>/<code>DF</code> at 93.55%, <code>KMAF</code> Oct 2025 at 83.47%, <code>ERCO FUEL_UES</code> at 94.86%, and 12 bilateral interchange series). Under ADR-0064, <strong>{{ demand_anomalies.total_flagged_hours }}</strong> reported-demand hours in the active slice are flagged (<code>{{ demand_anomalies.total_stale_run_hours }}</code> stale-run <code>&gt;=6h</code>, <code>{{ demand_anomalies.total_outlier_hours }}</code> Tukey/non-positive outlier) and excluded by default (<code>demand_quality=clean</code>) without altering raw source records.</p>
+      <p><strong>{% if full_audit_failed_count != None %}Full-study audit status:{% else %}Active API-window status:{% endif %}</strong> Reliability/weather runs surface <strong>{{ failed_gates|length }}</strong> failed gate(s) below for the compared authorities{% if full_audit_failed_count != None %}; across all six EIA families and 13 NOAA stations, the full ADR-0009 audit in <code>prototype/reports/ingestion_summary.md</code> records <strong>{{ full_audit_failed_count }} failed gates</strong> (<code>ERCO</code> Dec 2025 <code>D</code>/<code>DF</code> at 93.55%, <code>KMAF</code> Oct 2025 at 83.47%, <code>ERCO FUEL_UES</code> at 94.86%, and 12 bilateral interchange series){% endif %}. Under ADR-0064, <strong>{{ demand_anomalies.total_flagged_hours }}</strong> reported-demand hours in the active slice are flagged (<code>{{ demand_anomalies.total_stale_run_hours }}</code> stale-run <code>&gt;=6h</code>, <code>{{ demand_anomalies.total_outlier_hours }}</code> Tukey/non-positive outlier) and excluded by default (<code>demand_quality=clean</code>) without altering raw source records.</p>
       <ul>
         {% for caveat in caveats %}
         <li>{{ caveat }}</li>
@@ -317,7 +317,7 @@
   <section id="breakdowns" aria-labelledby="breakdowns-heading">
     <h2 id="breakdowns-heading">Analytical breakdowns ({{ sample_mode_label }})</h2>
 
-    <h3>By meteorological season (2025)</h3>
+    <h3>{{ season_heading_label|default:"By meteorological season (2025)" }}</h3>
     <div class="table-scroll">
       <table>
         <thead>
